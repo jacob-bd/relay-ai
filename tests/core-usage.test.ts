@@ -13,12 +13,14 @@ const TOKENS: Record<string, string> = {
   'keyring:oauth:provider:cline-pass': 'cline-canary',
 };
 
+const readStoredOAuthCredentialMock = vi.fn(async (authRef: string): Promise<Record<string, unknown> | undefined> =>
+  authRef.endsWith('github-copilot') ? { type: 'oauth', access: 'copilot-session-canary', refresh: 'ghu_canary', expires: 0 } : undefined);
+
 vi.mock('../src/env.js', async importOriginal => ({
   ...(await importOriginal<typeof import('../src/env.js')>()),
   resolveProviderCredential: vi.fn(async (_id: string, authRef: string) => TOKENS[authRef] ?? null),
   resolveProviderOAuthAccountId: vi.fn(async () => 'acct-123'),
-  readStoredOAuthCredential: vi.fn(async (authRef: string) =>
-    authRef.endsWith('github-copilot') ? { type: 'oauth', access: 'copilot-session-canary', refresh: 'ghu_canary', expires: 0 } : undefined),
+  readStoredOAuthCredential: readStoredOAuthCredentialMock,
 }));
 
 const { checkUsageAfterSignIn, getRelayAccountUsage, readRelayAccountUsage } = await import('../src/core/usage.js');
@@ -233,6 +235,78 @@ describe('Relay Core on-demand usage', () => {
       ['Gemini (weekly)', 65],
       ['Gemini 4 Argon (weekly)', 42],
     ]);
+  });
+
+  it('sends stored projectId to retrieveUserQuotaSummary so free-tier Antigravity accounts succeed', async () => {
+    readStoredOAuthCredentialMock.mockResolvedValueOnce({
+      type: 'oauth',
+      access: 'agy-access-canary',
+      refresh: 'agy-refresh-canary',
+      expires: 0,
+      providerData: { projectId: ' aicode-consumers ', tier: 'free-tier' },
+    });
+
+    const bodies: Array<{ url: string; body: unknown }> = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const parsedBody = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+      bodies.push({ url, body: parsedBody });
+      if (url.endsWith('/v1internal:retrieveUserQuotaSummary')) {
+        if (parsedBody?.project !== 'aicode-consumers') {
+          return json({ error: { code: 403, status: 'PERMISSION_DENIED' } }, 403);
+        }
+        return json({
+          groups: [
+            {
+              displayName: 'Gemini Models',
+              buckets: [
+                { bucketId: 'gemini-weekly', window: 'weekly', resetTime: '2026-12-08T15:54:06Z', remainingFraction: 0.8 },
+              ],
+            },
+          ],
+        });
+      }
+      return json({}, 404);
+    }) as unknown as typeof fetch;
+
+    const [account] = await getRelayAccountUsage({ providerIds: ['antigravity'], fetchImpl });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ body: { project: 'aicode-consumers' } });
+    expect(account).toMatchObject({ status: 'ok' });
+    expect(account!.windows).toEqual([
+      {
+        id: 'bucket:gemini-weekly',
+        label: 'Gemini (weekly)',
+        usedPercent: 20,
+        resetsAt: '2026-12-08T15:54:06.000Z',
+        windowSeconds: 604800,
+        scope: { type: 'model-group', family: 'gemini', modelIds: [] },
+      },
+    ]);
+  });
+
+  it('forwards stored projectId to fetchAvailableModels fallback when quota summary is unavailable', async () => {
+    readStoredOAuthCredentialMock.mockResolvedValueOnce({
+      type: 'oauth',
+      access: 'agy-access-canary',
+      refresh: 'agy-refresh-canary',
+      expires: 0,
+      providerData: { projectId: 'aicode-consumers' },
+    });
+
+    const fallbackBodies: unknown[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const parsedBody = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+      if (url.endsWith('/v1internal:retrieveUserQuotaSummary')) return json({}, 404);
+      fallbackBodies.push(parsedBody);
+      return json(PAYLOADS['cloudcode-pa.googleapis.com']);
+    }) as unknown as typeof fetch;
+
+    const [account] = await getRelayAccountUsage({ providerIds: ['antigravity'], fetchImpl });
+    expect(account).toMatchObject({ status: 'ok' });
+    expect(fallbackBodies.length).toBeGreaterThan(0);
+    expect(fallbackBodies.every(body => JSON.stringify(body) === JSON.stringify({ project: 'aicode-consumers' }))).toBe(true);
   });
 
   it('shares one request between overlapping checks of the same account', async () => {

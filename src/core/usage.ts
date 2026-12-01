@@ -109,6 +109,12 @@ async function chatGptUsage(provider: RegistryProvider, ctx: FetchContext): Prom
 
 async function antigravityUsage(provider: RegistryProvider, ctx: FetchContext): Promise<UsageResult> {
   const token = await accessToken(provider);
+  const stored = await readStoredOAuthCredential(provider.authRef).catch(() => undefined);
+  const rawProject = stored?.providerData?.['projectId'];
+  const projectId = typeof rawProject === 'string' ? rawProject.trim() : '';
+  // Free-tier Cloud Code accounts reject `{}` on retrieveUserQuotaSummary with 403 SUBSCRIPTION_REQUIRED;
+  // passing the bootstrapped `project` (e.g. `aicode-consumers`) returns their canonical quota buckets.
+  const requestBody = JSON.stringify(projectId ? { project: projectId } : {});
   const headers = {
     Authorization: `Bearer ${token}`,
     'User-Agent': ANTIGRAVITY_USER_AGENT,
@@ -122,7 +128,7 @@ async function antigravityUsage(provider: RegistryProvider, ctx: FetchContext): 
       const body = await getJson(ctx, `${base}/v1internal:retrieveUserQuotaSummary`, {
         method: 'POST',
         headers,
-        body: '{}',
+        body: requestBody,
       }, 'Antigravity');
       const windows = parseAntigravityQuotaSummary(body);
       if (windows) return { windows };
@@ -140,7 +146,7 @@ async function antigravityUsage(provider: RegistryProvider, ctx: FetchContext): 
       responses.push(await getJson(ctx, `${base}/v1internal:fetchAvailableModels`, {
         method: 'POST',
         headers,
-        body: '{}',
+        body: requestBody,
       }, 'Antigravity'));
     } catch (err) {
       lastError = err instanceof UsageError ? err : new UsageError('unavailable', 'Antigravity usage request failed.');
