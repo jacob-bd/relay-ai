@@ -3,7 +3,7 @@ import {
   extractApiKey,
   readBody,
   sendJson
-} from "./chunk-L6Q7EJAR.js";
+} from "./chunk-Y3BAYHKH.js";
 import {
   COMMANDCODE_BASE_URL,
   addOpencodeCloudFromApiKey,
@@ -14,7 +14,7 @@ import {
   filterVertexModelsByAccess,
   refreshProviderModels,
   validateClinePassApiKey
-} from "./chunk-JEYZXEGX.js";
+} from "./chunk-BKJEZSZL.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -30,7 +30,7 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-GLUGR6ZF.js";
+} from "./chunk-VIC3EHRR.js";
 import {
   PoolHealthStore,
   describePoolFailure,
@@ -51,7 +51,7 @@ import {
   resolveLocalProviderApiKey,
   retryPoolFailure,
   toOAuthRegistryId
-} from "./chunk-ZX7O6SMV.js";
+} from "./chunk-3J4Z5DCS.js";
 import {
   SubagentRouteRegistry,
   anthropicEffortFromRequest,
@@ -61,7 +61,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-2N6RDB6K.js";
+} from "./chunk-3F3ALMED.js";
 import {
   UpstreamUnreachableError,
   anthropicErrorType,
@@ -121,7 +121,7 @@ import {
   vertexAnthropicCachedModels,
   vertexAnthropicSetupError,
   writeSecureLogLine
-} from "./chunk-LNVSG2SO.js";
+} from "./chunk-4JK2HPMA.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -164,7 +164,7 @@ import {
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth,
   tokensToStoredCredential
-} from "./chunk-RCX3PCUB.js";
+} from "./chunk-HM57JVCY.js";
 import {
   getTemplateById,
   init_provider_templates,
@@ -4540,8 +4540,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-5DN2F3IB.js"),
-      import("./pool-model-WF7J7MUZ.js")
+      import("./model-FMJVTS6D.js"),
+      import("./pool-model-CJ6MANYS.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     const params = translateOpenAiRequest(body);
@@ -6300,6 +6300,10 @@ async function chatGptUsage(provider, ctx) {
 }
 async function antigravityUsage(provider, ctx) {
   const token = await accessToken(provider);
+  const stored = await readStoredOAuthCredential(provider.authRef).catch(() => void 0);
+  const rawProject = stored?.providerData?.["projectId"];
+  const projectId = typeof rawProject === "string" ? rawProject.trim() : "";
+  const requestBody = JSON.stringify(projectId ? { project: projectId } : {});
   const headers = {
     Authorization: `Bearer ${token}`,
     "User-Agent": ANTIGRAVITY_USER_AGENT,
@@ -6312,7 +6316,7 @@ async function antigravityUsage(provider, ctx) {
       const body = await getJson(ctx, `${base}/v1internal:retrieveUserQuotaSummary`, {
         method: "POST",
         headers,
-        body: "{}"
+        body: requestBody
       }, "Antigravity");
       const windows2 = parseAntigravityQuotaSummary(body);
       if (windows2) return { windows: windows2 };
@@ -6328,7 +6332,7 @@ async function antigravityUsage(provider, ctx) {
       responses.push(await getJson(ctx, `${base}/v1internal:fetchAvailableModels`, {
         method: "POST",
         headers,
-        body: "{}"
+        body: requestBody
       }, "Antigravity"));
     } catch (err) {
       lastError = err instanceof UsageError ? err : new UsageError("unavailable", "Antigravity usage request failed.");
@@ -7597,4 +7601,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-T556IEMV.js.map
+//# sourceMappingURL=chunk-4WNHOYLQ.js.map

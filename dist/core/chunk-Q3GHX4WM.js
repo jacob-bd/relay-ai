@@ -472,7 +472,7 @@ import { join } from "path";
 // package.json
 var package_default = {
   name: "@jacobbd/relay-ai",
-  version: "0.22.12",
+  version: "0.22.13",
   publishConfig: {
     access: "public"
   },
@@ -8559,7 +8559,7 @@ function wrapPoolError(error) {
 }
 var sessions = new PoolSessionRoutes();
 async function memberModel(routeId, context) {
-  const { createRelayModel: createRelayModel2 } = await import("./model-IIMOFIK6.js");
+  const { createRelayModel: createRelayModel2 } = await import("./model-NZEQMCWS.js");
   return createRelayModel2(routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
@@ -9160,4 +9160,4 @@ export {
   loadCoreRegistry,
   listRelayModels
 };
-//# sourceMappingURL=chunk-2A2BALEN.js.map
+//# sourceMappingURL=chunk-Q3GHX4WM.js.map

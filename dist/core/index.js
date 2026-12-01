@@ -16,7 +16,7 @@ import {
   resolveProviderCredential,
   resolveProviderOAuthAccountId,
   toRelayRouteId
-} from "./chunk-2A2BALEN.js";
+} from "./chunk-Q3GHX4WM.js";
 import {
   getAppHome
 } from "./chunk-EH4R3WCO.js";
@@ -420,6 +420,10 @@ async function chatGptUsage(provider, ctx) {
 }
 async function antigravityUsage(provider, ctx) {
   const token = await accessToken(provider);
+  const stored = await readStoredOAuthCredential(provider.authRef).catch(() => void 0);
+  const rawProject = stored?.providerData?.["projectId"];
+  const projectId = typeof rawProject === "string" ? rawProject.trim() : "";
+  const requestBody = JSON.stringify(projectId ? { project: projectId } : {});
   const headers = {
     Authorization: `Bearer ${token}`,
     "User-Agent": ANTIGRAVITY_USER_AGENT,
@@ -432,7 +436,7 @@ async function antigravityUsage(provider, ctx) {
       const body = await getJson(ctx, `${base}/v1internal:retrieveUserQuotaSummary`, {
         method: "POST",
         headers,
-        body: "{}"
+        body: requestBody
       }, "Antigravity");
       const windows2 = parseAntigravityQuotaSummary(body);
       if (windows2) return { windows: windows2 };
@@ -448,7 +452,7 @@ async function antigravityUsage(provider, ctx) {
       responses.push(await getJson(ctx, `${base}/v1internal:fetchAvailableModels`, {
         method: "POST",
         headers,
-        body: "{}"
+        body: requestBody
       }, "Antigravity"));
     } catch (err) {
       lastError = err instanceof UsageError ? err : new UsageError("unavailable", "Antigravity usage request failed.");

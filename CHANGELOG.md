@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.22.13] - 2026-12-01
+
+### Fixed
+
+- **Fixed usage reporting for free accounts.**
+
 ## [0.22.12] - 2026-11-25
 
 ### Added
