@@ -4,7 +4,7 @@ import {
   invalidateUiPoolMember,
   recordUiPoolTestFailure,
   verifyUiPoolMember
-} from "./chunk-XKDS72A5.js";
+} from "./chunk-TJSHOZTS.js";
 import {
   AA_SITE_URL,
   IntelligenceError,
@@ -14,7 +14,7 @@ import {
   loadIntelligenceCache,
   refreshIntelligence,
   removeIntelligence
-} from "./chunk-E27KABWY.js";
+} from "./chunk-QDMDZD7O.js";
 import {
   addProviderFromTemplate,
   buildDedupedModelRows,
@@ -48,11 +48,11 @@ import {
   subscriptionOAuthRiskLines,
   summarizeServerProviders,
   supportsClaudeTransparentMode
-} from "./chunk-4WNHOYLQ.js";
+} from "./chunk-VSIKXDV3.js";
 import {
   readBody,
   sendJson
-} from "./chunk-Y3BAYHKH.js";
+} from "./chunk-P4HX4DEQ.js";
 import {
   DEFAULT_SERVER_UI_PORT,
   checkExistingServer,
@@ -83,20 +83,20 @@ import {
   setModelMarkedFree,
   setModelsHidden,
   updateCustomEndpointProvider
-} from "./chunk-BKJEZSZL.js";
+} from "./chunk-XYRFNT7T.js";
 import {
   poolCatalogEntry
-} from "./chunk-VIC3EHRR.js";
+} from "./chunk-ZX2GWRYE.js";
 import {
   clearPoolActivity,
   fetchProviderCatalog,
   providersForCodexSubagents,
   providersForTarget
-} from "./chunk-3J4Z5DCS.js";
+} from "./chunk-LP6BUFUG.js";
 import {
   copilotPlanTier
-} from "./chunk-6YWU7VOR.js";
-import "./chunk-3F3ALMED.js";
+} from "./chunk-7CL3M4DE.js";
+import "./chunk-V25T5V2H.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -141,7 +141,7 @@ import {
   setTrustSystemCertificates,
   supportsManualModels,
   writeSecureLogLine
-} from "./chunk-4JK2HPMA.js";
+} from "./chunk-PXFO7JNL.js";
 import {
   BACKENDS,
   CODEX_SUBAGENT_MODEL_CAP,
@@ -170,7 +170,7 @@ import {
   resolveProviderCredential,
   saveProviderCredential,
   supportsAdditionalOAuthAccounts
-} from "./chunk-HM57JVCY.js";
+} from "./chunk-EKEKASNE.js";
 import {
   getTemplateById,
   init_provider_templates,
@@ -1201,7 +1201,7 @@ async function handleMeasureContextWindow(req, res) {
     if (!res.writableEnded) controller.abort();
   });
   try {
-    const { checkContextWindow } = await import("./test-model-HSXG4QDR.js");
+    const { checkContextWindow } = await import("./test-model-TJJTERGE.js");
     const context = await checkContextWindow(provider.id, body.modelId, controller.signal);
     if (!res.destroyed) sendJson(res, 200, { ok: true, context });
   } catch {
@@ -1228,7 +1228,7 @@ async function handleManualModel(req, res, action) {
     return;
   }
   try {
-    const { addManualModel, removeManualModel } = await import("./manual-models-7OGK74CW.js");
+    const { addManualModel, removeManualModel } = await import("./manual-models-RP4XBLC7.js");
     const result = action === "add" ? await addManualModel({
       providerId: providerId.trim(),
       modelId: modelId.trim(),
@@ -1560,7 +1560,7 @@ async function handleTestModel(req, res) {
   };
   res.on("close", cancel);
   try {
-    const { testModel } = await import("./test-model-HSXG4QDR.js");
+    const { testModel } = await import("./test-model-TJJTERGE.js");
     const result = await testModel(body.providerId.trim(), body.modelId.trim(), controller.signal);
     if (!result.ok) {
       invalidateUiPoolMember(body.providerId.trim(), body.modelId.trim());
@@ -1576,7 +1576,7 @@ async function handleTestModel(req, res) {
         if (provider && cachedModel) {
           const probeAllowed = customEndpointKind(provider) || isFreeStatus(classifyFreeStatus({ model: cachedModel, providerId: provider.id, templateId: provider.templateId }));
           if (probeAllowed || providerKind(provider.id) === "ollama") {
-            const { checkContextWindow } = await import("./test-model-HSXG4QDR.js");
+            const { checkContextWindow } = await import("./test-model-TJJTERGE.js");
             context = await checkContextWindow(provider.id, cachedModel.id, controller.signal, { lookupOnly: !probeAllowed });
           }
         }
@@ -1672,13 +1672,13 @@ async function handleIntelligenceKey(req, res) {
       sendJson(res, 400, { ok: false, error: "Paste your Artificial Analysis API key." });
       return;
     }
-    const { fetchIntelligenceScores, saveIntelligenceKey: save } = await import("./artificial-analysis-AO5EPZ5M.js");
+    const { fetchIntelligenceScores, saveIntelligenceKey: save } = await import("./artificial-analysis-CLUPACWC.js");
     const cache = await fetchIntelligenceScores(key);
     if (!await save(key)) {
       sendJson(res, 200, { ok: false, error: "Could not store the key in the system credential store." });
       return;
     }
-    const { writeIntelligenceCache } = await import("./artificial-analysis-AO5EPZ5M.js");
+    const { writeIntelligenceCache } = await import("./artificial-analysis-CLUPACWC.js");
     writeIntelligenceCache(cache);
     sendJson(res, 200, { ok: true, ...await intelligenceStatusBody() });
   } catch (err) {
@@ -1745,7 +1745,7 @@ async function handleEditServerUrl(req, res) {
       sendJson(res, 400, { ok: false, error: valid.error ?? "Invalid URL", hint: valid.hint });
       return;
     }
-    const { setProviderServerUrl } = await import("./crud-JLHPLAJF.js");
+    const { setProviderServerUrl } = await import("./crud-QW4K64DU.js");
     const previous = provider.api.url ?? "";
     if (previous.replace(/\/+$/, "") === newUrl) {
       sendJson(res, 200, { ok: true, unchanged: true });
@@ -2646,4 +2646,4 @@ export {
   runUiCommand,
   stopUiServer
 };
-//# sourceMappingURL=ui-command-K6MSNHQT.js.map
+//# sourceMappingURL=ui-command-ID4VEXBZ.js.map

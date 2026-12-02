@@ -3,7 +3,7 @@ import {
   extractApiKey,
   readBody,
   sendJson
-} from "./chunk-Y3BAYHKH.js";
+} from "./chunk-P4HX4DEQ.js";
 import {
   COMMANDCODE_BASE_URL,
   addOpencodeCloudFromApiKey,
@@ -14,7 +14,7 @@ import {
   filterVertexModelsByAccess,
   refreshProviderModels,
   validateClinePassApiKey
-} from "./chunk-BKJEZSZL.js";
+} from "./chunk-XYRFNT7T.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -30,7 +30,7 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-VIC3EHRR.js";
+} from "./chunk-ZX2GWRYE.js";
 import {
   PoolHealthStore,
   describePoolFailure,
@@ -51,7 +51,7 @@ import {
   resolveLocalProviderApiKey,
   retryPoolFailure,
   toOAuthRegistryId
-} from "./chunk-3J4Z5DCS.js";
+} from "./chunk-LP6BUFUG.js";
 import {
   SubagentRouteRegistry,
   anthropicEffortFromRequest,
@@ -61,7 +61,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-3F3ALMED.js";
+} from "./chunk-V25T5V2H.js";
 import {
   UpstreamUnreachableError,
   anthropicErrorType,
@@ -121,7 +121,7 @@ import {
   vertexAnthropicCachedModels,
   vertexAnthropicSetupError,
   writeSecureLogLine
-} from "./chunk-4JK2HPMA.js";
+} from "./chunk-PXFO7JNL.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -164,7 +164,7 @@ import {
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth,
   tokensToStoredCredential
-} from "./chunk-HM57JVCY.js";
+} from "./chunk-EKEKASNE.js";
 import {
   getTemplateById,
   init_provider_templates,
@@ -4540,8 +4540,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-FMJVTS6D.js"),
-      import("./pool-model-CJ6MANYS.js")
+      import("./model-U33FFHTO.js"),
+      import("./pool-model-XAGCDJNR.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     const params = translateOpenAiRequest(body);
@@ -7601,4 +7601,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-4WNHOYLQ.js.map
+//# sourceMappingURL=chunk-VSIKXDV3.js.map

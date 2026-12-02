@@ -16,12 +16,12 @@ import {
   recordPoolActivity,
   resolveLocalProviderApiKey,
   retryPoolFailure
-} from "./chunk-3J4Z5DCS.js";
+} from "./chunk-LP6BUFUG.js";
 import {
   copilotPlanTier,
   filterCachedCopilotModels,
   stripGoogleModelPrefix
-} from "./chunk-6YWU7VOR.js";
+} from "./chunk-7CL3M4DE.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -56,11 +56,11 @@ import {
   sseChunk,
   streamActivity,
   thinkingProviderOptions
-} from "./chunk-4JK2HPMA.js";
+} from "./chunk-PXFO7JNL.js";
 import {
   isProviderKind,
   resolveProviderOAuthProviderData
-} from "./chunk-HM57JVCY.js";
+} from "./chunk-EKEKASNE.js";
 
 // src/core/pool-model.ts
 import { randomUUID as randomUUID2 } from "crypto";
@@ -517,14 +517,15 @@ function pushToolResult(messages, rawId, toolName, output) {
     }]
   });
   if (images.length > 0) {
-    messages.push({
+    return {
       role: "user",
       content: [
         { type: "text", text: `Image${images.length > 1 ? "s" : ""} returned by ${toolName} (${rawId}):` },
         ...images.map((image) => ({ type: "image", image }))
       ]
-    });
+    };
   }
+  return void 0;
 }
 function extractDeveloperAndInstructions(items2, instructions) {
   const developerParts = [];
@@ -625,6 +626,21 @@ function translateResponsesInput(input, instructions, npm, toolContext = createC
   const messages = [];
   const deferredTools = [];
   let pendingReasoning = "";
+  const openCalls = /* @__PURE__ */ new Set();
+  let held = [];
+  const pushContext = (msg) => {
+    if (openCalls.size > 0) held.push(msg);
+    else messages.push(msg);
+  };
+  const releaseHeld = () => {
+    messages.push(...held);
+    held = [];
+  };
+  const closeCall = (rawId, imageMessage) => {
+    openCalls.delete(rawId);
+    if (imageMessage) pushContext(imageMessage);
+    if (openCalls.size === 0) releaseHeld();
+  };
   for (const item of remaining) {
     if (item.type === "reasoning") {
       pendingReasoning += reasoningSummaryText(item);
@@ -648,17 +664,18 @@ function translateResponsesInput(input, instructions, npm, toolContext = createC
       }
       parts.push(toolPart);
       messages.push({ role: "assistant", content: parts });
+      openCalls.add(rawId);
     } else if (item.type === "function_call_output" && !item.call_id) {
       const { content } = splitToolOutputImages(item.output);
       const label = item.name ? `${item.namespace ? `${item.namespace}.` : ""}${item.name}` : "app context";
       if (content.trim()) {
-        messages.push({ role: "user", content: [{ type: "text", text: `[${label}]
+        pushContext({ role: "user", content: [{ type: "text", text: `[${label}]
 ${content}` }] });
       }
     } else if (item.type === "function_call_output") {
       const { rawId } = splitToolUseId(item.call_id);
       const toolName = toolNames.get(rawId) ?? "unknown";
-      pushToolResult(messages, rawId, toolName, item.output);
+      closeCall(rawId, pushToolResult(messages, rawId, toolName, item.output));
     } else if (item.type === "tool_search_call") {
       const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
       const parts = [];
@@ -674,6 +691,7 @@ ${content}` }] });
         ...thoughtSignature && npm === "@ai-sdk/google" ? { providerOptions: { google: { thoughtSignature } } } : {}
       });
       messages.push({ role: "assistant", content: parts });
+      openCalls.add(rawId);
     } else if (item.type === "tool_search_output") {
       const { rawId } = splitToolUseId(item.call_id);
       const surfacedTools = item.tools ?? [];
@@ -691,6 +709,7 @@ ${content}` }] });
           output: { type: "text", value: serializeToolResultContent(surfacedTools) }
         }]
       });
+      closeCall(rawId);
     } else if (item.type === "custom_tool_call") {
       const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
       const parts = [];
@@ -706,26 +725,29 @@ ${content}` }] });
         ...thoughtSignature && npm === "@ai-sdk/google" ? { providerOptions: { google: { thoughtSignature } } } : {}
       });
       messages.push({ role: "assistant", content: parts });
+      openCalls.add(rawId);
     } else if (item.type === "custom_tool_call_output") {
       const { rawId } = splitToolUseId(item.call_id);
-      pushToolResult(messages, rawId, toolNames.get(rawId) ?? "unknown", item.output);
+      closeCall(rawId, pushToolResult(messages, rawId, toolNames.get(rawId) ?? "unknown", item.output));
     } else if (item.type === "agent_message") {
       const text = messageText(item.content);
       if (text.trim()) {
-        messages.push({ role: "user", content: [{ type: "text", text }] });
+        pushContext({ role: "user", content: [{ type: "text", text }] });
       }
     } else if (item.type === "compaction" || item.type === "context_compaction") {
       const summary = decodeCompactionContent(item.encrypted_content) ?? "";
       if (summary.trim()) {
-        messages.push({ role: "user", content: [{ type: "text", text: `[Summary of earlier conversation]
+        pushContext({ role: "user", content: [{ type: "text", text: `[Summary of earlier conversation]
 ${summary}` }] });
       }
     } else if ("role" in item) {
       const role = item.role === "assistant" ? "assistant" : "user";
       const content = messageContent(item.content);
-      messages.push({ role, content });
+      if (role === "user") pushContext({ role, content });
+      else messages.push({ role, content });
     }
   }
+  releaseHeld();
   return {
     instructions: system,
     messages: ensureUserFirst(mergeConsecutiveMessages(messages)),
@@ -3032,7 +3054,7 @@ function wrapPoolError(error) {
 }
 var sessions = new PoolSessionRoutes();
 async function memberModel(routeId, context) {
-  const { createRelayModel } = await import("./model-FMJVTS6D.js");
+  const { createRelayModel } = await import("./model-U33FFHTO.js");
   return createRelayModel(routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
@@ -3402,4 +3424,4 @@ export {
   parseRelayRouteId,
   loadCoreRegistry
 };
-//# sourceMappingURL=chunk-VIC3EHRR.js.map
+//# sourceMappingURL=chunk-ZX2GWRYE.js.map

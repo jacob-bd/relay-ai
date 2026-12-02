@@ -82,11 +82,6 @@ const EXCLUDED_MODELS: ModelExclusion[] = [
     reason: "models.dev declares low/medium/high, but @ai-sdk/mistral currently omits reasoning_effort for mistral-large-* models — needs SDK/live wire verification",
   },
   {
-    provider: 'mistral',
-    match: /^labs-leanstral-1-5-1$/,
-    reason: 'New Labs Leanstral declares none/high but has no verified model-specific Mistral effort mapping yet',
-  },
-  {
     provider: 'kilo',
     match: /glm-5\.2/,
     reason: 'GLM-5.2 mapping documents high/xhigh only — the declared none has no verified wire value',
