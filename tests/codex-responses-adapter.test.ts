@@ -1538,3 +1538,46 @@ describe('caller-owned response.created (#95 retry)', () => {
     expect(events.find(e => e.event === 'response.completed')!.data.response.id).toBe('resp_fixed');
   });
 });
+
+describe('translateResponsesInput messages that arrive mid tool call', () => {
+  // Real SDK validation: generateText rejects a prompt whose tool call is not followed by its result.
+  async function sdkAccepts(messages: unknown[]): Promise<void> {
+    const { generateText } = await import('ai');
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{ type: 'text', text: 'ok' }],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+        warnings: [],
+      }),
+    });
+    await generateText({ model, messages: messages as never });
+  }
+
+  it('moves an app note injected between a tool call and its result to after the result', async () => {
+    const { messages } = translateResponsesInput([
+      { role: 'user', content: 'end the voice call' },
+      { type: 'custom_tool_call', call_id: 'call_end', name: 'exec', input: 'end()' },
+      { role: 'user', content: [{ type: 'input_text', text: '<realtime_delegation>session ended</realtime_delegation>' }] },
+      { type: 'custom_tool_call_output', call_id: 'call_end', output: '{"ended":true}' },
+    ] as never, undefined, '@ai-sdk/anthropic');
+
+    expect(messages.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'user']);
+    expect(JSON.stringify(messages[3]!.content)).toContain('session ended');
+    await sdkAccepts(messages);
+  });
+
+  it('keeps a tool image after every result of a parallel batch', async () => {
+    const image = 'data:image/png;base64,iVBORw0KGgo=';
+    const { messages } = translateResponsesInput([
+      { role: 'user', content: 'look' },
+      { type: 'function_call', call_id: 'call_a', name: 'view', arguments: '{}' },
+      { type: 'function_call', call_id: 'call_b', name: 'view', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call_a', output: [{ type: 'input_image', image_url: image }] },
+      { type: 'function_call_output', call_id: 'call_b', output: 'text only' },
+    ] as never, undefined, '@ai-sdk/anthropic');
+
+    expect(messages.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'user']);
+    await sdkAccepts(messages);
+  });
+});

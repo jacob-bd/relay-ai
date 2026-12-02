@@ -375,12 +375,14 @@ function splitToolOutputImages(output: unknown): { content: string; images: stri
 }
 
 /** Push a tool result, re-attaching inline images as a follow-up user message. */
+/** Pushes the tool result and returns the follow-up user message carrying its images, if any.
+ *  The caller places that message, because it must not land between results of one batch. */
 function pushToolResult(
   messages: ModelMessage[],
   rawId: string,
   toolName: string,
   output: unknown,
-): void {
+): ModelMessage | undefined {
   const { content, images } = splitToolOutputImages(output);
   messages.push({
     role: 'tool',
@@ -392,14 +394,15 @@ function pushToolResult(
     }],
   } as ModelMessage);
   if (images.length > 0) {
-    messages.push({
+    return {
       role: 'user',
       content: [
         { type: 'text', text: `Image${images.length > 1 ? 's' : ''} returned by ${toolName} (${rawId}):` },
         ...images.map(image => ({ type: 'image' as const, image })),
       ],
-    } as ModelMessage);
+    } as ModelMessage;
   }
+  return undefined;
 }
 
 function extractDeveloperAndInstructions(
@@ -523,6 +526,25 @@ export function translateResponsesInput(
   const messages: ModelMessage[] = [];
   const deferredTools: ResponsesTool[] = [];
   let pendingReasoning = '';
+  // Providers require every tool call to be followed by its result before any user message.
+  // Codex can record a user/app message while a call is running (e.g. a realtime-voice
+  // handoff note between a call and its output), so hold such messages until the open calls
+  // are answered. A call that never gets a result releases them at the end, in order.
+  const openCalls = new Set<string>();
+  let held: ModelMessage[] = [];
+  const pushContext = (msg: ModelMessage): void => {
+    if (openCalls.size > 0) held.push(msg);
+    else messages.push(msg);
+  };
+  const releaseHeld = (): void => {
+    messages.push(...held);
+    held = [];
+  };
+  const closeCall = (rawId: string, imageMessage?: ModelMessage): void => {
+    openCalls.delete(rawId);
+    if (imageMessage) pushContext(imageMessage);
+    if (openCalls.size === 0) releaseHeld();
+  };
 
   for (const item of remaining) {
     if (item.type === 'reasoning') {
@@ -547,18 +569,19 @@ export function translateResponsesInput(
       }
       parts.push(toolPart);
       messages.push({ role: 'assistant', content: parts } as ModelMessage);
+      openCalls.add(rawId);
     } else if (item.type === 'function_call_output' && !item.call_id) {
       // App-injected output with no call to pair with: a tool-result without a tool-call is
       // rejected by every provider, so surface it as plain context instead.
       const { content } = splitToolOutputImages(item.output);
       const label = item.name ? `${item.namespace ? `${item.namespace}.` : ''}${item.name}` : 'app context';
       if (content.trim()) {
-        messages.push({ role: 'user', content: [{ type: 'text', text: `[${label}]\n${content}` }] } as ModelMessage);
+        pushContext({ role: 'user', content: [{ type: 'text', text: `[${label}]\n${content}` }] } as ModelMessage);
       }
     } else if (item.type === 'function_call_output') {
       const { rawId } = splitToolUseId(item.call_id!);
       const toolName = toolNames.get(rawId) ?? 'unknown';
-      pushToolResult(messages, rawId, toolName, item.output);
+      closeCall(rawId, pushToolResult(messages, rawId, toolName, item.output));
     } else if (item.type === 'tool_search_call') {
       const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
       const parts: Record<string, unknown>[] = [];
@@ -574,6 +597,7 @@ export function translateResponsesInput(
         ...(thoughtSignature && npm === '@ai-sdk/google' ? { providerOptions: { google: { thoughtSignature } } } : {}),
       });
       messages.push({ role: 'assistant', content: parts } as ModelMessage);
+      openCalls.add(rawId);
     } else if (item.type === 'tool_search_output') {
       const { rawId } = splitToolUseId(item.call_id);
       const surfacedTools = item.tools ?? [];
@@ -591,6 +615,7 @@ export function translateResponsesInput(
           output: { type: 'text', value: serializeToolResultContent(surfacedTools) },
         }],
       } as ModelMessage);
+      closeCall(rawId);
     } else if (item.type === 'custom_tool_call') {
       const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
       const parts: Record<string, unknown>[] = [];
@@ -606,13 +631,14 @@ export function translateResponsesInput(
         ...(thoughtSignature && npm === '@ai-sdk/google' ? { providerOptions: { google: { thoughtSignature } } } : {}),
       });
       messages.push({ role: 'assistant', content: parts } as ModelMessage);
+      openCalls.add(rawId);
     } else if (item.type === 'custom_tool_call_output') {
       const { rawId } = splitToolUseId(item.call_id);
-      pushToolResult(messages, rawId, toolNames.get(rawId) ?? 'unknown', item.output);
+      closeCall(rawId, pushToolResult(messages, rawId, toolNames.get(rawId) ?? 'unknown', item.output));
     } else if (item.type === 'agent_message') {
       const text = messageText(item.content);
       if (text.trim()) {
-        messages.push({ role: 'user', content: [{ type: 'text', text }] } as ModelMessage);
+        pushContext({ role: 'user', content: [{ type: 'text', text }] } as ModelMessage);
       }
     } else if (item.type === 'compaction' || item.type === 'context_compaction') {
       // A prior remote-compaction-v2 summary we emitted (buildCompactionResponseBody),
@@ -621,14 +647,16 @@ export function translateResponsesInput(
       // degrades to an empty summary rather than throwing.
       const summary = decodeCompactionContent(item.encrypted_content) ?? '';
       if (summary.trim()) {
-        messages.push({ role: 'user', content: [{ type: 'text', text: `[Summary of earlier conversation]\n${summary}` }] } as ModelMessage);
+        pushContext({ role: 'user', content: [{ type: 'text', text: `[Summary of earlier conversation]\n${summary}` }] } as ModelMessage);
       }
     } else if ('role' in item) {
       const role = item.role === 'assistant' ? 'assistant' : 'user';
       const content = messageContent(item.content);
-      messages.push({ role, content } as ModelMessage);
+      if (role === 'user') pushContext({ role, content } as ModelMessage);
+      else messages.push({ role, content } as ModelMessage);
     }
   }
+  releaseHeld();
 
   return {
     instructions: system,

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.22.14] - 2026-12-02
+
+### Fixed
+
+- **ChatGPT/Codex app chats no longer get stuck with "Tool result is missing for tool call …".** The app can record a message while a tool is still running (for example the handoff note it adds when a voice session ends, or an image a tool returned during a batch of parallel calls). Relay passed these through in that order, which put a message between a tool call and its result. Claude and other providers reject that, and every later turn in the chat then failed before reaching the provider, whichever model you switched to. Relay now places such messages right after the pending tool results, so affected chats work again without starting over.
+
 ## [0.22.13] - 2026-12-01
 
 ### Fixed
