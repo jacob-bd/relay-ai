@@ -111,6 +111,10 @@ When you run `relay-ai providers add`, you can select from the following templat
 - **Description**: Serverless inference for top open-source models.
 - **Base URL**: `https://api.deepinfra.com/v1/openai`
 
+### Atlas Cloud
+- **Description**: OpenAI-compatible API for open and frontier models (DeepSeek, Qwen, GLM, Kimi, MiniMax, …).
+- **Base URL**: `https://api.atlascloud.ai/v1`
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`

@@ -132,6 +132,16 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     supported: true,
   },
   {
+    id: 'atlascloud',
+    name: 'Atlas Cloud',
+    authType: 'api',
+    npm: '@ai-sdk/openai-compatible',
+    defaultBaseUrl: 'https://api.atlascloud.ai/v1',
+    signupUrl: 'https://www.atlascloud.ai/console/api-keys',
+    modelSource: 'api-list',
+    supported: true,
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     authType: 'api',
