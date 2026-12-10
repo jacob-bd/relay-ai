@@ -150,6 +150,16 @@ var init_provider_templates = __esm({
         supported: true
       },
       {
+        id: "atlascloud",
+        name: "Atlas Cloud",
+        authType: "api",
+        npm: "@ai-sdk/openai-compatible",
+        defaultBaseUrl: "https://api.atlascloud.ai/v1",
+        signupUrl: "https://www.atlascloud.ai/console/api-keys",
+        modelSource: "api-list",
+        supported: true
+      },
+      {
         id: "deepseek",
         name: "DeepSeek",
         authType: "api",
@@ -504,4 +514,4 @@ export {
   provider_templates_exports,
   init_provider_templates
 };
-//# sourceMappingURL=chunk-6DCEGHZH.js.map
+//# sourceMappingURL=chunk-7PWXCUWF.js.map

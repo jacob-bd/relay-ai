@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {
   translateRequest
-} from "./chunk-V25T5V2H.js";
+} from "./chunk-XIJ46XTI.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -17,10 +17,10 @@ import {
   supportsManualModels,
   vertexAnthropicSetupError,
   vertexModelDisplayName
-} from "./chunk-PXFO7JNL.js";
+} from "./chunk-6NLHJSGM.js";
 import {
   resolveProviderCredential
-} from "./chunk-EKEKASNE.js";
+} from "./chunk-76YTZCVZ.js";
 
 // src/registry/validate-manual-model.ts
 import { randomUUID } from "crypto";
@@ -164,4 +164,4 @@ export {
   addManualModel,
   removeManualModel
 };
-//# sourceMappingURL=chunk-KRH6JJOI.js.map
+//# sourceMappingURL=chunk-HXJNTGSF.js.map
