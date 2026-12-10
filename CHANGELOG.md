@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Atlas Cloud built-in provider template.** Add Atlas Cloud via `relay-ai providers add atlascloud` or **Add provider** in `relay-ai ui` (`https://api.atlascloud.ai/v1`, live model discovery from `/models`). Thanks to [@binyangzhu000-sudo](https://github.com/binyangzhu000-sudo) in [PR #96](https://github.com/jacob-bd/relay-ai/pull/96).
+
 ## [0.22.14] - 2026-12-02
 
 ### Fixed

@@ -114,6 +114,7 @@ When you run `relay-ai providers add`, you can select from the following templat
 ### Atlas Cloud
 - **Description**: OpenAI-compatible API for open and frontier models (DeepSeek, Qwen, GLM, Kimi, MiniMax, …).
 - **Base URL**: `https://api.atlascloud.ai/v1`
+- **Known Issues**: Multi-turn tool calls on Gemini 3 models currently fail with HTTP 400 on Atlas Cloud's OpenAI-compatible endpoint because thought signatures are not yet returned; Gemini 2.5, DeepSeek, Kimi, GLM, and Claude models work normally.
 
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
