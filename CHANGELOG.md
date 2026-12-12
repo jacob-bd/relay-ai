@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Atlara built-in provider template.** Add Atlara via `relay-ai providers add atlara` or **Add provider** in `relay-ai ui` (`https://api.atlara.ai/v1`, live model discovery from `/models`).
+
 ## [0.22.15] - 2026-12-10
 
 ### Added
