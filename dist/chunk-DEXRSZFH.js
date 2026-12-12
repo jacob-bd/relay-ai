@@ -10,12 +10,12 @@ import {
   resolveReasoningProviderOptions,
   withReasoningProviderOptions,
   withRequestHeaders
-} from "./chunk-WZWMUJJY.js";
+} from "./chunk-3E5BS7ZY.js";
 import {
   openCodeGoHeaders,
   providerRefreshToken,
   reconcileCachedModelProtocol
-} from "./chunk-J7477HWC.js";
+} from "./chunk-FOIMARDD.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -25,7 +25,7 @@ import {
   extractGoogleThinkingLevelHeader,
   getProviderModels,
   withProviderRequestDefaults
-} from "./chunk-6NLHJSGM.js";
+} from "./chunk-4FHUFOD3.js";
 import {
   ANTIGRAVITY_API_VERSION,
   ANTIGRAVITY_BASE_URLS,
@@ -35,11 +35,11 @@ import {
   resolveProviderCredential,
   resolveProviderOAuthAccountId,
   resolveProviderOAuthProviderData
-} from "./chunk-76YTZCVZ.js";
+} from "./chunk-VJLDAFL5.js";
 import {
   getTemplateById,
   init_provider_templates
-} from "./chunk-7PWXCUWF.js";
+} from "./chunk-HXUDZ5HR.js";
 
 // src/core/model.ts
 init_provider_templates();
@@ -596,4 +596,4 @@ export {
   withPortableToolSchemas,
   createRelayModel
 };
-//# sourceMappingURL=chunk-5RLRJYGM.js.map
+//# sourceMappingURL=chunk-DEXRSZFH.js.map
