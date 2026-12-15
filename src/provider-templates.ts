@@ -137,7 +137,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     authType: 'api',
     npm: '@ai-sdk/openai-compatible',
     defaultBaseUrl: 'https://api.atlascloud.ai/v1',
-    signupUrl: 'https://www.atlascloud.ai/console/api-keys',
+    signupUrl: 'https://www.atlascloud.ai/console/api-keys?utm_source=github&utm_medium=link&utm_campaign=relay-ai',
     modelSource: 'api-list',
     supported: true,
   },
