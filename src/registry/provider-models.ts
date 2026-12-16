@@ -80,6 +80,19 @@ export function getAgentProviderModels(provider: RegistryProvider): CachedModel[
   }));
 }
 
+export const MODEL_DISPLAY_NAME_MAX_LENGTH = 200;
+
+export function normalizeModelDisplayName(value: unknown): string | undefined {
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)) return undefined;
+  const name = value.trim();
+  return name && name.length <= MODEL_DISPLAY_NAME_MAX_LENGTH ? name : undefined;
+}
+
+export function getModelDisplayNameOverride(provider: RegistryProvider, modelId: string): string | undefined {
+  const names = provider.modelDisplayNameOverrides;
+  return names && Object.hasOwn(names, modelId) ? names[modelId] : undefined;
+}
+
 export function modelIdError(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value.trim()) return 'Model ID is required.';
   if (value.trim().length > 512 || /[\s\u0000-\u001f\u007f]/u.test(value.trim())) {

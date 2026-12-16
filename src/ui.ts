@@ -157,7 +157,7 @@ export function modelSelectOption(model: LocalProviderModel, hint?: string) {
   const ctxSuffix = fmtContextWindow(model.contextWindow);
   return {
     value: model.id,
-    label: fmtModel(label),
+    label: fmtModel(label, model.customDisplayName ? model.id : undefined),
     hint: defaultHint && ctxSuffix
       ? `${defaultHint} · ${ctxSuffix}`
       : defaultHint || ctxSuffix,

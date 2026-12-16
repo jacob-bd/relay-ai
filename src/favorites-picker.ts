@@ -46,6 +46,7 @@ export function buildGlobalFavoriteIndex(providers: LocalProvider[]): GlobalFavo
 function favoriteSearchScore(entry: GlobalFavoritePick, query: string): number {
   const m = entry.model;
   return scoreModelSearch(query, [
+    ...('customDisplayName' in m && m.customDisplayName ? [{ value: m.customDisplayName, weight: 850 }] : []),
     { value: m.name, weight: 800 },
     { value: m.id, weight: 700 },
     { value: m.upstreamModelId, weight: 650 },

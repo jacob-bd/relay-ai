@@ -194,7 +194,7 @@ export async function runGeminiCommand(
     activeProvider = resolved.provider;
     selectedModel = resolved.model;
     if (!agentStdout) {
-      p.log.step(`Using ${selectedModel.name || selectedModel.id} (${activeProvider.name})`);
+      p.log.step(`Using ${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} (${activeProvider.name})`);
     }
   } else {
     if (!agentStdout) {
@@ -263,7 +263,7 @@ export async function runGeminiCommand(
   const providerRoutes: ProxyRoute[] = launchModels.map(m => ({
     aliasId: m.id,
     realModelId: m.upstreamModelId || m.id,
-    displayName: m.name || m.id,
+    displayName: m.customDisplayName || m.name || m.id,
     upstreamUrl: m.baseUrl || m.apiBaseUrl || '',
     apiKey: launchApiKey,
     modelFormat: m.modelFormat,
@@ -294,7 +294,7 @@ export async function runGeminiCommand(
         resolvedFavs.push({
           aliasId: model.id,
           realModelId: model.upstreamModelId || model.id,
-          displayName: model.name || model.id,
+          displayName: model.customDisplayName || model.name || model.id,
           upstreamUrl: model.baseUrl || model.apiBaseUrl || '',
           apiKey,
           modelFormat: model.modelFormat,
@@ -332,7 +332,7 @@ export async function runGeminiCommand(
     routesMap.set(selectedModel.id, {
       aliasId: selectedModel.id,
       realModelId: selectedModel.upstreamModelId || selectedModel.id,
-      displayName: selectedModel.name || selectedModel.id,
+      displayName: selectedModel.customDisplayName || selectedModel.name || selectedModel.id,
       upstreamUrl: selectedModel.baseUrl || selectedModel.apiBaseUrl || '',
       apiKey: launchApiKey,
       modelFormat: selectedModel.modelFormat,

@@ -588,7 +588,11 @@ function updateProviderCache(
   const currentProviders = new Map(loadRegistry().providers.map(p => [p.id, p]));
   for (const entry of registry.providers) {
     const current = currentProviders.get(entry.id);
-    if (current) entry.manualModels = current.manualModels;
+    if (current) {
+      entry.manualModels = current.manualModels;
+      if (current.modelDisplayNameOverrides) entry.modelDisplayNameOverrides = current.modelDisplayNameOverrides;
+      else delete entry.modelDisplayNameOverrides;
+    }
   }
   const existing = registry.providers[idx]!;
   registry.providers[idx] = {

@@ -23,7 +23,7 @@ import {
   migrateOAuthXaiProvider,
 } from './migrate.js';
 import { isValidProviderId } from './validate.js';
-import { isValidContextWindow, parseManualModel } from './provider-models.js';
+import { isValidContextWindow, modelIdError, normalizeModelDisplayName, parseManualModel } from './provider-models.js';
 import { MODEL_KINDS, type ModelKind } from './model-kind.js';
 
 const DIR_MODE = 0o700;
@@ -85,6 +85,13 @@ function parseProvider(raw: unknown): RegistryProvider | null {
   }
   if (p.nameCustomized === true) provider.nameCustomized = true;
   if (typeof p.refreshedAt === 'string') provider.refreshedAt = p.refreshedAt;
+  if (p.modelDisplayNameOverrides && typeof p.modelDisplayNameOverrides === 'object' && !Array.isArray(p.modelDisplayNameOverrides)) {
+    const names = Object.fromEntries(Object.entries(p.modelDisplayNameOverrides).flatMap(([id, value]) => {
+      const name = normalizeModelDisplayName(value);
+      return id === id.trim() && !modelIdError(id) && name ? [[id, name]] : [];
+    }));
+    if (Object.keys(names).length) provider.modelDisplayNameOverrides = names;
+  }
   if (p.modelKindOverrides && typeof p.modelKindOverrides === 'object' && !Array.isArray(p.modelKindOverrides)) {
     const kinds: NonNullable<RegistryProvider['modelKindOverrides']> = {};
     for (const [modelId, kind] of Object.entries(p.modelKindOverrides as Record<string, unknown>)) {

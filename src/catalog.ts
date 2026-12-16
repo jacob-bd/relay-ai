@@ -18,7 +18,7 @@ export function localModelToRoute(lp: LocalProvider, model: LocalProviderModel):
   return {
     aliasId: claudeCodeClientModelId(aliasModelId(model.id, lp.id), contextWindow),
     realModelId: model.upstreamModelId,
-    displayName: `${model.name || model.id} (${lp.name})`,
+    displayName: `${model.customDisplayName || model.name || model.id} (${lp.name})`,
     upstreamUrl: upstreamUrl ?? '',
     apiKey: lp.apiKey,
     modelFormat: model.modelFormat,

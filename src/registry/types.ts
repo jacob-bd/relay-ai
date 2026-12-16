@@ -90,6 +90,8 @@ export interface RegistryProvider {
     models: CachedModel[];
   };
   manualModels?: ManualModel[];
+  /** Presentation only, keyed by the exact registry model id. */
+  modelDisplayNameOverrides?: Record<string, string>;
   /** Model ids the user hid; kept apart from modelsCache so a refresh never un-hides them. */
   hiddenModelIds?: string[];
   /** Model ids the user declared free (their own risk); kept apart from modelsCache so a refresh never drops them. */

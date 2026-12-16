@@ -66,7 +66,7 @@ function modelMetadata(provider: LocalProvider, model: LocalProviderModel, intel
   const freeStatus = classifyFreeStatus({ model, providerId: provider.id });
   return {
     providerId: provider.id, providerName: provider.name,
-    modelId: model.id, name: model.name ?? model.id,
+    modelId: model.id, name: model.customDisplayName ?? model.name ?? model.id,
     family: model.family, brand: model.brand,
     reasoningTestRequests: model.reasoning ? 1 + Math.min(4, new Set((model.reasoningEffortLevels ?? []).filter(level => ['low', 'medium', 'high', 'xhigh', 'max'].includes(level))).size || 1) : 1,
     contextWindow: model.contextWindow, contextWindowEstimated: model.contextWindowEstimated === true,

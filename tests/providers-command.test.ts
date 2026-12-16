@@ -676,3 +676,35 @@ describe('provider menu: several API-key accounts', () => {
     expect(addTemplate.addProviderFromTemplate).not.toHaveBeenCalled();
   });
 });
+
+
+describe('provider model display-name menu', () => {
+  it('sets and resets the same model via the provider hub without calling the provider', async () => {
+    const original = loadRegistry();
+    try {
+      selectMock.mockReset();
+      textMock.mockReset();
+      saveRegistry({ schemaVersion: 1, providers: [{
+        id: 'fixture', templateId: 'openai', name: 'Fixture account', enabled: false,
+        authType: 'api', authRef: 'keyring:provider:fixture', api: {}, addedAt: '2026-12-01',
+        modelsCache: { fetchedAt: '2026-12-01', models: [{
+          id: 'gpt-6.3-astra', name: 'Original', upstreamModelId: 'wire-id', modelFormat: 'openai',
+        }] },
+      }] });
+      selectMock.mockResolvedValueOnce('provider:fixture').mockResolvedValueOnce('model-display-name')
+        .mockResolvedValueOnce('gpt-6.3-astra').mockResolvedValueOnce('set').mockResolvedValueOnce('done');
+      textMock.mockResolvedValueOnce('My Astra');
+      expect(await runProvidersHub()).toBe(0);
+      expect(textMock).toHaveBeenCalledWith(expect.objectContaining({ initialValue: 'Original' }));
+      expect(loadRegistry().providers[0]!.modelDisplayNameOverrides).toEqual({ 'gpt-6.3-astra': 'My Astra' });
+      selectMock.mockResolvedValueOnce('provider:fixture').mockResolvedValueOnce('model-display-name')
+        .mockResolvedValueOnce('gpt-6.3-astra').mockResolvedValueOnce('reset').mockResolvedValueOnce('done');
+      expect(await runProvidersHub()).toBe(0);
+      expect(loadRegistry().providers[0]!.modelDisplayNameOverrides).toBeUndefined();
+    } finally {
+      saveRegistry(original);
+      selectMock.mockReset();
+      textMock.mockReset();
+    }
+  });
+});

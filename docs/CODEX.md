@@ -295,6 +295,12 @@ When you have saved favorites via `relay-ai models`, both `relay-ai codex` and `
 
 Every provider model picker also offers **All provider models (favorites will not be used)**. That launch lists every model from the selected provider in the mid-session picker, up to the 50-entry catalog cap, and skips saved favorites for that session only. The choice is not persisted: the next launch returns to your saved favorites. In mixed native + Relay mode the option fills the Relay rows (up to 50). Picking a single model lists just that model plus your favorites; the provider's other models are never added on their own. Zen/Go favorites are skipped in Relay mode; use Claude or the Desktop gateway for those.
 
+### Custom model display names
+
+Set an account-specific label in **Providers & Keys → account → Models → Edit name**, or from `relay-ai providers` in the terminal. For example, two accounts can show “Team A’s GPT-6.3 Astra” and “Team B’s GPT-6.3 Astra” without changing their model IDs, favorites, or routes. Resetting a label restores the default for that account/model.
+
+Changes appear the next time Relay builds a catalog and Codex starts a fresh client/app-server session. For ChatGPT Desktop, use **Switch to Codex** and the dedicated local Codex picker. The merged ChatGPT/Work picker uses a separate account catalog and is not affected.
+
 ## Mixed native + Relay mode
 
 Build the independent Codex SubAgents catalog before launch:

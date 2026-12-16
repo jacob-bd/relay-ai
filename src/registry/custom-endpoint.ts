@@ -417,6 +417,13 @@ export async function updateCustomEndpointProvider(
     };
   }
 
+  const latestProviders = new Map(loadRegistry().providers.map(entry => [entry.id, entry]));
+  for (const entry of registry.providers) {
+    const latest = latestProviders.get(entry.id);
+    if (!latest) continue;
+    if (latest.modelDisplayNameOverrides) entry.modelDisplayNameOverrides = latest.modelDisplayNameOverrides;
+    else delete entry.modelDisplayNameOverrides;
+  }
   saveRegistry(registry);
 
   return {

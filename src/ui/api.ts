@@ -30,7 +30,7 @@ import {
 } from '../env.js';
 import { readBody, sendJson } from '../http-utils.js';
 import { loadRegistry } from '../registry/io.js';
-import { getAgentProviderModels, getProviderModels, supportsManualModels } from '../registry/provider-models.js';
+import { getAgentProviderModels, getModelDisplayNameOverride, getProviderModels, supportsManualModels } from '../registry/provider-models.js';
 import type { ManualModel } from '../registry/types.js';
 import {
   AA_SITE_URL, IntelligenceError, buildIntelligenceLookup, hasIntelligenceKey, isIntelligenceStale,
@@ -51,7 +51,7 @@ import {
 } from '../tls-trust.js';
 import { saveNativeOAuthCredential } from '../registry/provider-auth.js';
 import { getRelayAccountUsage, readRelayAccountUsage } from '../core/usage.js';
-import { removeProviderFromRegistry, renameProvider, setContextWindowOverride, setModelHidden, setModelKindOverride, recordModelTestResult, setModelMarkedFree, setModelsHidden } from '../registry/crud.js';
+import { removeProviderFromRegistry, renameProvider, setContextWindowOverride, setModelHidden, setModelDisplayNameOverride, setModelKindOverride, recordModelTestResult, setModelMarkedFree, setModelsHidden } from '../registry/crud.js';
 import { guessModelKindFromName, MODEL_KINDS, nameKindOutranksChatTest, type ModelKind } from '../registry/model-kind.js';
 import type { RegistryProvider } from '../registry/types.js';
 import { modelsDevModelKind } from '../registry/models-dev.js';
@@ -183,8 +183,9 @@ export function handleUiApiRequest(req: IncomingMessage, res: ServerResponse, op
   } else if (url === '/api/config' && req.method === 'POST') {
     handlePostConfig(req, res);
   } else if (url.startsWith('/api/models') && req.method === 'GET') {
-    const appId = new URL(url, 'http://localhost').searchParams.get('appId') ?? '';
-    handleGetModels(res, APP_ID_TO_LAUNCH_TARGET[appId], appId === 'codex-subagents', opts.uiMode);
+    const params = new URL(url, 'http://localhost').searchParams;
+    const appId = params.get('appId') ?? '';
+    handleGetModels(res, APP_ID_TO_LAUNCH_TARGET[appId], appId === 'codex-subagents', opts.uiMode, !appId && params.get('view') === 'providers');
   } else if (url === '/api/keys' && req.method === 'POST') {
     handlePostKeys(req, res);
   } else if (url === '/api/providers/refresh' && req.method === 'POST') {
@@ -227,6 +228,8 @@ export function handleUiApiRequest(req: IncomingMessage, res: ServerResponse, op
     handleHideModel(req, res);
   } else if (url === '/api/providers/models/mark-free' && req.method === 'POST') {
     handleMarkModelFree(req, res);
+  } else if (url === '/api/providers/models/display-name' && req.method === 'POST') {
+    void handleSetModelDisplayName(req, res);
   } else if (url === '/api/providers/models/context' && req.method === 'POST') {
     handleSetContextWindow(req, res);
   } else if (url === '/api/providers/models/kind' && req.method === 'POST') {
@@ -382,6 +385,7 @@ async function handleGetModels(
   target?: RelayLaunchTarget,
   codexSubagents = false,
   uiMode?: 'full' | 'server',
+  manageNames = false,
 ): Promise<void> {
   try {
     // Only the unfiltered Providers-page call needs hidden models back (flagged), so they can be
@@ -421,7 +425,7 @@ async function handleGetModels(
           headers: rp.api.headers ?? {},
         }]),
     );
-    const providers = catalog.map(p => ({
+    const providerRows = catalog.map(p => ({
       id: p.id,
       name: p.name,
       favoriteName: favoriteProviderDisplayName(p),
@@ -443,6 +447,8 @@ async function handleGetModels(
       models: p.models.map(m => ({
         id: m.id,
         name: m.name,
+        ...(m.customDisplayName ? { customDisplayName: m.customDisplayName } : {}),
+        ...(m.registryModelId ? { registryModelId: m.registryModelId } : {}),
         isFree: m.isFree ?? false,
         freeStatus: m.freeStatus,
         freeLabel: m.userMarkedFree ? 'Free (marked by you)' : m.localEndpoint ? 'Free (local)' : freeStatusLabel(m.freeStatus),
@@ -464,6 +470,12 @@ async function handleGetModels(
           ? { source: 'manual' as const } : {}),
       })),
     }));
+
+    const providers: Array<(typeof providerRows)[number] & {
+      renameOnlyModels?: Array<{ id: string; name: string; customDisplayName?: string; resetOnly?: boolean }>;
+      disabled?: boolean;
+      renameOnlyProvider?: boolean;
+    }> = providerRows;
 
     // OAuth providers with 0 models are excluded by materializeOne (no models = not materialized).
     // Surface them anyway so their card appears and the user can click Refresh Models.
@@ -522,6 +534,29 @@ async function handleGetModels(
           ...manualMetadata(rp.id),
           ...(customById.has(rp.id) ? { customEndpoint: customById.get(rp.id) } : {}),
           models: [],
+        });
+      }
+    }
+
+    if (manageNames) {
+      // Stored but unavailable models are rename-only. Keep them out of `models`,
+      // which is also consumed by launch, favorites, testing, and pool pickers.
+      for (const rp of registry.providers) {
+        const row = providers.find(p => p.id === rp.id);
+        const listed = new Set(row?.models.map(m => m.registryModelId ?? m.id));
+        const extra = getProviderModels(rp).filter(m => !listed.has(m.id)).map(m => ({
+          id: m.id, name: m.name, customDisplayName: getModelDisplayNameOverride(rp, m.id),
+        }));
+        const present = new Set([...listed, ...extra.map(m => m.id)]);
+        const missing = Object.entries(rp.modelDisplayNameOverrides ?? {}).filter(([id]) => !present.has(id))
+          .map(([id, customDisplayName]) => ({ id, name: id, customDisplayName, resetOnly: true }));
+        const renameOnlyModels = [...extra, ...missing];
+        if (!renameOnlyModels.length) continue;
+        if (row) row.renameOnlyModels = renameOnlyModels;
+        else providers.push({
+          id: rp.id, name: rp.name, favoriteName: rp.name, hasKey: false, freeAccess: false,
+          authType: rp.authType ?? 'api', modelCount: 0, supportsManualModels: false, manualModels: [],
+          ...(!rp.enabled ? { disabled: true } : {}), models: [], renameOnlyModels, renameOnlyProvider: true,
         });
       }
     }
@@ -627,6 +662,27 @@ async function handleHideManyModels(req: IncomingMessage, res: ServerResponse): 
     sendJson(res, result.ok ? 200 : 404, result);
   } catch {
     sendJson(res, 400, { ok: false, error: 'Request body must be valid JSON' });
+  }
+}
+
+async function handleSetModelDisplayName(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  let body: { providerId?: unknown; modelId?: unknown; displayName?: unknown } | null;
+  try {
+    body = JSON.parse(await readBody(req)) as typeof body;
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'Request body must be valid JSON' });
+    return;
+  }
+  if (typeof body?.providerId !== 'string' || !body.providerId.trim() || typeof body.modelId !== 'string'
+    || (body.displayName !== null && typeof body.displayName !== 'string')) {
+    sendJson(res, 400, { ok: false, error: 'providerId, modelId and displayName (text, or null to reset) are required' });
+    return;
+  }
+  try {
+    const result = setModelDisplayNameOverride(body.providerId.trim(), body.modelId, body.displayName);
+    sendJson(res, result.ok ? 200 : 400, result);
+  } catch {
+    sendJson(res, 500, { ok: false, error: 'Could not save the model display name.' });
   }
 }
 

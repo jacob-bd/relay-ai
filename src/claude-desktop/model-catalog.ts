@@ -87,7 +87,7 @@ export function modelToServerModelInfo(
 ): ServerModelInfo {
   return {
     id: model.id,
-    name: model.name,
+    name: model.customDisplayName ?? model.name,
     isFree: model.isFree ?? false,
     freeStatus: model.freeStatus,
     brand: model.brand ?? '',

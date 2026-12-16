@@ -61,7 +61,7 @@ const SWITCH_BROWSE = '__switch_browse__';
 const MODE_SEARCH = 'search';
 const MODE_BROWSE = 'browse';
 
-type ModelSearchable = { id: string; name: string; brand: string };
+type ModelSearchable = { id: string; name: string; brand: string; customDisplayName?: string };
 type ModelSelectOption = { value: string; label: string; hint: string };
 type LargeCatalogMode = 'choose' | 'search' | 'browse';
 
@@ -82,6 +82,7 @@ export function filterModelsBySearch<T extends ModelSearchable>(models: T[], que
       model,
       index,
       score: scoreModelSearch(query, [
+        ...(model.customDisplayName ? [{ value: model.customDisplayName, weight: 850 }] : []),
         { value: model.name, weight: 800 },
         { value: model.id, weight: 700 },
         { value: model.brand, weight: 350 },

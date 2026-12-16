@@ -32,6 +32,15 @@ describe('provider model browser', () => {
     expect(filterProviderModels([googleModel], 'flash 3.6')).toEqual([googleModel]);
   });
 
+  it('finds custom labels, originals, and exact registry IDs without changing any models', async () => {
+    const { filterProviderModels } = await loadBrowserHelpers();
+    const model = { id: 'normalized', registryModelId: 'models/registry-key', name: 'Original', customDisplayName: 'Personal label' };
+    for (const query of ['normalized', 'registry key', 'original', 'personal']) {
+      expect(filterProviderModels([model], query)).toEqual([model]);
+    }
+    expect(filterProviderModels([model], 'unrelated')).toEqual([]);
+  });
+
   it('filters models by context window size and free status', async () => {
     const { filterProviderModels } = await loadBrowserHelpers();
     const testModels = [

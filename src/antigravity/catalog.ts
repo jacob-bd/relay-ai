@@ -398,7 +398,8 @@ export function buildAntigravityRoutes(
       providerName: fav.providerName,
       modelId,
       upstreamModelId,
-      displayName: `${favModel.name} (Relay)`,
+      displayName: `${('customDisplayName' in favModel ? favModel.customDisplayName : undefined) ?? favModel.name} (Relay)`,
+      ...('customDisplayName' in favModel && favModel.customDisplayName ? { hasCustomDisplayName: true } : {}),
       ...(modelFormat ? { modelFormat } : {}),
       npm,
       apiKey: fav.apiKey,
@@ -592,8 +593,21 @@ export function applyUniqueAntigravityRouteLabels(routes: AntigravityRoute[]): A
     };
   });
 
-  assertUniqueRouteDisplayNames(withProviderIds);
-  return withProviderIds;
+  // Different models on one account may have identical custom labels. Reserve the
+  // unchanged labels first, then use stable model/effort IDs only for collisions.
+  const counts = duplicateCounts(withProviderIds.map(route => route.displayName));
+  const taken = new Set(withProviderIds.filter(route => !route.hasCustomDisplayName || counts.get(route.displayName) === 1)
+    .map(route => route.displayName));
+  const unique = withProviderIds.map(route => {
+    if (!route.hasCustomDisplayName || counts.get(route.displayName) === 1) return route;
+    const stem = route.displayName.replace(/\)$/, ` - ${route.modelId}${route.reasoningEffort ? `/${route.reasoningEffort}` : ''}`);
+    let displayName = `${stem})`;
+    for (let i = 2; taken.has(displayName); i++) displayName = `${stem} #${i})`;
+    taken.add(displayName);
+    return { ...route, displayName };
+  });
+  assertUniqueRouteDisplayNames(unique);
+  return unique;
 }
 
 function routeLabels(routes: AntigravityRoute[]): Map<string, string> {
