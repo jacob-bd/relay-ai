@@ -25,7 +25,8 @@ interface ProviderModelListRowProperty {
 interface ProviderModelListRow {
   id?: string;
   name?: string;
-  supported_parameters?: string[];
+  supported_parameters?: string[] | Record<string, string[]>;
+  supported_endpoints?: string[];
   context_length?: number;
   contextWindow?: number;
   context_window?: number;
@@ -86,9 +87,11 @@ function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedMod
 
   const inputPerMillion =
     toNumber(pricing.input_per_1m_tokens) ??
+    toNumber(pricing.input_per_million) ??
     toNumber(pricing.inputPer1MTokens);
   const outputPerMillion =
     toNumber(pricing.output_per_1m_tokens) ??
+    toNumber(pricing.output_per_million) ??
     toNumber(pricing.outputPer1MTokens);
 
   const input = perMillion(inputPerToken) ?? inputPerMillion;
@@ -100,8 +103,10 @@ function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedMod
     output: output ?? 0,
   };
 
-  const cacheRead = perMillion(toNumber(pricing.input_cache_read) ?? toNumber(pricing.cache_read));
-  const cacheWrite = perMillion(toNumber(pricing.input_cache_write) ?? toNumber(pricing.cache_write));
+  const cacheRead = perMillion(toNumber(pricing.input_cache_read) ?? toNumber(pricing.cache_read))
+    ?? toNumber(pricing.cache_read_input_per_million);
+  const cacheWrite = perMillion(toNumber(pricing.input_cache_write) ?? toNumber(pricing.cache_write))
+    ?? toNumber(pricing.cache_write_input_per_million);
   if (cacheRead !== undefined) cost.cache_read = cacheRead;
   if (cacheWrite !== undefined) cost.cache_write = cacheWrite;
 
@@ -250,7 +255,10 @@ export async function fetchTemplateModels(
     return { models, baseUrl };
   }
 
-  const url = modelsUrl(baseUrl, template);
+  const catalogUrl = modelsUrl(baseUrl, template);
+  const url = template.id === 'cheaper-inference'
+    ? `${catalogUrl}?type=text&streaming=true&feature=tool-use`
+    : catalogUrl;
   const defaultTimeoutMs = endpointModelTimeoutMs(template.id, baseUrl);
   const effectiveTimeoutMs = clampModelTimeoutMs(timeoutMs ?? defaultTimeoutMs, defaultTimeoutMs);
   const controller = new AbortController();
@@ -329,6 +337,20 @@ export async function fetchTemplateModels(
       }
     } catch {
       // Failed to parse, use empty object
+    }
+
+    if (template.id === 'cheaper-inference') {
+      // The catalog also contains models served only via Responses or Messages.
+      const chat = '/v1/chat/completions';
+      const data = json.data
+        ?.filter(row => Array.isArray(row.supported_endpoints) && row.supported_endpoints.includes(chat))
+        .map(row => ({
+          ...row,
+          supported_parameters: Array.isArray(row.supported_parameters)
+            ? row.supported_parameters
+            : row.supported_parameters?.[chat],
+        }));
+      json = { data };
     }
 
     const models = parseModelList(json, template.npm);
