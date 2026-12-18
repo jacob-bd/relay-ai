@@ -3,7 +3,7 @@ import {
   extractApiKey,
   readBody,
   sendJson
-} from "./chunk-M24KSBAV.js";
+} from "./chunk-ABNQ2MKB.js";
 import {
   COMMANDCODE_BASE_URL,
   addOpencodeCloudFromApiKey,
@@ -14,7 +14,7 @@ import {
   filterVertexModelsByAccess,
   refreshProviderModels,
   validateClinePassApiKey
-} from "./chunk-RMHD2LUA.js";
+} from "./chunk-EG3NT2G7.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -30,7 +30,7 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-3E5BS7ZY.js";
+} from "./chunk-75NYZIDW.js";
 import {
   PoolHealthStore,
   describePoolFailure,
@@ -51,7 +51,7 @@ import {
   resolveLocalProviderApiKey,
   retryPoolFailure,
   toOAuthRegistryId
-} from "./chunk-FOIMARDD.js";
+} from "./chunk-T25ZN3RG.js";
 import {
   SubagentRouteRegistry,
   anthropicEffortFromRequest,
@@ -61,7 +61,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-ZNAAKNT4.js";
+} from "./chunk-3ZFUY42O.js";
 import {
   UpstreamUnreachableError,
   anthropicErrorType,
@@ -121,7 +121,7 @@ import {
   vertexAnthropicCachedModels,
   vertexAnthropicSetupError,
   writeSecureLogLine
-} from "./chunk-4FHUFOD3.js";
+} from "./chunk-M2DYRKBD.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -164,12 +164,12 @@ import {
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth,
   tokensToStoredCredential
-} from "./chunk-VJLDAFL5.js";
+} from "./chunk-PNAKVY2U.js";
 import {
   getTemplateById,
   init_provider_templates,
   supportsAdditionalApiAccounts
-} from "./chunk-HXUDZ5HR.js";
+} from "./chunk-PFPO5SCL.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
@@ -349,7 +349,7 @@ function modelSelectOption(model, hint) {
   const ctxSuffix = fmtContextWindow(model.contextWindow);
   return {
     value: model.id,
-    label: fmtModel(label),
+    label: fmtModel(label, model.customDisplayName ? model.id : void 0),
     hint: defaultHint && ctxSuffix ? `${defaultHint} \xB7 ${ctxSuffix}` : defaultHint || ctxSuffix
   };
 }
@@ -3768,7 +3768,7 @@ function localModelToRoute(lp, model) {
   return {
     aliasId: claudeCodeClientModelId(aliasModelId(model.id, lp.id), contextWindow),
     realModelId: model.upstreamModelId,
-    displayName: `${model.name || model.id} (${lp.name})`,
+    displayName: `${model.customDisplayName || model.name || model.id} (${lp.name})`,
     upstreamUrl: upstreamUrl ?? "",
     apiKey: lp.apiKey,
     modelFormat: model.modelFormat,
@@ -4540,8 +4540,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-UJHP3FXS.js"),
-      import("./pool-model-LIHUWUMX.js")
+      import("./model-WF7MEEAH.js"),
+      import("./pool-model-GY4M2UGT.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     const params = translateOpenAiRequest(body);
@@ -5661,7 +5661,7 @@ function buildHttpProxyRoutes(providers, favorites, selected, max = MAX_MODEL_CA
         claudeCodeContextWindow(model)
       ),
       gatewayAliasId: gatewayAliasId2,
-      displayName: `${model.name || model.id} (${provider.name})`
+      displayName: `${model.customDisplayName || model.name || model.id} (${provider.name})`
     });
   }
   return { routes, unavailable, unsupported };
@@ -7601,4 +7601,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-SGRRQVRP.js.map
+//# sourceMappingURL=chunk-PJTDWFA2.js.map

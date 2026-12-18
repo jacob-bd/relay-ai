@@ -1,10 +1,10 @@
 import {
   createRelayModel,
   withPortableToolSchemas
-} from "./chunk-VMLO5LFR.js";
+} from "./chunk-FPQGT5RF.js";
 import "./chunk-EH4R3WCO.js";
 export {
   createRelayModel,
   withPortableToolSchemas
 };
-//# sourceMappingURL=model-2LWJBWHX.js.map
+//# sourceMappingURL=model-2LFFDTBS.js.map

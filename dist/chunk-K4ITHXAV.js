@@ -5,16 +5,16 @@ import {
   loadModelsDevCache,
   resolveModelsDevSlug,
   shouldHideModel
-} from "./chunk-4FHUFOD3.js";
+} from "./chunk-M2DYRKBD.js";
 import {
   classifyModelFormat,
   contextWindowFromHeuristics,
   resolveContextWindow
-} from "./chunk-VJLDAFL5.js";
+} from "./chunk-PNAKVY2U.js";
 import {
   getTemplateById,
   init_provider_templates
-} from "./chunk-HXUDZ5HR.js";
+} from "./chunk-PFPO5SCL.js";
 
 // src/models.ts
 var BRAND_MAP = [
@@ -354,4 +354,4 @@ export {
   normalizeCopilotModels,
   filterCachedCopilotModels
 };
-//# sourceMappingURL=chunk-ILI5GSWH.js.map
+//# sourceMappingURL=chunk-K4ITHXAV.js.map

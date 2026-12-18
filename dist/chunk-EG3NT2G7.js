@@ -13,13 +13,14 @@ import {
   resolveRefreshCredential,
   skipWithCachedModels,
   syntheticTemplate
-} from "./chunk-ILI5GSWH.js";
+} from "./chunk-K4ITHXAV.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
 import {
   MAX_CONTEXT_WINDOW_OVERRIDE,
   MIN_CONTEXT_WINDOW_OVERRIDE,
+  MODEL_DISPLAY_NAME_MAX_LENGTH,
   MODEL_KINDS,
   VERTEX_ANTHROPIC_PROVIDER_ID,
   applyModelsDevContextWindows,
@@ -34,6 +35,7 @@ import {
   findProviderNameConflict,
   formatUpstreamError,
   getAgentProviderModels,
+  getModelDisplayNameOverride,
   getProviderDebugLogPath,
   getProviderModels,
   isAntigravityCloudCodeHelperSlot,
@@ -46,7 +48,9 @@ import {
   localIsoTimestamp,
   localTimestamp,
   makeTraceLogger,
+  modelIdError,
   modelPrefersResponsesApi,
+  normalizeModelDisplayName,
   normalizeProviderName,
   resolveCodexClientVersion,
   savePreferences,
@@ -59,7 +63,7 @@ import {
   vertexAnthropicSetupError,
   wireApiKey,
   writeSecureLogLine
-} from "./chunk-4FHUFOD3.js";
+} from "./chunk-M2DYRKBD.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -82,11 +86,11 @@ import {
   resolveProviderOAuthProviderData,
   saveProviderCredential,
   saveToCredentialStore
-} from "./chunk-VJLDAFL5.js";
+} from "./chunk-PNAKVY2U.js";
 import {
   getTemplateById,
   init_provider_templates
-} from "./chunk-HXUDZ5HR.js";
+} from "./chunk-PFPO5SCL.js";
 import {
   DEFAULT_VERTEX_MODELS,
   loadVertexModelEntries,
@@ -361,8 +365,8 @@ function parseNativePricing(pricing) {
   if (!pricing) return void 0;
   const inputPerToken = toNumber(pricing.prompt) ?? toNumber(pricing.input) ?? toNumber(pricing.input_cost_per_token) ?? toNumber(pricing.inputCostPerToken);
   const outputPerToken = toNumber(pricing.completion) ?? toNumber(pricing.output) ?? toNumber(pricing.output_cost_per_token) ?? toNumber(pricing.outputCostPerToken);
-  const inputPerMillion = toNumber(pricing.input_per_1m_tokens) ?? toNumber(pricing.inputPer1MTokens);
-  const outputPerMillion = toNumber(pricing.output_per_1m_tokens) ?? toNumber(pricing.outputPer1MTokens);
+  const inputPerMillion = toNumber(pricing.input_per_1m_tokens) ?? toNumber(pricing.input_per_million) ?? toNumber(pricing.inputPer1MTokens);
+  const outputPerMillion = toNumber(pricing.output_per_1m_tokens) ?? toNumber(pricing.output_per_million) ?? toNumber(pricing.outputPer1MTokens);
   const input = perMillion(inputPerToken) ?? inputPerMillion;
   const output = perMillion(outputPerToken) ?? outputPerMillion;
   if (input === void 0 && output === void 0) return void 0;
@@ -370,8 +374,8 @@ function parseNativePricing(pricing) {
     input: input ?? 0,
     output: output ?? 0
   };
-  const cacheRead = perMillion(toNumber(pricing.input_cache_read) ?? toNumber(pricing.cache_read));
-  const cacheWrite = perMillion(toNumber(pricing.input_cache_write) ?? toNumber(pricing.cache_write));
+  const cacheRead = perMillion(toNumber(pricing.input_cache_read) ?? toNumber(pricing.cache_read)) ?? toNumber(pricing.cache_read_input_per_million);
+  const cacheWrite = perMillion(toNumber(pricing.input_cache_write) ?? toNumber(pricing.cache_write)) ?? toNumber(pricing.cache_write_input_per_million);
   if (cacheRead !== void 0) cost.cache_read = cacheRead;
   if (cacheWrite !== void 0) cost.cache_write = cacheWrite;
   return cost;
@@ -484,7 +488,8 @@ async function fetchTemplateModels(template, apiKey, baseUrlOverride, extraHeade
     });
     return { models, baseUrl };
   }
-  const url = modelsUrl(baseUrl, template);
+  const catalogUrl = modelsUrl(baseUrl, template);
+  const url = template.id === "cheaper-inference" ? `${catalogUrl}?type=text&streaming=true&feature=tool-use` : catalogUrl;
   const defaultTimeoutMs = endpointModelTimeoutMs(template.id, baseUrl);
   const effectiveTimeoutMs = clampModelTimeoutMs(timeoutMs ?? defaultTimeoutMs, defaultTimeoutMs);
   const controller = new AbortController();
@@ -551,6 +556,14 @@ async function fetchTemplateModels(template, apiKey, baseUrlOverride, extraHeade
         json = JSON.parse(rawBodyText);
       }
     } catch {
+    }
+    if (template.id === "cheaper-inference") {
+      const chat = "/v1/chat/completions";
+      const data = json.data?.filter((row) => Array.isArray(row.supported_endpoints) && row.supported_endpoints.includes(chat)).map((row) => ({
+        ...row,
+        supported_parameters: Array.isArray(row.supported_parameters) ? row.supported_parameters : row.supported_parameters?.[chat]
+      }));
+      json = { data };
     }
     const models = parseModelList(json, template.npm);
     if (models.length === 0) {
@@ -842,6 +855,13 @@ async function updateCustomEndpointProvider(input) {
       ...provider.modelsCache,
       models: provider.modelsCache.models.map((m) => ({ ...m, apiUrl: storedBaseUrl }))
     };
+  }
+  const latestProviders = new Map(loadRegistry().providers.map((entry) => [entry.id, entry]));
+  for (const entry of registry.providers) {
+    const latest = latestProviders.get(entry.id);
+    if (!latest) continue;
+    if (latest.modelDisplayNameOverrides) entry.modelDisplayNameOverrides = latest.modelDisplayNameOverrides;
+    else delete entry.modelDisplayNameOverrides;
   }
   saveRegistry(registry);
   return {
@@ -1835,7 +1855,11 @@ function updateProviderCache(registry, providerId, models, baseUrl) {
   const currentProviders = new Map(loadRegistry().providers.map((p) => [p.id, p]));
   for (const entry of registry.providers) {
     const current = currentProviders.get(entry.id);
-    if (current) entry.manualModels = current.manualModels;
+    if (current) {
+      entry.manualModels = current.manualModels;
+      if (current.modelDisplayNameOverrides) entry.modelDisplayNameOverrides = current.modelDisplayNameOverrides;
+      else delete entry.modelDisplayNameOverrides;
+    }
   }
   const existing = registry.providers[idx];
   registry.providers[idx] = {
@@ -2255,6 +2279,30 @@ function setContextWindowOverride(providerId, modelId, contextWindow2, source = 
   saveRegistry(registry);
   return contextWindow2 === null ? { ok: true, contextWindow: null } : { ok: true, contextWindow: contextWindow2, source };
 }
+function setModelDisplayNameOverride(providerId, modelId, value) {
+  const idError = modelIdError(modelId);
+  if (idError || modelId !== modelId.trim()) return { ok: false, error: idError ?? "Use the exact model ID." };
+  const name = value === null ? null : normalizeModelDisplayName(value);
+  if (name === void 0) {
+    return { ok: false, error: `Enter a display name of 1\u2013${MODEL_DISPLAY_NAME_MAX_LENGTH} characters without line breaks or control characters.` };
+  }
+  const registry = loadRegistry();
+  const provider = registry.providers.find((p) => p.id === providerId);
+  if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
+  const previous = getModelDisplayNameOverride(provider, modelId);
+  if (!(name === null && previous !== void 0) && !getProviderModels(provider).some((m) => m.id === modelId)) {
+    return { ok: false, error: `Model not found: ${modelId}` };
+  }
+  if ((previous ?? null) !== name) {
+    const names = Object.assign(/* @__PURE__ */ Object.create(null), provider.modelDisplayNameOverrides);
+    if (name === null) delete names[modelId];
+    else names[modelId] = name;
+    if (Object.keys(names).length) provider.modelDisplayNameOverrides = names;
+    else delete provider.modelDisplayNameOverrides;
+    saveRegistry(registry);
+  }
+  return { ok: true, customDisplayName: name };
+}
 function addZenRegistryStub(opts) {
   const registry = loadRegistry();
   if (registry.providers.some((p) => p.id === "zen")) {
@@ -2434,6 +2482,7 @@ export {
   setModelNotChat,
   setModelKindOverride,
   setContextWindowOverride,
+  setModelDisplayNameOverride,
   addZenRegistryStub,
   addGoRegistryStub,
   ensureOpencodeCloudProviders,
@@ -2442,4 +2491,4 @@ export {
   toggleProviderEnabled,
   setProviderServerUrl
 };
-//# sourceMappingURL=chunk-RMHD2LUA.js.map
+//# sourceMappingURL=chunk-EG3NT2G7.js.map

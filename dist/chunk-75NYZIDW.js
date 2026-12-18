@@ -16,12 +16,12 @@ import {
   recordPoolActivity,
   resolveLocalProviderApiKey,
   retryPoolFailure
-} from "./chunk-FOIMARDD.js";
+} from "./chunk-T25ZN3RG.js";
 import {
   copilotPlanTier,
   filterCachedCopilotModels,
   stripGoogleModelPrefix
-} from "./chunk-ILI5GSWH.js";
+} from "./chunk-K4ITHXAV.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -56,11 +56,11 @@ import {
   sseChunk,
   streamActivity,
   thinkingProviderOptions
-} from "./chunk-4FHUFOD3.js";
+} from "./chunk-M2DYRKBD.js";
 import {
   isProviderKind,
   resolveProviderOAuthProviderData
-} from "./chunk-VJLDAFL5.js";
+} from "./chunk-PNAKVY2U.js";
 
 // src/core/pool-model.ts
 import { randomUUID as randomUUID2 } from "crypto";
@@ -2586,6 +2586,9 @@ function codexCatalogReasoningFields(npm, wireId, metadata) {
   };
 }
 function formatCodexModelLabel(model) {
+  return model.customDisplayName ?? originalCodexModelLabel(model);
+}
+function originalCodexModelLabel(model) {
   const trimmed = model.name.trim();
   if (trimmed && trimmed !== model.id) return trimmed;
   const id = stripGoogleModelPrefix(model.id);
@@ -2637,7 +2640,7 @@ function catalogEntryFromModel(model, providerName, priority, appCatalog = false
     context_window: context,
     max_context_window: context,
     input_modalities: model.modalities ?? ["text", "image"],
-    description: `${label} \xB7 ${providerName}`
+    description: `${originalCodexModelLabel(model)} \xB7 ${providerName}`
   };
 }
 function buildCatalogFile(models, providerName) {
@@ -3054,7 +3057,7 @@ function wrapPoolError(error) {
 }
 var sessions = new PoolSessionRoutes();
 async function memberModel(routeId, context) {
-  const { createRelayModel } = await import("./model-UJHP3FXS.js");
+  const { createRelayModel } = await import("./model-WF7MEEAH.js");
   return createRelayModel(routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
@@ -3424,4 +3427,4 @@ export {
   parseRelayRouteId,
   loadCoreRegistry
 };
-//# sourceMappingURL=chunk-3E5BS7ZY.js.map
+//# sourceMappingURL=chunk-75NYZIDW.js.map

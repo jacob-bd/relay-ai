@@ -2841,3 +2841,17 @@ html[data-theme="light"] .toast {
   .provider-model-table--intel th.th-actions { width: 24%; }
   .provider-model-table--catalog th:nth-child(5):not(.th-intel) { width: 20%; }
 }
+
+.model-name-dialog {
+  color: var(--text-1);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px;
+  width: min(440px, calc(100% - 32px));
+  overflow-wrap: anywhere;
+}
+.model-name-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.model-name-dialog form { display: grid; gap: 12px; }
+.model-name-dialog input { display: block; width: 100%; }
+.btn-model-display-name { margin-top: 4px; }

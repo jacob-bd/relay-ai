@@ -17,7 +17,7 @@ import {
   isProviderKind,
   providerKind,
   selectBetaFlags
-} from "./chunk-VJLDAFL5.js";
+} from "./chunk-PNAKVY2U.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
@@ -1071,6 +1071,13 @@ function parseProvider(raw) {
   }
   if (p.nameCustomized === true) provider.nameCustomized = true;
   if (typeof p.refreshedAt === "string") provider.refreshedAt = p.refreshedAt;
+  if (p.modelDisplayNameOverrides && typeof p.modelDisplayNameOverrides === "object" && !Array.isArray(p.modelDisplayNameOverrides)) {
+    const names = Object.fromEntries(Object.entries(p.modelDisplayNameOverrides).flatMap(([id, value]) => {
+      const name = normalizeModelDisplayName(value);
+      return id === id.trim() && !modelIdError(id) && name ? [[id, name]] : [];
+    }));
+    if (Object.keys(names).length) provider.modelDisplayNameOverrides = names;
+  }
   if (p.modelKindOverrides && typeof p.modelKindOverrides === "object" && !Array.isArray(p.modelKindOverrides)) {
     const kinds = {};
     for (const [modelId, kind] of Object.entries(p.modelKindOverrides)) {
@@ -1922,6 +1929,16 @@ function getAgentProviderModels(provider) {
     modelId: model.id,
     agent: "claude"
   }));
+}
+var MODEL_DISPLAY_NAME_MAX_LENGTH = 200;
+function normalizeModelDisplayName(value) {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)) return void 0;
+  const name = value.trim();
+  return name && name.length <= MODEL_DISPLAY_NAME_MAX_LENGTH ? name : void 0;
+}
+function getModelDisplayNameOverride(provider, modelId) {
+  const names = provider.modelDisplayNameOverrides;
+  return names && Object.hasOwn(names, modelId) ? names[modelId] : void 0;
 }
 function modelIdError(value) {
   if (typeof value !== "string" || !value.trim()) return "Model ID is required.";
@@ -5555,6 +5572,9 @@ export {
   isValidContextWindow,
   getProviderModels,
   getAgentProviderModels,
+  MODEL_DISPLAY_NAME_MAX_LENGTH,
+  normalizeModelDisplayName,
+  getModelDisplayNameOverride,
   modelIdError,
   contextWindowError,
   MODEL_KINDS,
@@ -5650,4 +5670,4 @@ export {
   upstreamHttpStatus,
   anthropicErrorType
 };
-//# sourceMappingURL=chunk-4FHUFOD3.js.map
+//# sourceMappingURL=chunk-M2DYRKBD.js.map

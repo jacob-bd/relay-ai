@@ -6,7 +6,7 @@ import {
   isLikelyPlaceholderKey,
   normalizeGoogleDisplayName,
   normalizeGoogleModelId
-} from "./chunk-ILI5GSWH.js";
+} from "./chunk-K4ITHXAV.js";
 import {
   EFFORT_RANK,
   NO_RECEIPT_EXPIRY,
@@ -18,6 +18,7 @@ import {
   findModelsDevModel,
   formatUpstreamError,
   getAgentProviderModels,
+  getModelDisplayNameOverride,
   getProviderModels,
   getReasoningCapabilities,
   isFreeStatus,
@@ -31,7 +32,7 @@ import {
   resolveModelReasoningMetadata,
   shouldHideModel,
   upstreamHttpStatus
-} from "./chunk-4FHUFOD3.js";
+} from "./chunk-M2DYRKBD.js";
 import {
   BACKENDS,
   CLINE_PASS_LEGACY_DEFAULT_CONTEXT_WINDOW,
@@ -48,11 +49,11 @@ import {
   resolveProviderCredential,
   resolveProviderOAuthAccountId,
   resolveProviderOAuthProviderData
-} from "./chunk-VJLDAFL5.js";
+} from "./chunk-PNAKVY2U.js";
 import {
   getTemplateById,
   init_provider_templates
-} from "./chunk-HXUDZ5HR.js";
+} from "./chunk-PFPO5SCL.js";
 import {
   getAppHome,
   getLogsPath
@@ -146,11 +147,17 @@ function cachedModelToLocal(cached, provider, metadata = loadModelsDevCache(), a
     providerId: provider.id,
     templateId: provider.templateId
   });
+  const customDisplayName = getModelDisplayNameOverride(provider, cached.id);
+  const presentation = (id2) => ({
+    ...customDisplayName ? { customDisplayName } : {},
+    ...id2 !== cached.id ? { registryModelId: cached.id } : {}
+  });
   if (cached.modelFormat === "cloud-code") {
     const { id: id2 } = normalizeGoogleModelId(cached.id, "");
     return {
       id: id2,
       name: cached.name,
+      ...presentation(id2),
       family: cached.family ?? "",
       brand: cached.brand ?? deriveBrand(cached.family ?? ""),
       modelFormat: "cloud-code",
@@ -179,6 +186,7 @@ function cachedModelToLocal(cached, provider, metadata = loadModelsDevCache(), a
   return {
     id,
     name: npm === "@ai-sdk/google" ? normalizeGoogleDisplayName(cached.name, id) : cached.name,
+    ...presentation(id),
     family,
     brand: npm === "@ai-sdk/google" ? deriveBrand(family) : cached.brand ?? deriveBrand(cached.family ?? ""),
     modelFormat: preferAnthropic ? "anthropic" : metadataNpm ? resolvedFormat : cached.modelFormat ?? endpoint.format,
@@ -473,7 +481,7 @@ function localProvidersToServerModels(localProviders) {
   return localProviders.flatMap(
     (provider) => provider.models.map((model) => ({
       id: model.id,
-      name: model.name,
+      name: model.customDisplayName ?? model.name,
       isFree: model.isFree ?? false,
       freeStatus: model.freeStatus,
       brand: model.brand,
@@ -1999,7 +2007,8 @@ function buildAntigravityRoutes(resolvedFavorites, maxRoutes = MAX_MODEL_CATALOG
       providerName: fav.providerName,
       modelId,
       upstreamModelId,
-      displayName: `${favModel.name} (Relay)`,
+      displayName: `${("customDisplayName" in favModel ? favModel.customDisplayName : void 0) ?? favModel.name} (Relay)`,
+      ..."customDisplayName" in favModel && favModel.customDisplayName ? { hasCustomDisplayName: true } : {},
       ...modelFormat ? { modelFormat } : {},
       npm,
       apiKey: fav.apiKey,
@@ -2136,8 +2145,18 @@ function applyUniqueAntigravityRouteLabels(routes) {
       displayName: route.displayName.replace(/\)$/, ` - ${route.providerId})`)
     };
   });
-  assertUniqueRouteDisplayNames(withProviderIds);
-  return withProviderIds;
+  const counts = duplicateCounts(withProviderIds.map((route) => route.displayName));
+  const taken = new Set(withProviderIds.filter((route) => !route.hasCustomDisplayName || counts.get(route.displayName) === 1).map((route) => route.displayName));
+  const unique = withProviderIds.map((route) => {
+    if (!route.hasCustomDisplayName || counts.get(route.displayName) === 1) return route;
+    const stem = route.displayName.replace(/\)$/, ` - ${route.modelId}${route.reasoningEffort ? `/${route.reasoningEffort}` : ""}`);
+    let displayName = `${stem})`;
+    for (let i = 2; taken.has(displayName); i++) displayName = `${stem} #${i})`;
+    taken.add(displayName);
+    return { ...route, displayName };
+  });
+  assertUniqueRouteDisplayNames(unique);
+  return unique;
 }
 function routeLabels(routes) {
   assertUniqueRouteDisplayNames(routes);
@@ -2663,4 +2682,4 @@ export {
   poolDiagnostic,
   verifyConfiguredPoolMember
 };
-//# sourceMappingURL=chunk-FOIMARDD.js.map
+//# sourceMappingURL=chunk-T25ZN3RG.js.map

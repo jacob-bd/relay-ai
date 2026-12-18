@@ -2,7 +2,7 @@
 import {
   buildIntelligenceLookup,
   loadIntelligenceCache
-} from "./chunk-KNTD5NLC.js";
+} from "./chunk-UF63QSA4.js";
 import {
   clearDisabledPoolMember,
   clearPoolMemberHealth,
@@ -11,10 +11,10 @@ import {
   readBody,
   recordTestPoolFailure,
   sendJson
-} from "./chunk-M24KSBAV.js";
+} from "./chunk-ABNQ2MKB.js";
 import {
   recordModelTestResult
-} from "./chunk-RMHD2LUA.js";
+} from "./chunk-EG3NT2G7.js";
 import {
   fetchProviderCatalog,
   groupPoolActivity,
@@ -25,7 +25,7 @@ import {
   readPoolActivity,
   summarizePoolEvents,
   verifyConfiguredPoolMember
-} from "./chunk-FOIMARDD.js";
+} from "./chunk-T25ZN3RG.js";
 import {
   addFreePoolMember,
   classifyFreeStatus,
@@ -40,7 +40,7 @@ import {
   poolEndpointRevision,
   removeFreePoolMember,
   savePreferences
-} from "./chunk-4FHUFOD3.js";
+} from "./chunk-M2DYRKBD.js";
 
 // src/ui/pool-api.ts
 var verifying = /* @__PURE__ */ new Set();
@@ -85,7 +85,7 @@ function modelMetadata(provider, model, intelligenceFor) {
     providerId: provider.id,
     providerName: provider.name,
     modelId: model.id,
-    name: model.name ?? model.id,
+    name: model.customDisplayName ?? model.name ?? model.id,
     family: model.family,
     brand: model.brand,
     reasoningTestRequests: model.reasoning ? 1 + Math.min(4, new Set((model.reasoningEffortLevels ?? []).filter((level) => ["low", "medium", "high", "xhigh", "max"].includes(level))).size || 1) : 1,
@@ -524,4 +524,4 @@ export {
   handlePoolApi,
   poolView
 };
-//# sourceMappingURL=chunk-YNUE5LNN.js.map
+//# sourceMappingURL=chunk-GYBN4YMV.js.map

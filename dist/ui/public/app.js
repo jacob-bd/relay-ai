@@ -291,7 +291,8 @@ function flattenModelProviders(providers) {
     const favoriteProviderName = p.favoriteName ?? p.name;
     for (const m of (p.models ?? []).filter(model => !model.hidden)) flat.push({
       id: m.id,
-      name: m.name,
+      name: m.customDisplayName ?? m.name,
+      ...(m.customDisplayName ? { originalName: m.name } : {}),
       providerId: p.id,
       providerName: favoriteProviderName,
       contextWindow: m.contextWindow ?? null,
@@ -322,7 +323,7 @@ async function loadAppModels(appId) {
 }
 
 async function loadModels() {
-  const data = await api('GET', '/api/models');
+  const data = await api('GET', '/api/models?view=providers');
   if (data.error) throw new Error(data.error);
   state.providers = data.providers ?? [];
   for (const p of state.providers) {
@@ -692,7 +693,7 @@ function renderProviders() {
 function buildProviderCard(provider) {
   const [c1, c2] = providerPalette(provider.id);
   const displayName = getProviderName(provider.id);
-  const connectionLabel = oauthConnectionLabel(provider);
+  const connectionLabel = provider.disabled ? 'Disabled' : oauthConnectionLabel(provider);
   const card = document.createElement('div');
   card.className = 'provider-card';
   card.dataset.id = provider.id;
@@ -726,7 +727,9 @@ function buildProviderCard(provider) {
 
   const inner = document.createElement('div');
   inner.className = 'provider-body-inner';
-  inner.appendChild(buildProviderBodyContent(provider));
+  if (provider.renameOnlyProvider) {
+    inner.textContent = 'Stored models are available for display-name edits only.';
+  } else inner.appendChild(buildProviderBodyContent(provider));
   body.appendChild(inner);
 
   function toggle() {
@@ -985,6 +988,80 @@ document.addEventListener('keydown', event => {
   }
 });
 
+function modelNameEditButtonHtml(model) {
+  return `<button class="btn btn-ghost btn-model-display-name" type="button" data-registry-model-id="${escapeHtml(model.registryModelId ?? model.id)}" aria-label="Edit display name for ${escapeHtml(model.registryModelId ?? model.id)}">${model.resetOnly ? 'Manage name' : 'Edit name'}</button>`;
+}
+
+function modelNameCellHtml(model, editable) {
+  return `<strong>${escapeHtml(model.customDisplayName ?? (model.name || model.id))}</strong>${model.source === 'manual' ? ' <span class="manual-model-badge">Manual</span>' : ''}
+    <code>${escapeHtml(model.registryModelId ?? model.id)}</code>
+    ${model.customDisplayName && !model.resetOnly ? `<small class="section-sub">Original: ${escapeHtml(model.name || model.id)}</small>` : ''}
+    ${editable && !model.renameOnly ? modelNameEditButtonHtml(model) : ''}`;
+}
+
+function editModelDisplayName(button, provider, model) {
+  const modelId = model.registryModelId ?? model.id;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'model-name-dialog';
+  dialog.innerHTML = `<form>
+    <h2>Edit model display name</h2>
+    <p>${escapeHtml(getProviderName(provider.id))} <code>${escapeHtml(provider.id)}</code><br><code>${escapeHtml(modelId)}</code></p>
+    ${model.resetOnly ? '<p>This model is no longer in the catalog. You can remove its saved name.</p>' : `
+      <p>Original: ${escapeHtml(model.name || model.id)}</p>
+      <label>Display name <input class="key-input" name="displayName" type="text" maxlength="200" required></label>`}
+    <p class="key-feedback" role="status"></p>
+    <div class="model-actions">
+      ${model.resetOnly ? '' : '<button type="submit" class="btn btn-primary">Save</button>'}
+      ${model.customDisplayName ? '<button type="button" class="btn btn-ghost model-name-reset">Reset to original</button>' : ''}
+      <button type="button" class="btn btn-ghost model-name-cancel">Cancel</button>
+    </div>
+  </form>`;
+  const input = dialog.querySelector('input');
+  if (input) input.value = model.customDisplayName ?? (model.name || model.id);
+  const feedback = dialog.querySelector('.key-feedback');
+  async function save(displayName) {
+    if (dialog.dataset.saving) return;
+    dialog.dataset.saving = 'true';
+    const controls = [...dialog.querySelectorAll('button, input')];
+    controls.forEach(control => { control.disabled = true; });
+    feedback.textContent = '';
+    try {
+      const result = await api('POST', '/api/providers/models/display-name', { providerId: provider.id, modelId, displayName });
+      if (!result.ok) throw new Error(result.error || 'Could not save the display name.');
+      if (result.customDisplayName === null) delete model.customDisplayName;
+      else model.customDisplayName = result.customDisplayName;
+      if (model.renameOnly) {
+        if (model.resetOnly) provider.renameOnlyModels = provider.renameOnlyModels.filter(row => row.id !== modelId);
+        else Object.assign(provider.renameOnlyModels.find(row => row.id === modelId), { customDisplayName: model.customDisplayName });
+      }
+      state.allModels = flattenModelProviders(state.providers);
+      state.appModelsByTarget = {};
+      renderFavList();
+      renderCodexSubagentList();
+      dialog.close();
+      renderProviderModelBrowser();
+      document.querySelector(`[data-registry-model-id="${CSS.escape(modelId)}"]`)?.focus();
+      showToast('Display name updated. Reopen running clients to see the updated catalog.');
+    } catch (error) {
+      feedback.textContent = error.message || 'Could not save the display name.';
+    } finally {
+      delete dialog.dataset.saving;
+      controls.forEach(control => { control.disabled = false; });
+    }
+  }
+  dialog.querySelector('form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (input) void save(input.value);
+  });
+  dialog.querySelector('.model-name-reset')?.addEventListener('click', () => void save(null));
+  dialog.querySelector('.model-name-cancel').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => { if (dialog.dataset.saving) event.preventDefault(); });
+  dialog.addEventListener('close', () => { dialog.remove(); if (button.isConnected) button.focus(); });
+  document.body.appendChild(dialog);
+  dialog.showModal();
+  input?.select();
+}
+
 function renderProviderModelBrowser() {
   closeModelFavPopover();
   const container = document.getElementById('provider-model-browser');
@@ -999,7 +1076,8 @@ function renderProviderModelBrowser() {
   }
 
   const showActions = !isServerAdminUi();
-  const result = getProviderModelPage(provider.models ?? [], state.providerModelFilter, state.providerModelPage, {
+  const browserModels = [...(provider.models ?? []), ...(provider.renameOnlyModels ?? []).map(model => ({ ...model, renameOnly: true }))];
+  const result = getProviderModelPage(browserModels, state.providerModelFilter, state.providerModelPage, {
     minContextWindow: state.providerModelMinCtx,
     freeOnly: state.providerModelFreeOnly,
     intelligenceSort: state.intelligenceActive ? state.intelligenceSort : null,
@@ -1017,6 +1095,7 @@ function renderProviderModelBrowser() {
       <div>
         <div class="section-eyebrow">Provider catalog</div>
         <h1 class="section-heading">${escapeHtml(displayName)} <span class="heading-accent">models</span></h1>
+        <p class="section-sub">Account ID: <code>${escapeHtml(provider.id)}</code></p>
         <p class="section-sub">${(provider.models ?? []).filter(model => !model.hidden).length} models available${(provider.models ?? []).some(model => model.hidden) ? ` · ${(provider.models ?? []).filter(model => model.hidden).length} hidden` : ''} · prices shown per 1M tokens</p>
       </div>
     </div>
@@ -1040,17 +1119,23 @@ function renderProviderModelBrowser() {
         </label>
       </div>
       ${provider.customEndpoint && showActions ? `<button class="btn btn-ghost" id="provider-model-measure" type="button" title="Check every model's real context size with the server (one small request per model)">${measureButtonLabel(provider.id)}</button>` : ''}
-      <button class="btn btn-ghost" id="provider-model-refresh" type="button" ${state.manualModelForms.get(provider.id)?.pending ? 'disabled' : ''}>Refresh</button>
+      ${provider.renameOnlyProvider ? '' : `<button class="btn btn-ghost" id="provider-model-refresh" type="button" ${state.manualModelForms.get(provider.id)?.pending ? 'disabled' : ''}>Refresh</button>`}
     </div>
     <div class="model-bulk-bar" id="model-bulk-bar">${bulkBarHtml(provider)}</div>
     <div class="provider-model-table-wrap">
       <table class="provider-model-table provider-model-table--catalog${state.intelligenceActive ? ' provider-model-table--intel' : ''}">
-        <thead><tr><th class="th-select"><input type="checkbox" id="provider-model-select-page" aria-label="Select all models on this page" ${result.items.length > 0 && result.items.every(model => selectionFor(provider.id).has(model.id)) ? 'checked' : ''}></th><th>Model</th><th>Type</th><th>Context</th>${intelHeaderHtml()}<th>Price in / out <span tabindex="0" class="price-help" aria-label="About price estimates">ⓘ<span role="tooltip">Prices are estimates per 1M tokens and may not reflect the provider’s actual pricing or promotions. Check the provider’s pricing page. Reference estimates use another provider’s published rates.</span></span></th><th class="th-actions">Actions</th></tr></thead>
+        <thead><tr><th class="th-select"><input type="checkbox" id="provider-model-select-page" aria-label="Select all models on this page" ${result.items.some(model => !model.renameOnly) && result.items.filter(model => !model.renameOnly).every(model => selectionFor(provider.id).has(model.id)) ? 'checked' : ''}></th><th>Model</th><th>Type</th><th>Context</th>${intelHeaderHtml()}<th>Price in / out <span tabindex="0" class="price-help" aria-label="About price estimates">ⓘ<span role="tooltip">Prices are estimates per 1M tokens and may not reflect the provider’s actual pricing or promotions. Check the provider’s pricing page. Reference estimates use another provider’s published rates.</span></span></th><th class="th-actions">Actions</th></tr></thead>
         <tbody>
-          ${result.items.map(model => `
+          ${result.items.map(model => model.renameOnly ? `
+            <tr>
+              <td></td><td>${modelNameCellHtml(model, true)}</td>
+              <td colspan="${state.intelligenceActive ? 4 : 3}">Unavailable for launch</td>
+              <td>${modelNameEditButtonHtml(model)}</td>
+            </tr>
+          ` : `
             <tr class="${model.hidden ? 'model-hidden' : ''}">
               <td class="td-select"><input type="checkbox" class="model-select" data-model-id="${escapeHtml(model.id)}" aria-label="Select ${escapeHtml(model.name || model.id)}" ${selectionFor(provider.id).has(model.id) ? 'checked' : ''}></td>
-              <td><strong>${escapeHtml(model.name || model.id)}</strong>${model.source === 'manual' ? ' <span class="manual-model-badge">Manual</span>' : ''}<code>${escapeHtml(model.id)}</code></td>
+              <td>${modelNameCellHtml(model, provider.id !== 'relay-free-pool')}</td>
               <td class="kind-cell" data-model-id="${escapeHtml(model.id)}">${kindCellHtml(provider.id, model, showActions)}</td>
               <td class="ctx-cell" data-model-id="${escapeHtml(model.id)}">${contextCellHtml(provider.id, model, showActions)}</td>
               ${intelCellHtml(model)}
@@ -1086,6 +1171,11 @@ function renderProviderModelBrowser() {
   if (provider.supportsManualModels) {
     document.getElementById('manual-model-panel').appendChild(buildManualModelPanel(provider));
   }
+
+  container.querySelectorAll('.btn-model-display-name').forEach(button => {
+    const model = result.items.find(m => (m.registryModelId ?? m.id) === button.dataset.registryModelId);
+    if (model) button.addEventListener('click', () => editModelDisplayName(button, provider, model));
+  });
 
   bindIntelSort(container, () => { state.providerModelPage = 1; renderProviderModelBrowser(); });
   document.getElementById('provider-model-search').addEventListener('input', event => {
@@ -1140,7 +1230,7 @@ function renderProviderModelBrowser() {
     state.providerModelPage += 1;
     renderProviderModelBrowser();
   });
-  document.getElementById('provider-model-refresh').addEventListener('click', async event => {
+  document.getElementById('provider-model-refresh')?.addEventListener('click', async event => {
     const button = event.currentTarget;
     button.disabled = true;
     button.textContent = 'Refreshing…';
@@ -1441,7 +1531,7 @@ function bindModelSelection(container, provider, pageItems) {
     });
   });
   document.getElementById('provider-model-select-page')?.addEventListener('change', event => {
-    for (const model of pageItems) {
+    for (const model of pageItems.filter(model => !model.renameOnly)) {
       if (event.target.checked) selected.add(model.id);
       else selected.delete(model.id);
     }
@@ -3191,7 +3281,7 @@ function buildModelResults(filter, listType) {
   const matched = base.filter(m =>
     !q ||
     matchesModelSearch(m.id, q) ||
-    (m.name && matchesModelSearch(m.name, q)) ||
+    (m.name && matchesModelSearch(m.name, q)) || (m.originalName && matchesModelSearch(m.originalName, q)) ||
     matchesModelSearch(m.providerName, q)
   ).slice(0, freeOnly && !q ? 80 : 40);
 
@@ -3223,7 +3313,7 @@ function buildModelResults(filter, listType) {
 
       const idEl = document.createElement('span');
       idEl.className = 'model-result-id';
-      idEl.textContent = m.id;
+      idEl.textContent = m.originalName ? `${m.name} · ${m.id}` : m.id;
       idEl.title = m.id;
 
       const ctxEl = document.createElement('span');
@@ -4307,7 +4397,8 @@ function buildFavItem(fav, index, listType) {
 
   const idEl = document.createElement('span');
   idEl.className = 'fav-model-id';
-  idEl.textContent = fav.modelId;
+  const label = state.allModels.find(m => m.providerId === fav.providerId && m.id === fav.modelId);
+  idEl.textContent = label?.originalName ? `${label.name} · ${fav.modelId}` : fav.modelId;
   idEl.title = fav.modelId;
 
   const favIntel = intelligenceOfModel(fav.providerId, fav.modelId);
@@ -4817,7 +4908,7 @@ function matchedAppModels(appId) {
     if (!q) return true;
     if (m.providerId === 'relay-free-pool' && matchesModelSearch('relay free model pool', q)) return true;
     return matchesModelSearch(m.id, q)
-      || (m.name && matchesModelSearch(m.name, q))
+      || (m.name && matchesModelSearch(m.name, q)) || (m.originalName && matchesModelSearch(m.originalName, q))
       || matchesModelSearch(providerName, q)
       || (m.providerName && matchesModelSearch(m.providerName, q));
   });

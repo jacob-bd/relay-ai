@@ -75,13 +75,13 @@ import {
   supportsClaudeTransparentMode,
   upstreamModelId,
   waitForCodexAppQuit
-} from "./chunk-SGRRQVRP.js";
+} from "./chunk-PJTDWFA2.js";
 import {
   extractApiKey,
   readBody,
   sendJson,
   warnDisabledPoolMembers
-} from "./chunk-M24KSBAV.js";
+} from "./chunk-ABNQ2MKB.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
@@ -108,10 +108,11 @@ import {
   resolveModelSource,
   revertSystemCaTrust,
   setContextWindowOverride,
+  setModelDisplayNameOverride,
   toggleProviderEnabled,
   updateCustomEndpointProvider,
   zenRegistryStub
-} from "./chunk-RMHD2LUA.js";
+} from "./chunk-EG3NT2G7.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -172,7 +173,7 @@ import {
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-3E5BS7ZY.js";
+} from "./chunk-75NYZIDW.js";
 import {
   OPENCODE_SESSION_HEADER,
   PoolHealthStore,
@@ -211,19 +212,19 @@ import {
   retryPoolFailure,
   routableModelsForTarget,
   toOAuthRegistryId
-} from "./chunk-FOIMARDD.js";
+} from "./chunk-T25ZN3RG.js";
 import {
   effectiveProviderBaseUrl,
   isLikelyPlaceholderKey,
   resolveProviderTemplate,
   resolveRefreshCredential,
   syntheticTemplate
-} from "./chunk-ILI5GSWH.js";
+} from "./chunk-K4ITHXAV.js";
 import {
   addManualModel,
   removeManualModel
-} from "./chunk-OFGGQ3SH.js";
-import "./chunk-ZNAAKNT4.js";
+} from "./chunk-VLUZCMPG.js";
+import "./chunk-3ZFUY42O.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -232,6 +233,7 @@ import {
 } from "./chunk-UR4QFFSQ.js";
 import {
   EFFORT_RANK,
+  MODEL_DISPLAY_NAME_MAX_LENGTH,
   VERTEX_ANTHROPIC_PROVIDER_ID,
   addVertexModelEntry,
   appendCodexBodyDump,
@@ -250,6 +252,7 @@ import {
   getClaudeDebugLogPath,
   getCodexProxyDebugLogPath,
   getGeminiProxyDebugLogPath,
+  getModelDisplayNameOverride,
   getProviderModels,
   getProxyDebugLogPath,
   getReasoningCapabilities,
@@ -268,6 +271,7 @@ import {
   maxToolsForNpm,
   migrateLegacyCloudProviders,
   modelIdError,
+  normalizeModelDisplayName,
   parseFreePool,
   poolEndpointRevision,
   poolFreeStatus,
@@ -297,7 +301,7 @@ import {
   vertexModelDisplayName,
   withAnthropicThinkingDisplay,
   writeSecureLogLine
-} from "./chunk-4FHUFOD3.js";
+} from "./chunk-M2DYRKBD.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -335,7 +339,7 @@ import {
   saveToCredentialStore,
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth
-} from "./chunk-VJLDAFL5.js";
+} from "./chunk-PNAKVY2U.js";
 import {
   filterTemplates,
   getTemplateById,
@@ -345,7 +349,7 @@ import {
   listSupportedTemplates,
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
-} from "./chunk-HXUDZ5HR.js";
+} from "./chunk-PFPO5SCL.js";
 import {
   DEFAULT_VERTEX_MODELS,
   hasApplicationDefaultCredentials,
@@ -1413,6 +1417,7 @@ function filterModelsBySearch(models, query) {
     model,
     index,
     score: scoreModelSearch(query, [
+      ...model.customDisplayName ? [{ value: model.customDisplayName, weight: 850 }] : [],
       { value: model.name, weight: 800 },
       { value: model.id, weight: 700 },
       { value: model.brand, weight: 350 }
@@ -1685,6 +1690,7 @@ function buildGlobalFavoriteIndex(providers) {
 function favoriteSearchScore(entry, query) {
   const m = entry.model;
   return scoreModelSearch(query, [
+    ..."customDisplayName" in m && m.customDisplayName ? [{ value: m.customDisplayName, weight: 850 }] : [],
     { value: m.name, weight: 800 },
     { value: m.id, weight: 700 },
     { value: m.upstreamModelId, weight: 650 },
@@ -3336,6 +3342,9 @@ async function runProviderDetail(id) {
       hint: "Measure the context separately, or type a size yourself"
     });
   }
+  if (getProviderModels(provider).length || Object.keys(provider.modelDisplayNameOverrides ?? {}).length) {
+    detailOptions.push({ value: "model-display-name", label: "Edit model display name", hint: "Set or reset a label for this account" });
+  }
   if (!vertex) {
     detailOptions.push({
       value: "refresh",
@@ -3408,6 +3417,10 @@ async function runProviderDetail(id) {
   if (action === "vertex-reset") return await runVertexModelResetFlow() === 0 ? "back" : "failed";
   if (action === "add-model") return await runManualModelAddFlow(provider) === 0 ? "back" : "failed";
   if (action === "remove-model") return await runManualModelRemoveFlow(provider) === 0 ? "back" : "failed";
+  if (action === "model-display-name") {
+    await runModelDisplayNameMenu(provider);
+    return "back";
+  }
   if (action === "model-context") {
     const cachedModels = getAgentProviderModels(provider);
     const localModels = cachedModels.map((m) => cachedModelToLocal(m, provider)).filter((m) => m !== null);
@@ -3459,6 +3472,53 @@ async function runProviderDetail(id) {
   const code = await runProvidersRemove(id, true);
   return code === 0 ? "removed" : "failed";
 }
+async function runModelDisplayNameMenu(provider) {
+  const stored = getProviderModels(provider);
+  const storedIds = new Set(stored.map((model) => model.id));
+  const entries = [
+    ...stored,
+    ...Object.keys(provider.modelDisplayNameOverrides ?? {}).filter((id) => !storedIds.has(id)).map((id) => ({ id, name: id, brand: "Unavailable" }))
+  ];
+  const picked = await browseAllModels({
+    id: provider.id,
+    name: provider.name,
+    apiKey: "",
+    models: entries.map((model) => ({
+      id: model.id,
+      name: model.name,
+      brand: model.brand ?? "",
+      family: "",
+      modelFormat: "openai",
+      upstreamModelId: model.id,
+      customDisplayName: getModelDisplayNameOverride(provider, model.id)
+    }))
+  }, loadPreferences());
+  if (!picked || typeof picked !== "object") return;
+  const current = getModelDisplayNameOverride(provider, picked.id);
+  const known = storedIds.has(picked.id);
+  const action = await p8.select({
+    message: `${provider.name} (${provider.id}) \xB7 ${picked.id}`,
+    options: [
+      ...known ? [{ value: "set", label: "Set display name", hint: `Original: ${picked.name || picked.id}` }] : [],
+      ...current ? [{ value: "reset", label: "Reset to original", hint: `Current: ${current}` }] : [],
+      { value: "back", label: "Go back" }
+    ]
+  });
+  if (p8.isCancel(action) || action === "back") return;
+  let value = null;
+  if (action === "set") {
+    const entered = await p8.text({
+      message: `Display name (original: ${picked.name || picked.id})`,
+      initialValue: current ?? (picked.name || picked.id),
+      validate: (name) => normalizeModelDisplayName(name) ? void 0 : `Enter 1\u2013${MODEL_DISPLAY_NAME_MAX_LENGTH} characters without line breaks or control characters.`
+    });
+    if (p8.isCancel(entered)) return;
+    value = entered;
+  }
+  const result = setModelDisplayNameOverride(provider.id, picked.id, value);
+  if (result.ok) p8.log.success(value === null ? "Display name reset." : "Display name saved. Reopen running clients to see the updated catalog.");
+  else p8.log.error(result.error);
+}
 function parseContextSizeInput(text7) {
   const match = /^\s*(\d+(?:\.\d+)?)\s*([km])?\s*$/i.exec(text7);
   if (!match) return void 0;
@@ -3488,7 +3548,7 @@ async function runModelContextMenu(providerId, model) {
     if (choice === "test") {
       const spinner11 = p8.spinner();
       spinner11.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-VROHDG2M.js");
+      const { testModel } = await import("./test-model-QSGTXY3O.js");
       const result = await testModel(providerId, current.id);
       spinner11.stop("");
       if (!result.ok) {
@@ -6918,7 +6978,7 @@ function externalCatalogEntryFromTemplate(template, entry, priority, visibility,
     ...template,
     ...generated,
     slug: entry.slug,
-    display_name: `${generated.display_name} \xB7 ${entry.resolved.providerName}`,
+    display_name: resolvedModel.customDisplayName ?? `${generated.display_name} \xB7 ${entry.resolved.providerName}`,
     visibility,
     multi_agent_version: multiAgentVersion
   };
@@ -7809,7 +7869,7 @@ Error: ${launchPlan.error}
     activeProvider = resolved.provider;
     selectedModel = resolved.model;
     if (!agentStdout) {
-      p10.log.step(`Using ${selectedModel.name || selectedModel.id} (${activeProvider.name})`);
+      p10.log.step(`Using ${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} (${activeProvider.name})`);
     }
   } else if (!configOnly) {
     let currentInitialProvider = prefs.lastCodexProvider && compatible.some((o) => o.id === prefs.lastCodexProvider) ? prefs.lastCodexProvider : compatible[0].id;
@@ -9171,7 +9231,7 @@ Error: ${launchPlan.error}
     activeProvider = resolved.provider;
     selectedModel = resolved.model;
     if (!agentStdout) {
-      p12.log.step(`Using ${selectedModel.name || selectedModel.id} (${activeProvider.name})`);
+      p12.log.step(`Using ${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} (${activeProvider.name})`);
     }
   } else {
     if (!agentStdout) {
@@ -9231,7 +9291,7 @@ Error: ${launchPlan.error}
   const providerRoutes = launchModels.map((m) => ({
     aliasId: m.id,
     realModelId: m.upstreamModelId || m.id,
-    displayName: m.name || m.id,
+    displayName: m.customDisplayName || m.name || m.id,
     upstreamUrl: m.baseUrl || m.apiBaseUrl || "",
     apiKey: launchApiKey,
     modelFormat: m.modelFormat,
@@ -9260,7 +9320,7 @@ Error: ${launchPlan.error}
         resolvedFavs.push({
           aliasId: model.id,
           realModelId: model.upstreamModelId || model.id,
-          displayName: model.name || model.id,
+          displayName: model.customDisplayName || model.name || model.id,
           upstreamUrl: model.baseUrl || model.apiBaseUrl || "",
           apiKey,
           modelFormat: model.modelFormat,
@@ -9295,7 +9355,7 @@ Error: ${launchPlan.error}
     routesMap.set(selectedModel.id, {
       aliasId: selectedModel.id,
       realModelId: selectedModel.upstreamModelId || selectedModel.id,
-      displayName: selectedModel.name || selectedModel.id,
+      displayName: selectedModel.customDisplayName || selectedModel.name || selectedModel.id,
       upstreamUrl: selectedModel.baseUrl || selectedModel.apiBaseUrl || "",
       apiKey: launchApiKey,
       modelFormat: selectedModel.modelFormat,
@@ -15229,7 +15289,7 @@ async function resolveClaudeAppCatalog(selectedProvider, selectedModel, compatib
 function modelToServerModelInfo(model, provider, overrides = {}) {
   return {
     id: model.id,
-    name: model.name,
+    name: model.customDisplayName ?? model.name,
     isFree: model.isFree ?? false,
     freeStatus: model.freeStatus,
     brand: model.brand ?? "",
@@ -18675,7 +18735,7 @@ Error: ${launchPlan.error}
     activeProvider = resolved.provider;
     selectedModel = resolved.model;
     if (!agentStdout) {
-      p16.log.step(`Using ${selectedModel.name || selectedModel.id} (${activeProvider.name})`);
+      p16.log.step(`Using ${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} (${activeProvider.name})`);
     }
     if (!dryRun) recordLaunchSelection("claude", activeProvider.id, selectedModel.id, prefs);
   } else {
@@ -18767,7 +18827,7 @@ Error: ${launchPlan.error}
     if (supportsClaudeTransparentMode(selectedModel)) {
       useHttpProxy = true;
     } else {
-      p16.log.info(`${selectedModel.name || selectedModel.id} can't run alongside your normal Claude models, so this launch uses Relay models only.`);
+      p16.log.info(`${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} can't run alongside your normal Claude models, so this launch uses Relay models only.`);
     }
   }
   if (useHttpProxy) {
@@ -19099,7 +19159,7 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-QULL4LGW.js");
+      const { stopUiServer } = await import("./ui-command-UQ66VMVS.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
@@ -19112,11 +19172,11 @@ Options:
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-QULL4LGW.js");
+    const { runUiCommand } = await import("./ui-command-UQ66VMVS.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-MRWT5SIQ.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-JZCRA5XV.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;

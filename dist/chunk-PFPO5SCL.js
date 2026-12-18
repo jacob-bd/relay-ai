@@ -170,6 +170,16 @@ var init_provider_templates = __esm({
         supported: true
       },
       {
+        id: "cheaper-inference",
+        name: "Cheaper Inference",
+        authType: "api",
+        npm: "@ai-sdk/openai-compatible",
+        defaultBaseUrl: "https://api.cheaperinference.com/v1",
+        signupUrl: "https://www.cheaperinference.com/dashboard/keys",
+        modelSource: "api-list",
+        supported: true
+      },
+      {
         id: "deepseek",
         name: "DeepSeek",
         authType: "api",
@@ -524,4 +534,4 @@ export {
   provider_templates_exports,
   init_provider_templates
 };
-//# sourceMappingURL=chunk-HXUDZ5HR.js.map
+//# sourceMappingURL=chunk-PFPO5SCL.js.map

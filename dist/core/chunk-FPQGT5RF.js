@@ -125,6 +125,16 @@ var PROVIDER_TEMPLATES = [
     supported: true
   },
   {
+    id: "cheaper-inference",
+    name: "Cheaper Inference",
+    authType: "api",
+    npm: "@ai-sdk/openai-compatible",
+    defaultBaseUrl: "https://api.cheaperinference.com/v1",
+    signupUrl: "https://www.cheaperinference.com/dashboard/keys",
+    modelSource: "api-list",
+    supported: true
+  },
+  {
     id: "deepseek",
     name: "DeepSeek",
     authType: "api",
@@ -492,7 +502,7 @@ import { join } from "path";
 // package.json
 var package_default = {
   name: "@jacobbd/relay-ai",
-  version: "0.22.16",
+  version: "0.22.17",
   publishConfig: {
     access: "public"
   },
@@ -2601,6 +2611,16 @@ function getProviderModels(provider) {
   }
   return applyFreeMarks(provider, applyContextWindowOverrides(provider, [...models.values()]));
 }
+var MODEL_DISPLAY_NAME_MAX_LENGTH = 200;
+function normalizeModelDisplayName(value) {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)) return void 0;
+  const name = value.trim();
+  return name && name.length <= MODEL_DISPLAY_NAME_MAX_LENGTH ? name : void 0;
+}
+function getModelDisplayNameOverride(provider, modelId) {
+  const names = provider.modelDisplayNameOverrides;
+  return names && Object.hasOwn(names, modelId) ? names[modelId] : void 0;
+}
 function modelIdError(value) {
   if (typeof value !== "string" || !value.trim()) return "Model ID is required.";
   if (value.trim().length > 512 || /[\s\u0000-\u001f\u007f]/u.test(value.trim())) {
@@ -2683,6 +2703,13 @@ function parseProvider(raw) {
   }
   if (p.nameCustomized === true) provider.nameCustomized = true;
   if (typeof p.refreshedAt === "string") provider.refreshedAt = p.refreshedAt;
+  if (p.modelDisplayNameOverrides && typeof p.modelDisplayNameOverrides === "object" && !Array.isArray(p.modelDisplayNameOverrides)) {
+    const names = Object.fromEntries(Object.entries(p.modelDisplayNameOverrides).flatMap(([id, value]) => {
+      const name = normalizeModelDisplayName(value);
+      return id === id.trim() && !modelIdError(id) && name ? [[id, name]] : [];
+    }));
+    if (Object.keys(names).length) provider.modelDisplayNameOverrides = names;
+  }
   if (p.modelKindOverrides && typeof p.modelKindOverrides === "object" && !Array.isArray(p.modelKindOverrides)) {
     const kinds2 = {};
     for (const [modelId, kind] of Object.entries(p.modelKindOverrides)) {
@@ -6647,11 +6674,17 @@ function cachedModelToLocal(cached2, provider, metadata = loadModelsDevCache(), 
     providerId: provider.id,
     templateId: provider.templateId
   });
+  const customDisplayName = getModelDisplayNameOverride(provider, cached2.id);
+  const presentation = (id2) => ({
+    ...customDisplayName ? { customDisplayName } : {},
+    ...id2 !== cached2.id ? { registryModelId: cached2.id } : {}
+  });
   if (cached2.modelFormat === "cloud-code") {
     const { id: id2 } = normalizeGoogleModelId(cached2.id, "");
     return {
       id: id2,
       name: cached2.name,
+      ...presentation(id2),
       family: cached2.family ?? "",
       brand: cached2.brand ?? deriveBrand(cached2.family ?? ""),
       modelFormat: "cloud-code",
@@ -6680,6 +6713,7 @@ function cachedModelToLocal(cached2, provider, metadata = loadModelsDevCache(), 
   return {
     id,
     name: npm === "@ai-sdk/google" ? normalizeGoogleDisplayName(cached2.name, id) : cached2.name,
+    ...presentation(id),
     family,
     brand: npm === "@ai-sdk/google" ? deriveBrand(family) : cached2.brand ?? deriveBrand(cached2.family ?? ""),
     modelFormat: preferAnthropic ? "anthropic" : metadataNpm ? resolvedFormat : cached2.modelFormat ?? endpoint.format,
@@ -8579,7 +8613,7 @@ function wrapPoolError(error) {
 }
 var sessions = new PoolSessionRoutes();
 async function memberModel(routeId, context) {
-  const { createRelayModel: createRelayModel2 } = await import("./model-2LWJBWHX.js");
+  const { createRelayModel: createRelayModel2 } = await import("./model-2LFFDTBS.js");
   return createRelayModel2(routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
@@ -8958,7 +8992,7 @@ function toDescriptor(provider, model, favorites) {
     providerShortName,
     modelId: model.id,
     upstreamModelId,
-    displayName: model.name,
+    displayName: getModelDisplayNameOverride(provider, model.id) ?? model.name,
     authType: provider.authType ?? "api",
     favorite: favorites.has(favoriteKey(provider.id, model.id)),
     ...model.contextWindow !== void 0 ? { contextWindow: model.contextWindow } : {},
@@ -9180,4 +9214,4 @@ export {
   loadCoreRegistry,
   listRelayModels
 };
-//# sourceMappingURL=chunk-VMLO5LFR.js.map
+//# sourceMappingURL=chunk-FPQGT5RF.js.map

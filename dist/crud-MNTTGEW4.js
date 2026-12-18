@@ -8,6 +8,7 @@ import {
   removeProviderFromRegistry,
   renameProvider,
   setContextWindowOverride,
+  setModelDisplayNameOverride,
   setModelHidden,
   setModelKindOverride,
   setModelMarkedFree,
@@ -16,12 +17,12 @@ import {
   setProviderServerUrl,
   setRegistrySubscriptionFilter,
   toggleProviderEnabled
-} from "./chunk-RMHD2LUA.js";
-import "./chunk-ILI5GSWH.js";
+} from "./chunk-EG3NT2G7.js";
+import "./chunk-K4ITHXAV.js";
 import "./chunk-5HGLQHX6.js";
-import "./chunk-4FHUFOD3.js";
-import "./chunk-VJLDAFL5.js";
-import "./chunk-HXUDZ5HR.js";
+import "./chunk-M2DYRKBD.js";
+import "./chunk-PNAKVY2U.js";
+import "./chunk-PFPO5SCL.js";
 import "./chunk-W32XKRNU.js";
 import "./chunk-XEH2JMTL.js";
 import "./chunk-JIDIH7DS.js";
@@ -34,6 +35,7 @@ export {
   removeProviderFromRegistry,
   renameProvider,
   setContextWindowOverride,
+  setModelDisplayNameOverride,
   setModelHidden,
   setModelKindOverride,
   setModelMarkedFree,
@@ -43,4 +45,4 @@ export {
   setRegistrySubscriptionFilter,
   toggleProviderEnabled
 };
-//# sourceMappingURL=crud-7LGPQ54I.js.map
+//# sourceMappingURL=crud-MNTTGEW4.js.map

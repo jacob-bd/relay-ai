@@ -1,10 +1,11 @@
 # Changelog
 
-## [Unreleased]
+## [0.22.17] - 2026-12-18
 
 ### Added
 
-- Add Cheaper Inference with `relay-ai providers add cheaper-inference` or **Add provider** in the UI. Model discovery checks for streaming, tools and Chat Completions.
+- **Account-scoped model display names.** Rename or reset a model's label in **Providers & Keys → Models**, `relay-ai ui`, or `relay-ai providers` without changing its model ID, routing, favorites, or the provider's current name. Overrides stay with the provider account and survive model refreshes. Thanks to [@Om-Chavan501](https://github.com/Om-Chavan501) in [PR #98](https://github.com/jacob-bd/relay-ai/pull/98).
+- **Cheaper Inference built-in provider template.** Add Cheaper Inference via `relay-ai providers add cheaper-inference` or **Add provider** in the UI (`https://api.cheaperinference.com/v1`). Model discovery requests streaming text models with tool use, keeps Chat Completions models, and preserves per-million input, output, and cache prices. Thanks to [@fab-keak](https://github.com/fab-keak) in [PR #99](https://github.com/jacob-bd/relay-ai/pull/99).
 
 ## [0.22.16] - 2026-12-12
 

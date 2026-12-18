@@ -31,7 +31,8 @@ export function filterProviderModels(models, query, opts = {}) {
   const freeOnly = Boolean(opts.freeOnly);
 
   return models.filter(model => {
-    if (needle && !matchesModelSearch(model.id, needle) && !matchesModelSearch(model.name ?? '', needle)) {
+    if (needle && !matchesModelSearch(model.id, needle) && !matchesModelSearch(model.name ?? '', needle)
+      && !matchesModelSearch(model.customDisplayName ?? '', needle) && !matchesModelSearch(model.registryModelId ?? '', needle)) {
       return false;
     }
     if (minCtx > 0 && (model.contextWindow ?? 0) < minCtx) {
