@@ -71,7 +71,7 @@ export function buildHttpProxyRoutes(
         claudeCodeContextWindow(model),
       ),
       gatewayAliasId,
-      displayName: `${model.name || model.id} (${provider.name})`,
+      displayName: `${model.customDisplayName || model.name || model.id} (${provider.name})`,
     });
   }
 

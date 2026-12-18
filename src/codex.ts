@@ -656,7 +656,7 @@ export async function runCodexCommand(
     activeProvider = resolved.provider;
     selectedModel = resolved.model;
     if (!agentStdout) {
-      p.log.step(`Using ${selectedModel.name || selectedModel.id} (${activeProvider.name})`);
+      p.log.step(`Using ${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} (${activeProvider.name})`);
     }
   } else if (!configOnly) {
     let currentInitialProvider = prefs.lastCodexProvider && compatible.some(o => o.id === prefs.lastCodexProvider)

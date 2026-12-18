@@ -58,6 +58,22 @@ describe('registry/custom-endpoint update', () => {
 
   afterEach(() => vi.unstubAllEnvs());
 
+  it.each([undefined, 'New label'])('retains the latest display-name state during discovery (%s)', async (name) => {
+    const provider = customProvider({ modelDisplayNameOverrides: { old: 'Stale label' } });
+    vi.mocked(io.loadRegistry).mockReturnValue(registryWith(provider));
+    vi.mocked(fetchTemplate.fetchTemplateModels).mockImplementationOnce(async () => {
+      vi.mocked(io.loadRegistry).mockReturnValue(registryWith(customProvider({ modelDisplayNameOverrides: name ? { old: name } : undefined })));
+      return {
+        models: [{ id: 'old', name: 'Updated original', upstreamModelId: 'old', modelFormat: 'openai' }],
+        baseUrl: 'https://new.example.com/v1',
+      };
+    });
+    expect((await updateCustomEndpointProvider({ providerId: provider.id, baseUrl: 'https://new.example.com/v1' })).updated).toBe(true);
+    const actual = vi.mocked(io.saveRegistry).mock.calls.at(-1)?.[0].providers[0];
+    expect(actual?.modelDisplayNameOverrides).toEqual(name ? { old: name } : undefined);
+    expect(actual?.modelsCache?.models[0]?.name).toBe('Updated original');
+  });
+
   it('refuses to rename onto another provider\'s name', async () => {
     const provider = customProvider();
     const other = customProvider({ id: 'custom-other', name: 'Other Gateway', authRef: 'keyring:provider:custom-other' });

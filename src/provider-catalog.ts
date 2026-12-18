@@ -108,7 +108,7 @@ export function localProvidersToServerModels(localProviders: LocalProvider[]): S
   return localProviders.flatMap(provider =>
     provider.models.map(model => ({
       id: model.id,
-      name: model.name,
+      name: model.customDisplayName ?? model.name,
       isFree: model.isFree ?? false,
       freeStatus: model.freeStatus,
       brand: model.brand,

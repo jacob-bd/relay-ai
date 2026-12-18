@@ -59,7 +59,7 @@ function externalCatalogEntryFromTemplate(
     ...template,
     ...generated,
     slug: entry.slug,
-    display_name: `${generated.display_name} · ${entry.resolved.providerName}`,
+    display_name: resolvedModel.customDisplayName ?? `${generated.display_name} · ${entry.resolved.providerName}`,
     visibility,
     multi_agent_version: multiAgentVersion,
   };

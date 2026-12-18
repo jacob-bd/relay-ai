@@ -16,7 +16,7 @@ import type { CachedModel, ProviderRegistry, RegistryProvider } from './types.js
 import { isValidProviderId } from './validate.js';
 import { getTemplateById } from '../provider-templates.js';
 import { classifyFreeStatus, isFreeStatus } from '../free-models.js';
-import { getProviderModels } from './provider-models.js';
+import { getModelDisplayNameOverride, getProviderModels } from './provider-models.js';
 import { enrichModelsForProviderPricing, buildPricingIndex, loadPricingCache } from './pricing.js';
 import { reconcileCachedModelProtocol } from './model-protocol.js';
 
@@ -42,12 +42,19 @@ export function cachedModelToLocal(
     templateId: provider.templateId,
   });
 
+  const customDisplayName = getModelDisplayNameOverride(provider, cached.id);
+  const presentation = (id: string) => ({
+    ...(customDisplayName ? { customDisplayName } : {}),
+    ...(id !== cached.id ? { registryModelId: cached.id } : {}),
+  });
+
   // Cloud Code models route through the cloud-code proxy — no SDK endpoint needed.
   if (cached.modelFormat === 'cloud-code') {
     const { id } = normalizeGoogleModelId(cached.id, '');
     return {
       id,
       name: cached.name,
+      ...presentation(id),
       family: cached.family ?? '',
       brand: cached.brand ?? deriveBrand(cached.family ?? ''),
       modelFormat: 'cloud-code',
@@ -89,6 +96,7 @@ export function cachedModelToLocal(
   return {
     id,
     name: npm === '@ai-sdk/google' ? normalizeGoogleDisplayName(cached.name, id) : cached.name,
+    ...presentation(id),
     family,
     brand: npm === '@ai-sdk/google' ? deriveBrand(family) : (cached.brand ?? deriveBrand(cached.family ?? '')),
     modelFormat: preferAnthropic ? 'anthropic' : (metadataNpm ? resolvedFormat : cached.modelFormat ?? endpoint.format),

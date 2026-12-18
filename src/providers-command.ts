@@ -44,10 +44,11 @@ import {
   renameProvider,
   toggleProviderEnabled,
   setContextWindowOverride,
+  setModelDisplayNameOverride,
 } from './registry/crud.js';
 import { validateProviderName } from './registry/provider-name.js';
 import { loadRegistry, saveRegistry } from './registry/io.js';
-import { getAgentProviderModels, getProviderModels, supportsManualModels } from './registry/provider-models.js';
+import { getAgentProviderModels, getModelDisplayNameOverride, getProviderModels, MODEL_DISPLAY_NAME_MAX_LENGTH, normalizeModelDisplayName, supportsManualModels } from './registry/provider-models.js';
 import { runManualModelAddFlow, runManualModelRemoveFlow } from './manual-model-wizard.js';
 import { runVertexModelAccessFlow, runVertexModelAddFlow, runVertexModelRemoveFlow, runVertexModelResetFlow } from './vertex-models-wizard.js';
 import { isVertexAnthropicProvider } from './registry/vertex-anthropic.js';
@@ -1191,6 +1192,9 @@ async function runProviderDetail(id: string): Promise<'back' | 'removed' | 'fail
       hint: 'Measure the context separately, or type a size yourself',
     });
   }
+  if (getProviderModels(provider).length || Object.keys(provider.modelDisplayNameOverrides ?? {}).length) {
+    detailOptions.push({ value: 'model-display-name', label: 'Edit model display name', hint: 'Set or reset a label for this account' });
+  }
   // Vertex reads its list live from vertex-models.json; there is nothing to fetch.
   if (!vertex) {
     detailOptions.push({
@@ -1269,6 +1273,11 @@ async function runProviderDetail(id: string): Promise<'back' | 'removed' | 'fail
   if (action === 'add-model') return (await runManualModelAddFlow(provider)) === 0 ? 'back' : 'failed';
   if (action === 'remove-model') return (await runManualModelRemoveFlow(provider)) === 0 ? 'back' : 'failed';
 
+  if (action === 'model-display-name') {
+    await runModelDisplayNameMenu(provider);
+    return 'back';
+  }
+
   if (action === 'model-context') {
     const cachedModels = getAgentProviderModels(provider);
     const localModels = cachedModels
@@ -1338,6 +1347,52 @@ async function runProviderDetail(id: string): Promise<'back' | 'removed' | 'fail
 }
 
 /** "128K", "1.5M", "40960" → tokens; undefined when it is not a size. */
+async function runModelDisplayNameMenu(provider: RegistryProvider): Promise<void> {
+  const stored = getProviderModels(provider);
+  const storedIds = new Set(stored.map(model => model.id));
+  const entries = [
+    ...stored,
+    ...Object.keys(provider.modelDisplayNameOverrides ?? {}).filter(id => !storedIds.has(id))
+      .map(id => ({ id, name: id, brand: 'Unavailable' })),
+  ];
+  const picked = await browseAllModels({
+    id: provider.id,
+    name: provider.name,
+    apiKey: '',
+    models: entries.map(model => ({
+      id: model.id, name: model.name, brand: model.brand ?? '', family: '',
+      modelFormat: 'openai', upstreamModelId: model.id,
+      customDisplayName: getModelDisplayNameOverride(provider, model.id),
+    })),
+  }, loadPreferences());
+  if (!picked || typeof picked !== 'object') return;
+  const current = getModelDisplayNameOverride(provider, picked.id);
+  const known = storedIds.has(picked.id);
+  const action = await p.select({
+    message: `${provider.name} (${provider.id}) · ${picked.id}`,
+    options: [
+      ...(known ? [{ value: 'set', label: 'Set display name', hint: `Original: ${picked.name || picked.id}` }] : []),
+      ...(current ? [{ value: 'reset', label: 'Reset to original', hint: `Current: ${current}` }] : []),
+      { value: 'back', label: 'Go back' },
+    ],
+  });
+  if (p.isCancel(action) || action === 'back') return;
+  let value: string | null = null;
+  if (action === 'set') {
+    const entered = await p.text({
+      message: `Display name (original: ${picked.name || picked.id})`,
+      initialValue: current ?? (picked.name || picked.id),
+      validate: name => normalizeModelDisplayName(name) ? undefined
+        : `Enter 1–${MODEL_DISPLAY_NAME_MAX_LENGTH} characters without line breaks or control characters.`,
+    });
+    if (p.isCancel(entered)) return;
+    value = entered;
+  }
+  const result = setModelDisplayNameOverride(provider.id, picked.id, value);
+  if (result.ok) p.log.success(value === null ? 'Display name reset.' : 'Display name saved. Reopen running clients to see the updated catalog.');
+  else p.log.error(result.error);
+}
+
 export function parseContextSizeInput(text: string): number | undefined {
   const match = /^\s*(\d+(?:\.\d+)?)\s*([km])?\s*$/i.exec(text);
   if (!match) return undefined;

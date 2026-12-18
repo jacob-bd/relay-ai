@@ -1557,7 +1557,7 @@ export async function runClaudeCommand(parsed: ParsedArgs): Promise<number> {
     activeProvider = resolved.provider;
     selectedModel = resolved.model;
     if (!agentStdout) {
-      p.log.step(`Using ${selectedModel.name || selectedModel.id} (${activeProvider.name})`);
+      p.log.step(`Using ${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} (${activeProvider.name})`);
     }
     if (!dryRun) recordLaunchSelection('claude', activeProvider.id, selectedModel.id, prefs);
   } else {
@@ -1660,7 +1660,7 @@ export async function runClaudeCommand(parsed: ParsedArgs): Promise<number> {
     if (supportsClaudeTransparentMode(selectedModel)) {
       useHttpProxy = true;
     } else {
-      p.log.info(`${selectedModel.name || selectedModel.id} can't run alongside your normal Claude models, so this launch uses Relay models only.`);
+      p.log.info(`${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} can't run alongside your normal Claude models, so this launch uses Relay models only.`);
     }
   }
 

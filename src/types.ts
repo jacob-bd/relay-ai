@@ -48,6 +48,10 @@ export interface LocalProviderModel {
   family: string;
   brand: string;
   modelFormat: 'anthropic' | 'openai' | 'cloud-code';
+  /** Optional user label; name remains the original model name. */
+  customDisplayName?: string;
+  /** Original registry id if this presentation model uses a normalized id. */
+  registryModelId?: string;
   /** Wire id sent to the upstream API (OpenCode api.id); may differ from catalog id, e.g. gpt-5.5-fast → gpt-5.5. */
   upstreamModelId: string;
   baseUrl?: string;        // set for anthropic-format models

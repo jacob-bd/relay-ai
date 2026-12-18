@@ -10,6 +10,8 @@ export interface AntigravityRoute {
   /** Upstream model ID used for actual API calls. */
   upstreamModelId: string;
   displayName: string;
+  /** Distinguish custom-label collisions without changing a route ID. */
+  hasCustomDisplayName?: boolean;
   modelFormat?: 'anthropic' | 'openai' | 'cloud-code';
   /** Vercel AI SDK npm package for the provider. */
   npm: string;

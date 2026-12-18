@@ -45,6 +45,14 @@ Open a provider in `relay-ai ui` (**Providers & Keys** → provider) to see its 
 - **Bulk select**: tick rows, or use **Select non-chat** to tick every visible model whose type is known and is not Chat, then **Hide**, **Unhide** or **Clear**. Nothing is hidden until you click Hide.
 - **Context size pencil**: type a size such as `128K` or `1M` and save. A size you type is labelled **manual**, wins over everything else, and survives refreshes. ↺ resets it. In the terminal: `relay-ai providers` → provider → **Test a model / set context size**.
 
+### Custom model display names
+
+In Relay's UI, open **Providers & Keys**, select a provider account, then choose **Edit name** beside a model. The editor shows the original name, model ID, and account. Use **Reset to original** to follow the provider's current name again. Hidden models can be renamed without unhiding them; stored models that cannot currently be launched can still be renamed from the account's Models page.
+
+In the terminal, run `relay-ai providers`, select the account, then choose **Edit model display name**. Search by the original name, custom name, or model ID.
+
+Names are saved per account and model (including manually added models). They survive refreshes and upgrades and do not change model IDs, credentials, capabilities, or favorites. If a model temporarily disappears, its name is kept for the same ID; use **Manage name** to clear a saved name for a missing model. Use distinct labels if you want them to be distinguishable in clients that only display the label.
+
 ## Custom endpoints
 
 Custom OpenAI-compatible and Anthropic-compatible endpoints (self-hosted vLLM, company gateways, LiteLLM and similar) often list models without context sizes. Relay fills the gap in three ways, and labels each size so you know how much to trust it:

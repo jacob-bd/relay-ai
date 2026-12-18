@@ -4,7 +4,7 @@ import { loadPreferences } from '../config.js';
 import { getReasoningCapabilities } from '../provider-factory.js';
 import { resolveModelReasoningMetadata } from '../registry/models-dev.js';
 import { loadRegistry } from '../registry/io.js';
-import { getProviderModels } from '../registry/provider-models.js';
+import { getModelDisplayNameOverride, getProviderModels } from '../registry/provider-models.js';
 import { resolveProviderTemplate } from '../registry/resolve-template.js';
 import { REGISTRY_SCHEMA_VERSION, type CachedModel, type ProviderRegistry, type RegistryProvider } from '../registry/types.js';
 import { RelayCoreError } from './errors.js';
@@ -92,7 +92,7 @@ function toDescriptor(provider: RegistryProvider, model: CachedModel, favorites:
     providerShortName,
     modelId: model.id,
     upstreamModelId,
-    displayName: model.name,
+    displayName: getModelDisplayNameOverride(provider, model.id) ?? model.name,
     authType: provider.authType ?? 'api',
     favorite: favorites.has(favoriteKey(provider.id, model.id)),
     ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),

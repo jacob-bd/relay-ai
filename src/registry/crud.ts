@@ -14,7 +14,7 @@ import { loadRegistry, saveRegistry } from './io.js';
 import { findProviderNameConflict, normalizeProviderName, uniqueProviderName, validateProviderName } from './provider-name.js';
 import { providerKind } from './provider-kind.js';
 import { MODEL_KINDS, type ModelKind } from './model-kind.js';
-import { getProviderModels, isValidContextWindow, MAX_CONTEXT_WINDOW_OVERRIDE, MIN_CONTEXT_WINDOW_OVERRIDE } from './provider-models.js';
+import { getModelDisplayNameOverride, getProviderModels, isValidContextWindow, modelIdError, normalizeModelDisplayName, MODEL_DISPLAY_NAME_MAX_LENGTH, MAX_CONTEXT_WINDOW_OVERRIDE, MIN_CONTEXT_WINDOW_OVERRIDE } from './provider-models.js';
 import { refreshProviderModels } from './refresh-models.js';
 import type { ModelTestResult, RegistryProvider, RegistrySubscriptionFilter } from './types.js';
 
@@ -242,6 +242,35 @@ export function setContextWindowOverride(
   else delete provider.contextWindowOverrides;
   saveRegistry(registry);
   return contextWindow === null ? { ok: true, contextWindow: null } : { ok: true, contextWindow, source };
+}
+
+export function setModelDisplayNameOverride(
+  providerId: string,
+  modelId: string,
+  value: unknown,
+): { ok: true; customDisplayName: string | null } | { ok: false; error: string } {
+  const idError = modelIdError(modelId);
+  if (idError || modelId !== modelId.trim()) return { ok: false, error: idError ?? 'Use the exact model ID.' };
+  const name = value === null ? null : normalizeModelDisplayName(value);
+  if (name === undefined) {
+    return { ok: false, error: `Enter a display name of 1–${MODEL_DISPLAY_NAME_MAX_LENGTH} characters without line breaks or control characters.` };
+  }
+  const registry = loadRegistry();
+  const provider = registry.providers.find(p => p.id === providerId);
+  if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
+  const previous = getModelDisplayNameOverride(provider, modelId);
+  if (!(name === null && previous !== undefined) && !getProviderModels(provider).some(m => m.id === modelId)) {
+    return { ok: false, error: `Model not found: ${modelId}` };
+  }
+  if ((previous ?? null) !== name) {
+    const names: Record<string, string> = Object.assign(Object.create(null), provider.modelDisplayNameOverrides);
+    if (name === null) delete names[modelId];
+    else names[modelId] = name;
+    if (Object.keys(names).length) provider.modelDisplayNameOverrides = names;
+    else delete provider.modelDisplayNameOverrides;
+    saveRegistry(registry);
+  }
+  return { ok: true, customDisplayName: name };
 }
 
 export function addZenRegistryStub(opts?: {

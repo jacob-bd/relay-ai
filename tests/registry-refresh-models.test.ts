@@ -41,6 +41,27 @@ describe('registry/refresh-models', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([undefined, 'Saved during refresh'])('keeps the latest display-name override during refresh (%s)', async (latest) => {
+    const provider: RegistryProvider = {
+      id: 'openai-oauth', templateId: 'openai', name: 'OpenAI', enabled: true, authRef: 'fixture',
+      authType: 'oauth', api: {}, addedAt: '2026-12-01', modelDisplayNameOverrides: { 'gpt-6.3-astra': 'Old label' },
+    };
+    const other = { ...provider, id: 'openai-oauth-2', modelDisplayNameOverrides: { 'gpt-6.3-astra': 'Other old label' } };
+    const registry = { schemaVersion: 1, providers: [provider, other] };
+    vi.mocked(global.fetch).mockImplementationOnce(async () => {
+      vi.mocked(io.loadRegistry).mockReturnValue({ schemaVersion: 1, providers: [
+        { ...provider, modelDisplayNameOverrides: latest ? { 'gpt-6.3-astra': latest } : undefined },
+        { ...other, modelDisplayNameOverrides: { 'gpt-6.3-astra': 'Other new label' } },
+      ] });
+      return new Response(JSON.stringify({ models: [{ slug: 'gpt-6.3-astra', title: 'New upstream name' }] }));
+    });
+    expect((await refreshProviderModels(provider.id, 'fixture', registry)).ok).toBe(true);
+    const saved = vi.mocked(io.saveRegistry).mock.calls.at(-1)![0];
+    expect(saved.providers[0]!.modelDisplayNameOverrides).toEqual(latest ? { 'gpt-6.3-astra': latest } : undefined);
+    expect(saved.providers[0]!.modelsCache?.models[0]?.name).toBe('New upstream name');
+    expect(saved.providers[1]!.modelDisplayNameOverrides).toEqual({ 'gpt-6.3-astra': 'Other new label' });
+  });
+
   it('does not apply cached PAYG pricing when refreshing Qwen Cloud Token Plan', async () => {
     const registry: ProviderRegistry = {
       schemaVersion: 1,

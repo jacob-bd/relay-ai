@@ -72,6 +72,10 @@ export function codexCatalogReasoningFields(
 
 /** Human-readable label for Codex catalog / provider name (registry names are often raw ids). */
 export function formatCodexModelLabel(model: LocalProviderModel): string {
+  return model.customDisplayName ?? originalCodexModelLabel(model);
+}
+
+function originalCodexModelLabel(model: LocalProviderModel): string {
   const trimmed = model.name.trim();
   if (trimmed && trimmed !== model.id) return trimmed;
 
@@ -140,7 +144,7 @@ export function catalogEntryFromModel(
     context_window: context,
     max_context_window: context,
     input_modalities: model.modalities ?? ['text', 'image'],
-    description: `${label} · ${providerName}`,
+    description: `${originalCodexModelLabel(model)} · ${providerName}`,
   };
 }
 
