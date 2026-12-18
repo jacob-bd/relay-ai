@@ -25,7 +25,7 @@ interface ProviderModelListRowProperty {
 interface ProviderModelListRow {
   id?: string;
   name?: string;
-  supported_parameters?: string[];
+  supported_parameters?: string[] | Record<string, string[]>;
   supported_endpoints?: string[];
   context_length?: number;
   contextWindow?: number;
@@ -103,8 +103,10 @@ function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedMod
     output: output ?? 0,
   };
 
-  const cacheRead = perMillion(toNumber(pricing.input_cache_read) ?? toNumber(pricing.cache_read));
-  const cacheWrite = perMillion(toNumber(pricing.input_cache_write) ?? toNumber(pricing.cache_write));
+  const cacheRead = perMillion(toNumber(pricing.input_cache_read) ?? toNumber(pricing.cache_read))
+    ?? toNumber(pricing.cache_read_input_per_million);
+  const cacheWrite = perMillion(toNumber(pricing.input_cache_write) ?? toNumber(pricing.cache_write))
+    ?? toNumber(pricing.cache_write_input_per_million);
   if (cacheRead !== undefined) cost.cache_read = cacheRead;
   if (cacheWrite !== undefined) cost.cache_write = cacheWrite;
 
@@ -339,9 +341,16 @@ export async function fetchTemplateModels(
 
     if (template.id === 'cheaper-inference') {
       // The catalog also contains models served only via Responses or Messages.
-      json = { data: json.data?.filter(row =>
-        Array.isArray(row.supported_endpoints) && row.supported_endpoints.includes('/v1/chat/completions'),
-      ) };
+      const chat = '/v1/chat/completions';
+      const data = json.data
+        ?.filter(row => Array.isArray(row.supported_endpoints) && row.supported_endpoints.includes(chat))
+        .map(row => ({
+          ...row,
+          supported_parameters: Array.isArray(row.supported_parameters)
+            ? row.supported_parameters
+            : row.supported_parameters?.[chat],
+        }));
+      json = { data };
     }
 
     const models = parseModelList(json, template.npm);
