@@ -152,6 +152,16 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     supported: true,
   },
   {
+    id: 'cheaper-inference',
+    name: 'Cheaper Inference',
+    authType: 'api',
+    npm: '@ai-sdk/openai-compatible',
+    defaultBaseUrl: 'https://api.cheaperinference.com/v1',
+    signupUrl: 'https://www.cheaperinference.com/dashboard/keys',
+    modelSource: 'api-list',
+    supported: true,
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     authType: 'api',

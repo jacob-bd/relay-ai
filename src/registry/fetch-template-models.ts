@@ -26,6 +26,7 @@ interface ProviderModelListRow {
   id?: string;
   name?: string;
   supported_parameters?: string[];
+  supported_endpoints?: string[];
   context_length?: number;
   contextWindow?: number;
   context_window?: number;
@@ -86,9 +87,11 @@ function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedMod
 
   const inputPerMillion =
     toNumber(pricing.input_per_1m_tokens) ??
+    toNumber(pricing.input_per_million) ??
     toNumber(pricing.inputPer1MTokens);
   const outputPerMillion =
     toNumber(pricing.output_per_1m_tokens) ??
+    toNumber(pricing.output_per_million) ??
     toNumber(pricing.outputPer1MTokens);
 
   const input = perMillion(inputPerToken) ?? inputPerMillion;
@@ -250,7 +253,10 @@ export async function fetchTemplateModels(
     return { models, baseUrl };
   }
 
-  const url = modelsUrl(baseUrl, template);
+  const catalogUrl = modelsUrl(baseUrl, template);
+  const url = template.id === 'cheaper-inference'
+    ? `${catalogUrl}?type=text&streaming=true&feature=tool-use`
+    : catalogUrl;
   const defaultTimeoutMs = endpointModelTimeoutMs(template.id, baseUrl);
   const effectiveTimeoutMs = clampModelTimeoutMs(timeoutMs ?? defaultTimeoutMs, defaultTimeoutMs);
   const controller = new AbortController();
@@ -329,6 +335,13 @@ export async function fetchTemplateModels(
       }
     } catch {
       // Failed to parse, use empty object
+    }
+
+    if (template.id === 'cheaper-inference') {
+      // The catalog also contains models served only via Responses or Messages.
+      json = { data: json.data?.filter(row =>
+        Array.isArray(row.supported_endpoints) && row.supported_endpoints.includes('/v1/chat/completions'),
+      ) };
     }
 
     const models = parseModelList(json, template.npm);

@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Add Cheaper Inference with `relay-ai providers add cheaper-inference` or **Add provider** in the UI. Model discovery checks for streaming, tools and Chat Completions.
+
 ## [0.22.16] - 2026-12-12
 
 ### Added

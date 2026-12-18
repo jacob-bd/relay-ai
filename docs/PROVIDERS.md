@@ -116,6 +116,11 @@ When you run `relay-ai providers add`, you can select from the following templat
 - **Base URL**: `https://api.atlascloud.ai/v1`
 - **Known Issues**: Multi-turn tool calls on Gemini 3 models currently fail with HTTP 400 on Atlas Cloud's OpenAI-compatible endpoint because thought signatures are not yet returned; Gemini 2.5, DeepSeek, Kimi, GLM, and Claude models work normally.
 
+### Cheaper Inference
+Run `relay-ai providers add cheaper-inference` and supply a [Cheaper Inference key](https://www.cheaperinference.com/dashboard/keys). Relay requests streaming text models with tool use and keeps models that accept Chat Completions. Inference is billed to the key's account.
+
+- **Base URL**: `https://api.cheaperinference.com/v1`
+
 ### Atlara
 - **Description**: Local-first, OpenAI-compatible API: open models (DeepSeek, GLM, Qwen) plus Claude, GPT and Gemini with one key. Model IDs are case-sensitive (for example `DeepSeek-V4.1-Flash`).
 - **Base URL**: `https://api.atlara.ai/v1`
