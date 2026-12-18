@@ -1162,6 +1162,44 @@ describe('OpenAI conversation identity', () => {
   });
 });
 
+describe('catalog reasoning levels on outgoing SDK requests', () => {
+  it.each([
+    ['google', 'gemini-helium', ['minimal', 'low', 'medium', 'high', 'xhigh']],
+    ['mistral', 'mistral-5-flash', ['low', 'high', 'max']],
+    ['mistral', 'mistral-5-nano', ['low', 'high', 'max']],
+    ['cerebras', 'inkling-2-small', ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']],
+  ] as const)('preserves each %s/%s effort through the SDK', async (provider, modelId, levels) => {
+    const npm = '@ai-sdk/' + provider;
+    const metadata = { reasoningEffortLevels: [...levels] };
+    expect(getReasoningCapabilities(npm, modelId, metadata).levels).toEqual(levels);
+    const sent: string[] = [];
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      sent.push(provider === 'google' ? body.generationConfig.thinkingConfig.thinkingLevel : body.reasoning_effort);
+      return new Response('captured', { status: 400 });
+    });
+    try {
+      const model = await createLanguageModel({ npm, modelId, apiKey: 'test' });
+      for (const level of levels) {
+        await expect((model as MockLanguageModelV4).doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+          providerOptions: effortProviderOptions(npm, level, modelId, metadata),
+        } as never)).rejects.toThrow();
+      }
+      expect(sent).toEqual(levels);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it.each(['gemini-helium', 'gemini-4-helium', 'models/gemini-helium-latest'])(
+    'recognizes %s without cached metadata', id => {
+      expect(getReasoningCapabilities('@ai-sdk/google', id).levels).toContain('xhigh');
+      expect(effortProviderOptions('@ai-sdk/google', 'xhigh', id))
+        .toEqual({ google: { thinkingConfig: { thinkingLevel: 'xhigh', includeThoughts: true } } });
+    });
+});
+
 describe('Google thinkingLevel xhigh workaround', () => {
   it('tunnels xhigh past @ai-sdk/google schema validation and restores it on outgoing fetch', async () => {
     const inner = new MockLanguageModelV4({ doGenerate: async () => { throw new Error('captured'); } });

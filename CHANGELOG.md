@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.22.18] - 2026-12-18
+
+### Fixed
+
+- **Gemini Helium.** Relay recognizes both `gemini-helium` and `gemini-4-helium`. The refreshed models.dev catalog includes all five thinking levels for Google's `gemini-helium`, from minimal through xhigh.
+- **Mistral 5 Flash and Nano.** Relay now sends the selected reasoning effort (low, high, or max) through the updated Mistral SDK.
+- **Cerebras Inkling 2 Small.** The reasoning picker now includes minimal, xhigh, and max alongside the previously available levels.
+
 ## [0.22.17] - 2026-12-18
 
 ### Added

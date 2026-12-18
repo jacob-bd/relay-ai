@@ -1018,6 +1018,7 @@ const GEMINI_HYDROGEN_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh'] as cons
  * selector for this model. Both values map to the same Mistral wire value.
  */
 const MISTRAL_EFFORT_LEVELS = ['high', 'none'] as const;
+const MISTRAL_5_EFFORT_LEVELS = ['low', 'high', 'max'] as const;
 /**
  * xAI reasoning ladders, per docs.x.ai (model-capabilities/text/reasoning):
  * grok-4.5 and later take `low | medium | high` (default `high`, reasoning
@@ -1078,10 +1079,10 @@ const GENERIC_EFFORT_VOCAB = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh
 const ANTHROPIC_WIRE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 /** Gemini 3-class `thinkingLevel` vocabulary (SDK-typed: minimal..high). */
 const GEMINI_DECLARED_EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
-/** Gemini 4 Hydrogen adds `xhigh` (`Extra`) to the thinkingLevel vocabulary. */
+/** Hydrogen, Neon and Helium add `xhigh` (`Extra`) to the thinkingLevel vocabulary. */
 const GEMINI_HYDROGEN_DECLARED_EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const;
-/** Values the Groq/Cerebras `reasoningEffort` provider option accepts. */
-const GROQ_CEREBRAS_WIRE_EFFORT_LEVELS = ['none', 'low', 'medium', 'high'] as const;
+/** Values the Groq `reasoningEffort` provider option accepts. */
+const GROQ_WIRE_EFFORT_LEVELS = ['none', 'low', 'medium', 'high'] as const;
 /** Values the Perplexity `reasoning_effort` provider option accepts. */
 const PERPLEXITY_WIRE_EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
 
@@ -1095,7 +1096,9 @@ const normalizeAnthropicDeclared = wireVocabulary(ANTHROPIC_WIRE_EFFORT_LEVELS);
 const normalizeGeminiDeclared = wireVocabulary(GEMINI_DECLARED_EFFORT_LEVELS);
 const normalizeGeminiHydrogenDeclared = wireVocabulary(GEMINI_HYDROGEN_DECLARED_EFFORT_LEVELS);
 const normalizeMistralDeclared = wireVocabulary(MISTRAL_EFFORT_LEVELS);
-const normalizeGroqDeclared = wireVocabulary(GROQ_CEREBRAS_WIRE_EFFORT_LEVELS);
+const normalizeMistral5Declared = wireVocabulary(MISTRAL_5_EFFORT_LEVELS);
+const normalizeCerebrasDeclared = wireVocabulary(GENERIC_EFFORT_VOCAB);
+const normalizeGroqDeclared = wireVocabulary(GROQ_WIRE_EFFORT_LEVELS);
 const normalizePerplexityDeclared = wireVocabulary(PERPLEXITY_WIRE_EFFORT_LEVELS);
 
 /**
@@ -1257,19 +1260,14 @@ function stripGeminiRoutePrefix(modelId: string): string {
 }
 
 /**
- * Gemini 4 Hydrogen and Gemini 4 Neon add an `Extra` (`xhigh`) thinkingLevel
+ * Hydrogen, Neon and Helium add an `Extra` (`xhigh`) thinkingLevel
  * rung beyond the standard Gemini 3/4 `low | medium | high` ladder. Other
  * Gemini 3/4 models (e.g. Gemini 4 Argon, Gemini 3.8 Flash) reject `"xhigh"`
  * with 400.
  */
 export function isGeminiHydrogenModel(modelId: string): boolean {
   const bare = stripGeminiRoutePrefix(modelId);
-  return bare === 'gemini-4-hydrogen'
-    || bare.startsWith('gemini-4-hydrogen-')
-    || bare.startsWith('gemini-4-hydrogen[')
-    || bare === 'gemini-4-neon'
-    || bare.startsWith('gemini-4-neon-')
-    || bare.startsWith('gemini-4-neon[');
+  return /^gemini-(?:4-(?:hydrogen|neon)|(?:4-)?helium)(?:$|-|\[)/.test(bare);
 }
 
 function isBridgedAntigravityGeminiHydrogen(
@@ -1287,7 +1285,8 @@ function isBridgedAntigravityGeminiHydrogen(
 
 function isGeminiReasoningModel(modelId: string): boolean {
   const lower = stripGeminiRoutePrefix(modelId);
-  return lower.startsWith('gemini-2.5-')
+  return isGeminiHydrogenModel(modelId)
+    || lower.startsWith('gemini-2.5-')
     || lower.startsWith('gemini-3')
     || lower.startsWith('gemini-3.')
     || lower.startsWith('gemini-4')
@@ -1300,6 +1299,11 @@ function isGemini3Model(modelId: string): boolean {
     || lower.startsWith('gemini-3.')
     || lower.startsWith('gemini-4')
     || lower.startsWith('gemini-4.');
+}
+
+// Mistral 5 Chat accepts a graded effort instead of the older on/off switch.
+function isMistral5Model(modelId: string): boolean {
+  return /^mistral-5-(?:flash|nano)(?:-|$)/i.test(modelId);
 }
 
 function isMistralReasoningModel(modelId: string): boolean {
@@ -2001,11 +2005,12 @@ function resolveRawReasoningCapabilities(
   }
 
   if (npm === '@ai-sdk/mistral') {
-    const declared = declaredEffortLevels(metadata, normalizeMistralDeclared);
+    const graded = isMistral5Model(modelId);
+    const declared = declaredEffortLevels(metadata, graded ? normalizeMistral5Declared : normalizeMistralDeclared);
     const isMistral = isMistralReasoningModel(modelId);
     if (declared.length > 0 || isMistral) {
       const levels = unionEffortLevels(
-        isMistral ? MISTRAL_EFFORT_LEVELS : null,
+        graded ? MISTRAL_5_EFFORT_LEVELS : isMistral ? MISTRAL_EFFORT_LEVELS : null,
         declared,
         npm,
         modelId,
@@ -2106,9 +2111,10 @@ function resolveRawReasoningCapabilities(
   // Groq / Cerebras / Perplexity: the SDK types a `reasoningEffort` provider
   // option with a fixed vocabulary, so declared levels can be offered verbatim
   // with no per-model rule at all. Sources are listed in the SDK's own option
-  // schemas (groq/cerebras: none..high; perplexity: minimal..high).
+  // schemas (Groq: none..high; Cerebras: declared strings; Perplexity: minimal..high).
   if (npm === '@ai-sdk/groq' || npm === '@ai-sdk/cerebras' || npm === '@ai-sdk/perplexity') {
-    const normalize = npm === '@ai-sdk/perplexity' ? normalizePerplexityDeclared : normalizeGroqDeclared;
+    const normalize = npm === '@ai-sdk/perplexity' ? normalizePerplexityDeclared
+      : npm === '@ai-sdk/cerebras' ? normalizeCerebrasDeclared : normalizeGroqDeclared;
     const levels = declaredEffortLevels(metadata, normalize);
     if (levels.length > 0) {
       return {
@@ -2252,7 +2258,7 @@ export function effortProviderOptions(
   // a sensitivity to values outside the SDK enum can never arise because the
   // capability side advertises exactly this set.
   if (npm === '@ai-sdk/groq' || npm === '@ai-sdk/cerebras') {
-    const declared = declaredEffortLevels(metadata, normalizeGroqDeclared);
+    const declared = declaredEffortLevels(metadata, npm === '@ai-sdk/cerebras' ? normalizeCerebrasDeclared : normalizeGroqDeclared);
     if (!declared.includes(effort)) return undefined;
     const key = npm === '@ai-sdk/groq' ? 'groq' : 'cerebras';
     return { [key]: { reasoningEffort: effort } };
@@ -2321,6 +2327,10 @@ export function effortProviderOptions(
 
   if (npm === '@ai-sdk/mistral') {
     if (!modelId || !isMistralReasoningModel(modelId)) return undefined;
+    if (isMistral5Model(modelId)) {
+      if (!normalizeMistral5Declared(effort)) return undefined;
+      return { mistral: { reasoningEffort: effort } };
+    }
     const reasoningEffort = effort === 'off' || effort === 'none' ? 'none' : 'high';
     return { mistral: { reasoningEffort } };
   }

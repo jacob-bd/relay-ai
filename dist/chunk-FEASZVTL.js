@@ -40,7 +40,7 @@ import { join } from "path";
 // package.json
 var package_default = {
   name: "@jacobbd/relay-ai",
-  version: "0.22.17",
+  version: "0.22.18",
   publishConfig: {
     access: "public"
   },
@@ -101,7 +101,7 @@ var package_default = {
     "@ai-sdk/google": "^4.0.64",
     "@ai-sdk/google-vertex": "^5.0.76",
     "@ai-sdk/groq": "^4.0.37",
-    "@ai-sdk/mistral": "^4.0.39",
+    "@ai-sdk/mistral": "^4.0.104",
     "@ai-sdk/openai": "^4.0.60",
     "@ai-sdk/openai-compatible": "^3.0.44",
     "@ai-sdk/perplexity": "^4.0.39",
@@ -2450,4 +2450,4 @@ export {
   saveToCredentialStore,
   isSecretServiceAvailable
 };
-//# sourceMappingURL=chunk-PNAKVY2U.js.map
+//# sourceMappingURL=chunk-FEASZVTL.js.map

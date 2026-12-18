@@ -158,15 +158,9 @@ describe('resolveModelReasoningMetadata', () => {
 });
 
 describe('bundled models.dev snapshot', () => {
-  // Guards against the bundled cache going stale in CI: if a refresh drops
-  // muse-spark (or is forgotten), this fails and signals the fixture needs updating.
-  it('resolves muse-spark reasoning effort to >=3 levels including medium', () => {
-    const result = resolveModelsDevEffort('meta/muse-spark-1.3-contributor', loadBundledModelsDevCache());
-    expect(result.kind).toBe('levels');
-    if (result.kind === 'levels') {
-      expect(result.levels.length).toBeGreaterThanOrEqual(3);
-      expect(result.levels).toContain('medium');
-    }
+  it('resolves all five Gemini Helium thinking levels from the bundled catalog', () => {
+    const result = resolveModelsDevEffort('gemini-helium', loadBundledModelsDevCache());
+    expect(result).toEqual({ kind: 'levels', levels: ['minimal', 'low', 'medium', 'high', 'xhigh'] });
   });
 });
 
