@@ -133,6 +133,11 @@ Run `relay-ai providers add cheaper-inference` and supply a [Cheaper Inference k
 - **Description**: Local-first, OpenAI-compatible API: open models (DeepSeek, GLM, Qwen) plus Claude, GPT and Gemini with one key. Model IDs are case-sensitive (for example `DeepSeek-V4.1-Flash`).
 - **Base URL**: `https://api.atlara.ai/v1`
 
+### Hopscotch
+- **Description**: OpenAI-compatible LLM router with 500+ models at provider rate-card prices. Model IDs are pinned as `provider/model` (for example `z-ai/glm-5.3` or `google-aistudio/gemini-4-neon`); a bare ID returns HTTP 400. The `/models` list also includes embedding and image models, which Relay cannot use for chat.
+- **Base URL**: `https://api.hopscotchlabs.ai/v1`
+- **Known Issues**: Requests that carry `web_search_options` are rejected. Gemini models reject tool schemas whose `type` is a list, and Claude models reject `response_format: json_object`. For tool-heavy coding sessions `z-ai/glm-5.3` works normally.
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`
