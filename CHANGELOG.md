@@ -1,10 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.22.19] - 2026-12-21
 
 ### Added
 
-- **Hopscotch built-in provider template.** Add Hopscotch via `relay-ai providers add hopscotch` or **Add provider** in `relay-ai ui` (`https://api.hopscotchlabs.ai/v1`, live model discovery from `/models`).
+- **Hopscotch built-in provider template.** Add Hopscotch via `relay-ai providers add hopscotch` or **Add provider** in `relay-ai ui` (`https://api.hopscotchlabs.ai/v1`, live model discovery from `/models`). Thanks to [@robpalumbowow](https://github.com/robpalumbowow) for contributing [PR #100](https://github.com/jacob-bd/relay-ai/pull/100).
 
 ## [0.22.18] - 2026-12-18
 

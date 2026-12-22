@@ -135,6 +135,16 @@ var PROVIDER_TEMPLATES = [
     supported: true
   },
   {
+    id: "hopscotch",
+    name: "Hopscotch",
+    authType: "api",
+    npm: "@ai-sdk/openai-compatible",
+    defaultBaseUrl: "https://api.hopscotchlabs.ai/v1",
+    signupUrl: "https://platform.hopscotchlabs.ai/keys",
+    modelSource: "api-list",
+    supported: true
+  },
+  {
     id: "deepseek",
     name: "DeepSeek",
     authType: "api",
@@ -502,7 +512,7 @@ import { join } from "path";
 // package.json
 var package_default = {
   name: "@jacobbd/relay-ai",
-  version: "0.22.18",
+  version: "0.22.19",
   publishConfig: {
     access: "public"
   },
@@ -8624,7 +8634,7 @@ function wrapPoolError(error) {
 }
 var sessions = new PoolSessionRoutes();
 async function memberModel(routeId, context) {
-  const { createRelayModel: createRelayModel2 } = await import("./model-DH6IXPGJ.js");
+  const { createRelayModel: createRelayModel2 } = await import("./model-IHTIXG6K.js");
   return createRelayModel2(routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
@@ -9225,4 +9235,4 @@ export {
   loadCoreRegistry,
   listRelayModels
 };
-//# sourceMappingURL=chunk-EU7A54QC.js.map
+//# sourceMappingURL=chunk-C3ND5FTG.js.map

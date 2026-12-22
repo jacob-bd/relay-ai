@@ -17,7 +17,7 @@ import {
   isProviderKind,
   providerKind,
   selectBetaFlags
-} from "./chunk-FEASZVTL.js";
+} from "./chunk-E2AR7PG7.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
@@ -5681,4 +5681,4 @@ export {
   upstreamHttpStatus,
   anthropicErrorType
 };
-//# sourceMappingURL=chunk-ZYPZDRE2.js.map
+//# sourceMappingURL=chunk-EO2YPWMT.js.map
