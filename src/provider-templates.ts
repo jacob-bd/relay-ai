@@ -172,6 +172,16 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     supported: true,
   },
   {
+    id: 'aigrow',
+    name: 'AIGROW',
+    authType: 'api',
+    npm: '@ai-sdk/openai-compatible',
+    defaultBaseUrl: 'https://aigrow.gg/v1',
+    signupUrl: 'https://aigrow.gg/dashboard/api',
+    modelSource: 'api-list',
+    supported: true,
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     authType: 'api',

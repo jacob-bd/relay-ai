@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **AIGROW built-in provider template.** Add AIGROW via `relay-ai providers add aigrow` or **Add provider** in `relay-ai ui` (`https://aigrow.gg/v1`, live model discovery from `/models`).
+
 ## [0.22.19] - 2026-12-21
 
 ### Added
