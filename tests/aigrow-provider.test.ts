@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildCatalogRoutes, makeRouteResolver } from '../src/catalog.js';
 import { addProviderFromTemplate } from '../src/registry/add-template.js';
 import { loadRegistryProviders } from '../src/registry/load.js';
 import { getTemplateById, listAddableTemplates } from '../src/provider-templates.js';
@@ -55,6 +56,23 @@ describe('AIGROW provider', () => {
       supported: true,
     });
     expect(listAddableTemplates(new Set()).map(t => t.id)).toContain('aigrow');
+  });
+
+  it('keeps the same Claude model switchable across Anthropic and AIGROW', async () => {
+    await addProviderFromTemplate(getTemplateById('aigrow')!, 'test-key');
+    const [provider] = await loadRegistryProviders(undefined, { agent: 'claude' });
+    const modelId = 'claude-sonnet-5.5';
+    const anthropic = {
+      ...provider!, id: 'anthropic', name: 'Anthropic',
+      models: provider!.models.map(model => ({
+        ...model, modelFormat: 'anthropic' as const, npm: '@ai-sdk/anthropic', baseUrl: 'https://api.anthropic.com',
+      })),
+    };
+    const resolve = makeRouteResolver([anthropic, provider!]);
+    const start = resolve('anthropic', modelId)!;
+    const { routes } = buildCatalogRoutes(start, [{ providerId: 'aigrow', modelId }], resolve);
+    expect(routes.map(r => r.aliasId)).toEqual([start.aliasId, `anthropic-aigrow__${start.aliasId}`]);
+    expect(routes[1]?.realModelId).toBe(modelId);
   });
 
   it('adds through the registry flow and keeps the unprefixed model IDs', async () => {
