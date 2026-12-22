@@ -138,6 +138,12 @@ Run `relay-ai providers add cheaper-inference` and supply a [Cheaper Inference k
 - **Base URL**: `https://api.hopscotchlabs.ai/v1`
 - **Known Issues**: Requests that carry `web_search_options` are rejected. Gemini models reject tool schemas whose `type` is a list, and Claude models reject `response_format: json_object`. For tool-heavy coding sessions `z-ai/glm-5.3` works normally.
 
+### AIGROW
+- **Description**: Independent reseller of prepaid API access to Claude, GPT, Gemini, Grok, Qwen and Kimi models with one key, billed per token, no free tier. Model IDs have no vendor prefix (for example `claude-opus-5.5` or `gpt-6.3-astra`).
+- **Base URL**: `https://aigrow.gg/v1`
+- **Protocols**: This template uses OpenAI Chat Completions, which serves every chat model. Claude models also answer on Anthropic Messages at the same address; to use that route, add a custom Anthropic-compatible endpoint.
+- **Known Issues**: The `/models` list also includes an image model, which Relay cannot use for chat.
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`

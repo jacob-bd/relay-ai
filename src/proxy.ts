@@ -127,7 +127,7 @@ export interface ProxyRoute {
 /**
  * Produce a gateway-discovery-safe alias for a model id.
  * Claude Code's gateway discovery only shows ids starting with 'claude' or 'anthropic'.
- * claude-* ids are returned unchanged; everything else gets an 'anthropic-{providerId}__' prefix.
+ * Unique claude-* ids stay bare. Other ids get an 'anthropic-{providerId}__' prefix.
  * Uses stable provider id (slug), not display name — renaming a provider does not break aliases.
  */
 export function aliasModelId(realId: string, providerId: string): string {
@@ -135,13 +135,14 @@ export function aliasModelId(realId: string, providerId: string): string {
   // A custom backend can be added many times against one upstream (two accounts
   // on one gateway), so its claude-* ids are NOT unique across providers and must
   // be scoped like everything else. `anthropic-` still satisfies Claude Code's
-  // gateway model discovery filter, so the picker keeps working. Vertex serves
+  // gateway model discovery filter, so the picker keeps working. Vertex and AIGROW serve
   // the same claude-* ids as Anthropic itself; bare ids would collide with a
   // Claude subscription and route one account's requests through the other.
   // A numbered account (`claude-code-2`, `anthropic-2`) serves the same claude-* ids as the first
   // one, so it must be scoped too; the first account keeps its bare ids.
   const isNumberedAccount = providerKind(sanitized) !== sanitized;
-  if (realId.startsWith('claude-') && !sanitized.startsWith('custom-') && sanitized !== 'vertex-anthropic' && !isNumberedAccount) return realId;
+  const sharesClaudeIds = sanitized.startsWith('custom-') || sanitized === 'vertex-anthropic' || sanitized === 'aigrow';
+  if (realId.startsWith('claude-') && !sharesClaudeIds && !isNumberedAccount) return realId;
   return `anthropic-${sanitized}__${realId}`;
 }
 

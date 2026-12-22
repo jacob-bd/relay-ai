@@ -25,7 +25,7 @@ describe('provider templates', () => {
 
   it('filters templates by search query', () => {
     const templates = listSupportedTemplates();
-    expect(filterTemplates(templates, 'gro').map(t => t.id)).toEqual(['groq']);
+    expect(filterTemplates(templates, 'gro').map(t => t.id)).toEqual(['aigrow', 'groq']);
     expect(filterTemplates(templates, 'together').map(t => t.id)).toEqual(['togetherai']);
     expect(filterTemplates(templates, 'opencode').map(t => t.id)).toEqual(['opencode-cloud']);
   });
