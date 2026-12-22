@@ -2,7 +2,7 @@
 import {
   PROVIDER_TEMPLATES,
   init_provider_templates
-} from "./chunk-K3QCZJ2G.js";
+} from "./chunk-S72VEZF6.js";
 import {
   getAppHome,
   getSecretsPath
@@ -40,7 +40,7 @@ import { join } from "path";
 // package.json
 var package_default = {
   name: "@jacobbd/relay-ai",
-  version: "0.22.19",
+  version: "0.22.20",
   publishConfig: {
     access: "public"
   },
@@ -2450,4 +2450,4 @@ export {
   saveToCredentialStore,
   isSecretServiceAvailable
 };
-//# sourceMappingURL=chunk-E2AR7PG7.js.map
+//# sourceMappingURL=chunk-EXRQUWG5.js.map

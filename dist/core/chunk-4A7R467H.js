@@ -110,7 +110,7 @@ var PROVIDER_TEMPLATES = [
     authType: "api",
     npm: "@ai-sdk/openai-compatible",
     defaultBaseUrl: "https://api.atlascloud.ai/v1",
-    signupUrl: "https://www.atlascloud.ai/console/api-keys",
+    signupUrl: "https://www.atlascloud.ai/console/api-keys?utm_source=github&utm_medium=link&utm_campaign=relay-ai",
     modelSource: "api-list",
     supported: true
   },
@@ -141,6 +141,16 @@ var PROVIDER_TEMPLATES = [
     npm: "@ai-sdk/openai-compatible",
     defaultBaseUrl: "https://api.hopscotchlabs.ai/v1",
     signupUrl: "https://platform.hopscotchlabs.ai/keys",
+    modelSource: "api-list",
+    supported: true
+  },
+  {
+    id: "aigrow",
+    name: "AIGROW",
+    authType: "api",
+    npm: "@ai-sdk/openai-compatible",
+    defaultBaseUrl: "https://aigrow.gg/v1",
+    signupUrl: "https://aigrow.gg/dashboard/api",
     modelSource: "api-list",
     supported: true
   },
@@ -512,7 +522,7 @@ import { join } from "path";
 // package.json
 var package_default = {
   name: "@jacobbd/relay-ai",
-  version: "0.22.19",
+  version: "0.22.20",
   publishConfig: {
     access: "public"
   },
@@ -8634,7 +8644,7 @@ function wrapPoolError(error) {
 }
 var sessions = new PoolSessionRoutes();
 async function memberModel(routeId, context) {
-  const { createRelayModel: createRelayModel2 } = await import("./model-IHTIXG6K.js");
+  const { createRelayModel: createRelayModel2 } = await import("./model-DQYRQX46.js");
   return createRelayModel2(routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
@@ -9235,4 +9245,4 @@ export {
   loadCoreRegistry,
   listRelayModels
 };
-//# sourceMappingURL=chunk-C3ND5FTG.js.map
+//# sourceMappingURL=chunk-4A7R467H.js.map

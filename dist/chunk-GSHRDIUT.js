@@ -16,12 +16,12 @@ import {
   recordPoolActivity,
   resolveLocalProviderApiKey,
   retryPoolFailure
-} from "./chunk-ULXR2WGF.js";
+} from "./chunk-C3Y5M77O.js";
 import {
   copilotPlanTier,
   filterCachedCopilotModels,
   stripGoogleModelPrefix
-} from "./chunk-GOXRZNOS.js";
+} from "./chunk-CZFDW7TE.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -56,11 +56,11 @@ import {
   sseChunk,
   streamActivity,
   thinkingProviderOptions
-} from "./chunk-EO2YPWMT.js";
+} from "./chunk-2YMYK2XR.js";
 import {
   isProviderKind,
   resolveProviderOAuthProviderData
-} from "./chunk-E2AR7PG7.js";
+} from "./chunk-EXRQUWG5.js";
 
 // src/core/pool-model.ts
 import { randomUUID as randomUUID2 } from "crypto";
@@ -3057,7 +3057,7 @@ function wrapPoolError(error) {
 }
 var sessions = new PoolSessionRoutes();
 async function memberModel(routeId, context) {
-  const { createRelayModel } = await import("./model-GHVBLCE2.js");
+  const { createRelayModel } = await import("./model-4RDWNGIY.js");
   return createRelayModel(routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
@@ -3427,4 +3427,4 @@ export {
   parseRelayRouteId,
   loadCoreRegistry
 };
-//# sourceMappingURL=chunk-QG77LLH6.js.map
+//# sourceMappingURL=chunk-GSHRDIUT.js.map

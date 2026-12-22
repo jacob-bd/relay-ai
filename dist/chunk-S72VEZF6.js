@@ -155,7 +155,7 @@ var init_provider_templates = __esm({
         authType: "api",
         npm: "@ai-sdk/openai-compatible",
         defaultBaseUrl: "https://api.atlascloud.ai/v1",
-        signupUrl: "https://www.atlascloud.ai/console/api-keys",
+        signupUrl: "https://www.atlascloud.ai/console/api-keys?utm_source=github&utm_medium=link&utm_campaign=relay-ai",
         modelSource: "api-list",
         supported: true
       },
@@ -186,6 +186,16 @@ var init_provider_templates = __esm({
         npm: "@ai-sdk/openai-compatible",
         defaultBaseUrl: "https://api.hopscotchlabs.ai/v1",
         signupUrl: "https://platform.hopscotchlabs.ai/keys",
+        modelSource: "api-list",
+        supported: true
+      },
+      {
+        id: "aigrow",
+        name: "AIGROW",
+        authType: "api",
+        npm: "@ai-sdk/openai-compatible",
+        defaultBaseUrl: "https://aigrow.gg/v1",
+        signupUrl: "https://aigrow.gg/dashboard/api",
         modelSource: "api-list",
         supported: true
       },
@@ -544,4 +554,4 @@ export {
   provider_templates_exports,
   init_provider_templates
 };
-//# sourceMappingURL=chunk-K3QCZJ2G.js.map
+//# sourceMappingURL=chunk-S72VEZF6.js.map

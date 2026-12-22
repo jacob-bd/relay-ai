@@ -3,7 +3,7 @@ import {
   extractApiKey,
   readBody,
   sendJson
-} from "./chunk-KPDLWDYQ.js";
+} from "./chunk-LFG5DJXN.js";
 import {
   COMMANDCODE_BASE_URL,
   addOpencodeCloudFromApiKey,
@@ -14,7 +14,7 @@ import {
   filterVertexModelsByAccess,
   refreshProviderModels,
   validateClinePassApiKey
-} from "./chunk-PW2P7UKL.js";
+} from "./chunk-HYICI5LI.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -30,7 +30,7 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-QG77LLH6.js";
+} from "./chunk-GSHRDIUT.js";
 import {
   PoolHealthStore,
   describePoolFailure,
@@ -51,7 +51,7 @@ import {
   resolveLocalProviderApiKey,
   retryPoolFailure,
   toOAuthRegistryId
-} from "./chunk-ULXR2WGF.js";
+} from "./chunk-C3Y5M77O.js";
 import {
   SubagentRouteRegistry,
   anthropicEffortFromRequest,
@@ -61,7 +61,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-2NMITKLL.js";
+} from "./chunk-PZ76AWAU.js";
 import {
   UpstreamUnreachableError,
   anthropicErrorType,
@@ -121,7 +121,7 @@ import {
   vertexAnthropicCachedModels,
   vertexAnthropicSetupError,
   writeSecureLogLine
-} from "./chunk-EO2YPWMT.js";
+} from "./chunk-2YMYK2XR.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -164,12 +164,12 @@ import {
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth,
   tokensToStoredCredential
-} from "./chunk-E2AR7PG7.js";
+} from "./chunk-EXRQUWG5.js";
 import {
   getTemplateById,
   init_provider_templates,
   supportsAdditionalApiAccounts
-} from "./chunk-K3QCZJ2G.js";
+} from "./chunk-S72VEZF6.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
@@ -463,7 +463,7 @@ function printFavoritesOnlyPanel() {
 // src/pool/claude-runtime.ts
 import { randomUUID as randomUUID2 } from "crypto";
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/internal/tslib.mjs
+// node_modules/@anthropic-ai/sdk/internal/tslib.mjs
 function __classPrivateFieldSet(receiver, state, value, kind, f) {
   if (kind === "m")
     throw new TypeError("Private method is not writable");
@@ -481,7 +481,7 @@ function __classPrivateFieldGet(receiver, state, kind, f) {
   return kind === "m" ? f : kind === "a" ? f.call(receiver) : f ? f.value : state.get(receiver);
 }
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/internal/errors.mjs
+// node_modules/@anthropic-ai/sdk/internal/errors.mjs
 function isAbortError(err) {
   return typeof err === "object" && err !== null && // Spec-compliant fetch implementations
   ("name" in err && err.name === "AbortError" || // Expo fetch
@@ -512,7 +512,7 @@ var castToError = (err) => {
   return new Error(err);
 };
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/core/error.mjs
+// node_modules/@anthropic-ai/sdk/core/error.mjs
 var AnthropicError = class extends Error {
 };
 var APIError = class _APIError extends AnthropicError {
@@ -597,7 +597,7 @@ var RateLimitError = class extends APIError {
 var InternalServerError = class extends APIError {
 };
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/internal/shims.mjs
+// node_modules/@anthropic-ai/sdk/internal/shims.mjs
 function makeReadableStream(...args) {
   const ReadableStream2 = globalThis.ReadableStream;
   if (typeof ReadableStream2 === "undefined") {
@@ -633,7 +633,7 @@ function ReadableStreamToAsyncIterable(stream) {
   };
 }
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/internal/utils/bytes.mjs
+// node_modules/@anthropic-ai/sdk/internal/utils/bytes.mjs
 function concatBytes(buffers) {
   let length = 0;
   for (const buffer of buffers) {
@@ -658,7 +658,7 @@ function decodeUTF8(bytes) {
   return (decodeUTF8_ ?? (decoder = new globalThis.TextDecoder(), decodeUTF8_ = decoder.decode.bind(decoder)))(bytes);
 }
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/internal/decoders/line.mjs
+// node_modules/@anthropic-ai/sdk/internal/decoders/line.mjs
 var _LineDecoder_buffer;
 var _LineDecoder_carriageReturnIndex;
 var LineDecoder = class {
@@ -735,7 +735,7 @@ function findDoubleNewlineIndex(buffer) {
   return -1;
 }
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/internal/utils/values.mjs
+// node_modules/@anthropic-ai/sdk/internal/utils/values.mjs
 var safeJSON = (text4) => {
   try {
     return JSON.parse(text4);
@@ -744,7 +744,7 @@ var safeJSON = (text4) => {
   }
 };
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/internal/utils/log.mjs
+// node_modules/@anthropic-ai/sdk/internal/utils/log.mjs
 var levelNumbers = {
   off: 0,
   error: 200,
@@ -788,7 +788,7 @@ function loggerFor(client) {
   return levelLogger;
 }
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/core/streaming.mjs
+// node_modules/@anthropic-ai/sdk/core/streaming.mjs
 var _Stream_client;
 var Stream = class _Stream {
   constructor(iterator, controller, client) {
@@ -1037,7 +1037,7 @@ function partition(str, delimiter) {
   return [str, "", ""];
 }
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/_vendor/partial-json-parser/parser.mjs
+// node_modules/@anthropic-ai/sdk/_vendor/partial-json-parser/parser.mjs
 var tokenize = (input) => {
   let current = 0;
   let tokens = [];
@@ -1257,7 +1257,7 @@ var generate = (tokens) => {
 };
 var partialParse = (input) => JSON.parse(generate(unstrip(strip(tokenize(input)))));
 
-// ../../../../../../../../Users/jbd/dev_projects/relay-ai/node_modules/@anthropic-ai/sdk/lib/MessageStream.mjs
+// node_modules/@anthropic-ai/sdk/lib/MessageStream.mjs
 var _MessageStream_instances;
 var _MessageStream_currentMessageSnapshot;
 var _MessageStream_connectedPromise;
@@ -3126,7 +3126,8 @@ function anthropicError(res, status, message) {
 function aliasModelId(realId, providerId) {
   const sanitized = providerId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   const isNumberedAccount = providerKind(sanitized) !== sanitized;
-  if (realId.startsWith("claude-") && !sanitized.startsWith("custom-") && sanitized !== "vertex-anthropic" && !isNumberedAccount) return realId;
+  const sharesClaudeIds = sanitized.startsWith("custom-") || sanitized === "vertex-anthropic" || sanitized === "aigrow";
+  if (realId.startsWith("claude-") && !sharesClaudeIds && !isNumberedAccount) return realId;
   return `anthropic-${sanitized}__${realId}`;
 }
 function buildProxySubagentModelRouting(routes, parentRoute) {
@@ -4540,8 +4541,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-GHVBLCE2.js"),
-      import("./pool-model-DZJTUXYP.js")
+      import("./model-4RDWNGIY.js"),
+      import("./pool-model-P5WC4CJ4.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     const params = translateOpenAiRequest(body);
@@ -7601,4 +7602,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-PPPBIKB7.js.map
+//# sourceMappingURL=chunk-335SOMNE.js.map

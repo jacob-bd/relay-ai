@@ -1,6 +1,6 @@
 {
   "name": "@jacobbd/relay-ai",
-  "version": "0.22.19",
+  "version": "0.22.20",
   "publishConfig": {
     "access": "public"
   },

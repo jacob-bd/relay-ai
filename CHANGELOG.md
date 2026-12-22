@@ -1,10 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [0.22.20] - 2026-12-22
 
 ### Added
 
-- **AIGROW built-in provider template.** Add AIGROW via `relay-ai providers add aigrow` or **Add provider** in `relay-ai ui` (`https://aigrow.gg/v1`, live model discovery from `/models`).
+- **AIGROW built-in provider template.** Add AIGROW via `relay-ai providers add aigrow` or **Add provider** in `relay-ai ui` (`https://aigrow.gg/v1`, live model discovery from `/models`). Thanks to [@guglielmo-io](https://github.com/guglielmo-io) for [PR #101](https://github.com/jacob-bd/relay-ai/pull/101). Claude Code’s model switcher keeps AIGROW and Anthropic entries separate when both offer the same model.
+
+### Changed
+
+- **Atlas Cloud API key link.** When you open this link, three fixed UTM tags tell Atlas Cloud that the visit came from Relay AI. The tags are the same for everyone. They do not identify individual users, track Relay usage, or send prompts, API keys, or model activity. Relay makes no new background requests. Atlas Cloud’s [privacy policy](https://www.atlascloud.ai/privacy) applies when you visit its site. Thanks to [@binyangzhu000-sudo](https://github.com/binyangzhu000-sudo) for [PR #102](https://github.com/jacob-bd/relay-ai/pull/102).
 
 ## [0.22.19] - 2026-12-21
 
