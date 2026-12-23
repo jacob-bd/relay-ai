@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Straitly built-in provider template.** Add Straitly via `relay-ai providers add straitly` or **Add provider** in `relay-ai ui` (`https://api.straitly.ai/v1`, live model discovery from `/models`).
+
 ## [0.22.20] - 2026-12-22
 
 ### Added

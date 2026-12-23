@@ -144,6 +144,10 @@ Run `relay-ai providers add cheaper-inference` and supply a [Cheaper Inference k
 - **Protocols**: This template uses OpenAI Chat Completions, which serves every chat model. Claude models also answer on Anthropic Messages at the same address; to use that route, add a custom Anthropic-compatible endpoint.
 - **Known Issues**: The `/models` list also includes an image model, which Relay cannot use for chat.
 
+### Straitly
+- **Description**: OpenAI-compatible AI gateway: one key for 100+ models, including Claude, GPT, Gemini, Grok and DeepSeek, billed per token from prepaid credits. Copy model IDs exactly as `/models` lists them: some have a vendor prefix (for example `deepseek/deepseek-v4-1-flash-1017`) and some do not (for example `claude-haiku-5-5`). Setup: [Straitly quickstart](https://straitly.ai/docs/quickstart).
+- **Base URL**: `https://api.straitly.ai/v1`
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`
