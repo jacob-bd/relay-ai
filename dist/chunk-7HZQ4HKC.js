@@ -200,6 +200,16 @@ var init_provider_templates = __esm({
         supported: true
       },
       {
+        id: "straitly",
+        name: "Straitly",
+        authType: "api",
+        npm: "@ai-sdk/openai-compatible",
+        defaultBaseUrl: "https://api.straitly.ai/v1",
+        signupUrl: "https://straitly.ai/app/keys",
+        modelSource: "api-list",
+        supported: true
+      },
+      {
         id: "deepseek",
         name: "DeepSeek",
         authType: "api",
@@ -554,4 +564,4 @@ export {
   provider_templates_exports,
   init_provider_templates
 };
-//# sourceMappingURL=chunk-S72VEZF6.js.map
+//# sourceMappingURL=chunk-7HZQ4HKC.js.map

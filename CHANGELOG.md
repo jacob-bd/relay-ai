@@ -1,10 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [0.22.21] - 2026-12-23
 
 ### Added
 
 - **Straitly built-in provider template.** Add Straitly via `relay-ai providers add straitly` or **Add provider** in `relay-ai ui` to load the models available to your key. Claude Code lists Straitly and Anthropic separately when both offer the same model. Thanks to [@HashimSyedUBC](https://github.com/HashimSyedUBC) for [PR #103](https://github.com/jacob-bd/relay-ai/pull/103).
+
+### Changed
+
+- **Updated model catalog.** Refreshed models.dev metadata for model pricing, context windows, and supported reasoning levels.
 
 ## [0.22.20] - 2026-12-22
 
