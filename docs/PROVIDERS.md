@@ -145,8 +145,10 @@ Run `relay-ai providers add cheaper-inference` and supply a [Cheaper Inference k
 - **Known Issues**: The `/models` list also includes an image model, which Relay cannot use for chat.
 
 ### Straitly
-- **Description**: OpenAI-compatible AI gateway: one key for 100+ models, including Claude, GPT, Gemini, Grok and DeepSeek, billed per token from prepaid credits. Copy model IDs exactly as `/models` lists them: some have a vendor prefix (for example `deepseek/deepseek-v4-1-flash-1017`) and some do not (for example `claude-haiku-5-5`). Setup: [Straitly quickstart](https://straitly.ai/docs/quickstart).
-- **Base URL**: `https://api.straitly.ai/v1`
+
+Run `relay-ai providers add straitly` or select **Straitly** under **Providers & Keys** in `relay-ai ui`. Enter a [Straitly API key](https://straitly.ai/app/keys). Straitly charges per token from your prepaid balance.
+
+Relay uses the base URL `https://api.straitly.ai/v1` for model discovery (`/models`) and chat (`/chat/completions`). Use model IDs exactly as listed. Some include a vendor prefix, such as `deepseek/deepseek-v4-1-flash-1017`, while others use a bare ID such as `claude-haiku-5-5`. See the [Straitly quickstart](https://straitly.ai/docs/quickstart).
 
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.

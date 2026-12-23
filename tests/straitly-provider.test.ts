@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildCatalogRoutes, makeRouteResolver } from '../src/catalog.js';
 import { addProviderFromTemplate } from '../src/registry/add-template.js';
-import { loadRegistryProviders } from '../src/registry/load.js';
+import { loadRegistryProviders, loadRegistryProvidersSync } from '../src/registry/load.js';
 import { getTemplateById, listAddableTemplates } from '../src/provider-templates.js';
 import { invalidateKeyringReadCache } from '../src/env.js';
 
@@ -33,6 +34,7 @@ describe('Straitly provider', () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'relay-ai-straitly-'));
     vi.stubEnv('RELAY_AI_HOME', home);
+    vi.stubEnv('RELAY_AI_KEY_STRAITLY', undefined);
     state.store.clear();
     invalidateKeyringReadCache();
     fetchMock = vi.fn(async () => Response.json(catalog));
@@ -55,6 +57,23 @@ describe('Straitly provider', () => {
       supported: true,
     });
     expect(listAddableTemplates(new Set()).map(t => t.id)).toContain('straitly');
+  });
+
+  it('keeps both accounts selectable when Straitly and Anthropic list the same Claude ID', async () => {
+    const modelId = 'claude-haiku-5-5';
+    await addProviderFromTemplate(getTemplateById('anthropic')!, 'anthropic-key');
+    await addProviderFromTemplate(getTemplateById('straitly')!, 'straitly-key');
+    const providers = loadRegistryProvidersSync(
+      (_, ref) => state.store.get(ref.replace(/^keyring:/, '')) ?? null,
+      { agent: 'claude' },
+    );
+    const resolve = makeRouteResolver(providers);
+    const start = resolve('anthropic', modelId)!;
+    const { routes } = buildCatalogRoutes(start, [{ providerId: 'straitly', modelId }], resolve);
+    expect(routes).toMatchObject([
+      { aliasId: start.aliasId, apiKey: 'anthropic-key', realModelId: modelId },
+      { aliasId: `anthropic-straitly__${start.aliasId}`, apiKey: 'straitly-key', realModelId: modelId },
+    ]);
   });
 
   it('adds through the registry flow and keeps bare and vendor-prefixed model IDs', async () => {
