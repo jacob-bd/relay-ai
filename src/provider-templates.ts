@@ -192,6 +192,16 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     supported: true,
   },
   {
+    id: 'martllm',
+    name: 'MartLLM',
+    authType: 'api',
+    npm: '@ai-sdk/openai-compatible',
+    defaultBaseUrl: 'https://api.martllm.com/v1',
+    signupUrl: 'https://martllm.com/signup?ref=agent:relay-ai&next=/dashboard/keys',
+    modelSource: 'api-list',
+    supported: true,
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     authType: 'api',

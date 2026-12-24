@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **MartLLM built-in provider template.** Add MartLLM via `relay-ai providers add martllm` or **Add provider** in `relay-ai ui` (`https://api.martllm.com/v1`, live model discovery from `/models`).
+
 ## [0.22.21] - 2026-12-23
 
 ### Added
