@@ -603,6 +603,29 @@ describe('generateAnthropicResponse', () => {
     vi.resetModules();
   });
 
+  it('reports max_tokens when a non-streaming answer hits the output limit', async () => {
+    vi.resetModules();
+    vi.doMock('ai', () => ({
+      generateText: vi.fn(async () => ({
+        text: 'cut off',
+        toolCalls: [],
+        finishReason: 'length',
+        usage: { inputTokens: 3, outputTokens: 4 },
+      })),
+      streamText: vi.fn(),
+      tool: vi.fn((spec: unknown) => spec),
+      jsonSchema: vi.fn((schema: unknown) => schema),
+    }));
+
+    const { generateAnthropicResponse } = await import('../src/sdk-adapter.js');
+    const body = await generateAnthropicResponse({} as never, { messages: [] }, 'qwen-3');
+
+    expect(body.stop_reason).toBe('max_tokens');
+
+    vi.doUnmock('ai');
+    vi.resetModules();
+  });
+
   it('forceStream collects a real stream into one response instead of calling generateText', async () => {
     vi.resetModules();
     const generateText = vi.fn();
