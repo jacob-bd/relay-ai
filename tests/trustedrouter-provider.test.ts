@@ -65,6 +65,7 @@ describe('TrustedRouter provider', () => {
       npm: '@ai-sdk/openai-compatible',
       defaultBaseUrl: baseURL,
       modelSource: 'api-list',
+      headers: { 'X-Title': 'Relay AI' },
       supported: true,
     });
     expect(listAddableTemplates(new Set()).map(t => t.id)).toContain('trustedrouter');
@@ -76,8 +77,10 @@ describe('TrustedRouter provider', () => {
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toBe(`${baseURL}/models`);
     expect(new Headers((init as RequestInit | undefined)?.headers).get('authorization')).toBe('Bearer test-key');
+    expect(new Headers((init as RequestInit | undefined)?.headers).get('x-title')).toBe('Relay AI');
     const [provider] = await loadRegistryProviders(undefined, { agent: 'codex' });
     expect(provider!.apiKey).toBe('test-key');
+    expect(provider!.headers).toEqual({ 'X-Title': 'Relay AI' });
     expect(provider!.models.map(m => [m.id, m.modelFormat, m.completionsUrl])).toEqual([
       ['z-ai/glm-5.4', 'openai', `${baseURL}/chat/completions`],
       ['anthropic/claude-haiku-5.5', 'openai', `${baseURL}/chat/completions`],
