@@ -153,6 +153,8 @@ describe('parseArgs', () => {
     expect(parseArgs(['codex', '--relay-only']).codexLaunchMode).toBe('relay-only');
     expect(parseArgs(['codex', '--with-native', '--relay-only']).error).toContain('cannot be used together');
     expect(parseArgs(['codex-app', '--with-native']).codexLaunchMode).toBe('mixed');
+    expect(parseArgs(['chatgpt', '--with-native', '--codex-usage-unlock'])).toMatchObject({ codexUsageUnlock: true, claudeArgs: [] });
+    expect(parseArgs(['codex-app']).codexUsageUnlock).toBeFalsy();
   });
 
   it('accepts --pool for every supported tool without forwarding it', () => {
@@ -549,7 +551,7 @@ describe('help text', () => {
     }
 
     const codexApp = codexAppHelpText();
-    for (const option of ['--vertex', '--with-native', '--relay-only', '--restore', '--config', '--help', '--version']) {
+    for (const option of ['--vertex', '--with-native', '--relay-only', '--codex-usage-unlock', '--restore', '--config', '--help', '--version']) {
       expect(codexApp).toContain(option);
     }
 

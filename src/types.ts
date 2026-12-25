@@ -213,6 +213,8 @@ export interface ParsedArgs {
   modelCatalogScope?: 'global' | 'codex-subagents';
   /** Whether Codex should expose native models beside Relay routes for this launch. */
   codexLaunchMode?: 'mixed' | 'relay-only';
+  /** Experimental: keep ChatGPT's Send available for Relay models when the plan is out of usage. */
+  codexUsageUnlock?: boolean;
   /** Launch the shared free-model pool instead of a concrete model. */
   pool?: boolean;
   /** Launch the shared free-model pool instead of a concrete model (Codex CLI alias). */

@@ -478,6 +478,7 @@ export function gracefulQuitTimeoutMs(platform: NodeJS.Platform): number {
 export async function launchOrRestartCodexApp(
   prompt = 'Restart ChatGPT Desktop to apply relay-ai settings?',
   assumeYes = false,
+  openAt: (path: string) => void = openCodexAppAt,
 ): Promise<void> {
   const appPath = findCodexApp();
   const originalPids = codexAppMainPids();
@@ -487,7 +488,7 @@ export async function launchOrRestartCodexApp(
         'ChatGPT Desktop app not found. Install from https://developers.openai.com/codex/app then run relay-ai codex-app again.',
       );
     }
-    openCodexAppAt(appPath);
+    openAt(appPath);
     return;
   }
   if (originalPids.length === 0) {
@@ -532,7 +533,7 @@ export async function launchOrRestartCodexApp(
   // temporary config, so keep the proxy alive and never open a duplicate.
   if (isCodexAppRunning()) return;
 
-  if (appPath) openCodexAppAt(appPath);
+  if (appPath) openAt(appPath);
   else openCodexApp();
 }
 

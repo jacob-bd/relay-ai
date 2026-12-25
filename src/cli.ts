@@ -293,6 +293,7 @@ export function parseArgs(args: string[]): ParsedArgs {
       if (arg === '--version' || arg === '-v') { parsed.showVersion = true; continue; }
       if (arg === '--vertex') { parsed.vertex = true; continue; }
       if (arg === '--yes' || arg === '-y') { parsed.assumeYes = true; continue; }
+      if (arg === '--codex-usage-unlock') { parsed.codexUsageUnlock = true; continue; }
       if (arg === '--with-native') {
         if (parsed.codexLaunchMode === 'relay-only') parsed.error = '--with-native and --relay-only cannot be used together';
         parsed.codexLaunchMode = 'mixed';
@@ -2098,7 +2099,7 @@ Options:
       console.log(codexAppHelpText());
       return 0;
     }
-    return runCodexAppCommand(parsed.claudeArgs, { vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel, codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool });
+    return runCodexAppCommand(parsed.claudeArgs, { vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel, codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool, usageUnlock: parsed.codexUsageUnlock });
   }
 
   if (parsed.command === 'claude-app') {

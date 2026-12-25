@@ -581,6 +581,8 @@ The catalog starts empty and has one slot. In mixed native/Relay mode, Codex dec
 See **[docs/CODEX.md](docs/CODEX.md)** for CLI vs app differences, file ownership, and troubleshooting.
 
 > **Out of ChatGPT usage?** When the signed-in ChatGPT account hits its limit, the app disables Send for every model — Relay models included. You can keep working on Relay models by signing in with an API key or another ChatGPT account in Relay-only mode; see [Out of ChatGPT usage?](docs/CODEX.md#out-of-chatgpt-usage-keep-working-on-relay-models).
+>
+> **Experimental (macOS):** `relay-ai codex-app --with-native --codex-usage-unlock` keeps Send available for Relay models while you stay signed in. We're trying it out to see how well it holds up; [read how it works and the risks](docs/CODEX.md#out-of-chatgpt-usage-keep-working-on-relay-models) first.
 
 > **MCP tools (Context7, chrome-devtools, the built-in browser, etc.) now work with non-native models.** Codex wraps local `[mcp_servers.*]` tools — and the built-in browser, which is itself exposed as an MCP tool — in a proprietary, undocumented format that only Codex's own ChatGPT backend used to be able to dispatch. relay-ai now translates this format on both the request and response side (splitting the model's flattened tool-call name back into Codex's expected `{namespace, name}` shape), so MCP tools and the browser work through any provider relay-ai routes to, not just Codex's native OpenAI/ChatGPT models.
 >
