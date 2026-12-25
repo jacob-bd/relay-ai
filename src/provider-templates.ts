@@ -212,6 +212,16 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     supported: true,
   },
   {
+    id: 'scrokroad',
+    name: 'Scrokroad',
+    authType: 'api',
+    npm: '@ai-sdk/openai-compatible',
+    defaultBaseUrl: 'https://api.scrokroad.com/v1',
+    signupUrl: 'https://scrokroad.com/dashboard/keys',
+    modelSource: 'api-list',
+    supported: true,
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     authType: 'api',

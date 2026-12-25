@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Scrokroad built-in provider template.** Add Scrokroad via `relay-ai providers add scrokroad` or **Add provider** in `relay-ai ui` (`https://api.scrokroad.com/v1`, live model discovery from `/models`).
+
 ## [0.22.22] - 2026-12-24
 
 ### Added
