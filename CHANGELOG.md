@@ -5,6 +5,7 @@
 ### Added
 
 - **Scrokroad built-in provider template.** Add Scrokroad via `relay-ai providers add scrokroad` or **Add provider** in `relay-ai ui` (`https://api.scrokroad.com/v1`, live model discovery from `/models`).
+- **TrustedRouter built-in provider template.** Add TrustedRouter via `relay-ai providers add trustedrouter` or **Add provider** in `relay-ai ui` to use chat models from many makers with one key.
 
 ## [0.22.22] - 2026-12-24
 
