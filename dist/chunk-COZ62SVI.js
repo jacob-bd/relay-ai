@@ -210,6 +210,26 @@ var init_provider_templates = __esm({
         supported: true
       },
       {
+        id: "bf16",
+        name: "bf16.ai",
+        authType: "api",
+        npm: "@ai-sdk/openai-compatible",
+        defaultBaseUrl: "https://api.bf16.ai/v1",
+        signupUrl: "https://bf16.ai/docs/api-keys",
+        modelSource: "api-list",
+        supported: true
+      },
+      {
+        id: "martllm",
+        name: "MartLLM",
+        authType: "api",
+        npm: "@ai-sdk/openai-compatible",
+        defaultBaseUrl: "https://api.martllm.com/v1",
+        signupUrl: "https://martllm.com/signup?ref=agent:relay-ai&next=/dashboard/keys",
+        modelSource: "api-list",
+        supported: true
+      },
+      {
         id: "deepseek",
         name: "DeepSeek",
         authType: "api",
@@ -564,4 +584,4 @@ export {
   provider_templates_exports,
   init_provider_templates
 };
-//# sourceMappingURL=chunk-7HZQ4HKC.js.map
+//# sourceMappingURL=chunk-COZ62SVI.js.map

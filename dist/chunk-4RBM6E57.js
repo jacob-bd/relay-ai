@@ -2,7 +2,7 @@
 import {
   PROVIDER_TEMPLATES,
   init_provider_templates
-} from "./chunk-7HZQ4HKC.js";
+} from "./chunk-COZ62SVI.js";
 import {
   getAppHome,
   getSecretsPath
@@ -40,7 +40,7 @@ import { join } from "path";
 // package.json
 var package_default = {
   name: "@jacobbd/relay-ai",
-  version: "0.22.21",
+  version: "0.22.22",
   publishConfig: {
     access: "public"
   },
@@ -83,6 +83,7 @@ var package_default = {
     "test:reasoning": "vitest run tests/reasoning-coverage.test.ts",
     "test:live:reasoning": "vitest run tests/debug-reasoning-live.test.ts",
     "test:live:cache": "vitest run tests/debug-cache-live.test.ts",
+    "test:live:usage-unlock": "CODEX_USAGE_UNLOCK_LIVE=1 vitest run tests/codex-usage-unlock-live.test.ts",
     "test:live": "vitest run tests/debug-xai.test.ts tests/debug-openai-oauth.test.ts",
     "test:watch": "vitest",
     typecheck: "tsc --noEmit",
@@ -2450,4 +2451,4 @@ export {
   saveToCredentialStore,
   isSecretServiceAvailable
 };
-//# sourceMappingURL=chunk-QWW5363P.js.map
+//# sourceMappingURL=chunk-4RBM6E57.js.map

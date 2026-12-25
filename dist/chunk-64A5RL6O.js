@@ -3,7 +3,7 @@ import {
   extractApiKey,
   readBody,
   sendJson
-} from "./chunk-NPUABKUR.js";
+} from "./chunk-KSZHDMQT.js";
 import {
   COMMANDCODE_BASE_URL,
   addOpencodeCloudFromApiKey,
@@ -14,7 +14,7 @@ import {
   filterVertexModelsByAccess,
   refreshProviderModels,
   validateClinePassApiKey
-} from "./chunk-OPCPDDH7.js";
+} from "./chunk-FQ3OOCAR.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -30,7 +30,7 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-HQIOCR4B.js";
+} from "./chunk-PW5P6YTT.js";
 import {
   PoolHealthStore,
   describePoolFailure,
@@ -51,7 +51,7 @@ import {
   resolveLocalProviderApiKey,
   retryPoolFailure,
   toOAuthRegistryId
-} from "./chunk-UJ3UAHE5.js";
+} from "./chunk-CJF5RB2Z.js";
 import {
   SubagentRouteRegistry,
   anthropicEffortFromRequest,
@@ -61,7 +61,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-7B7JM77S.js";
+} from "./chunk-X3GMRRXX.js";
 import {
   UpstreamUnreachableError,
   anthropicErrorType,
@@ -121,7 +121,7 @@ import {
   vertexAnthropicCachedModels,
   vertexAnthropicSetupError,
   writeSecureLogLine
-} from "./chunk-DPF3ULBW.js";
+} from "./chunk-IC6KXYNU.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -164,12 +164,12 @@ import {
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth,
   tokensToStoredCredential
-} from "./chunk-QWW5363P.js";
+} from "./chunk-4RBM6E57.js";
 import {
   getTemplateById,
   init_provider_templates,
   supportsAdditionalApiAccounts
-} from "./chunk-7HZQ4HKC.js";
+} from "./chunk-COZ62SVI.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
@@ -463,7 +463,7 @@ function printFavoritesOnlyPanel() {
 // src/pool/claude-runtime.ts
 import { randomUUID as randomUUID2 } from "crypto";
 
-// node_modules/@anthropic-ai/sdk/internal/tslib.mjs
+// ../../../node_modules/@anthropic-ai/sdk/internal/tslib.mjs
 function __classPrivateFieldSet(receiver, state, value, kind, f) {
   if (kind === "m")
     throw new TypeError("Private method is not writable");
@@ -481,7 +481,7 @@ function __classPrivateFieldGet(receiver, state, kind, f) {
   return kind === "m" ? f : kind === "a" ? f.call(receiver) : f ? f.value : state.get(receiver);
 }
 
-// node_modules/@anthropic-ai/sdk/internal/errors.mjs
+// ../../../node_modules/@anthropic-ai/sdk/internal/errors.mjs
 function isAbortError(err) {
   return typeof err === "object" && err !== null && // Spec-compliant fetch implementations
   ("name" in err && err.name === "AbortError" || // Expo fetch
@@ -512,7 +512,7 @@ var castToError = (err) => {
   return new Error(err);
 };
 
-// node_modules/@anthropic-ai/sdk/core/error.mjs
+// ../../../node_modules/@anthropic-ai/sdk/core/error.mjs
 var AnthropicError = class extends Error {
 };
 var APIError = class _APIError extends AnthropicError {
@@ -597,7 +597,7 @@ var RateLimitError = class extends APIError {
 var InternalServerError = class extends APIError {
 };
 
-// node_modules/@anthropic-ai/sdk/internal/shims.mjs
+// ../../../node_modules/@anthropic-ai/sdk/internal/shims.mjs
 function makeReadableStream(...args) {
   const ReadableStream2 = globalThis.ReadableStream;
   if (typeof ReadableStream2 === "undefined") {
@@ -633,7 +633,7 @@ function ReadableStreamToAsyncIterable(stream) {
   };
 }
 
-// node_modules/@anthropic-ai/sdk/internal/utils/bytes.mjs
+// ../../../node_modules/@anthropic-ai/sdk/internal/utils/bytes.mjs
 function concatBytes(buffers) {
   let length = 0;
   for (const buffer of buffers) {
@@ -658,7 +658,7 @@ function decodeUTF8(bytes) {
   return (decodeUTF8_ ?? (decoder = new globalThis.TextDecoder(), decodeUTF8_ = decoder.decode.bind(decoder)))(bytes);
 }
 
-// node_modules/@anthropic-ai/sdk/internal/decoders/line.mjs
+// ../../../node_modules/@anthropic-ai/sdk/internal/decoders/line.mjs
 var _LineDecoder_buffer;
 var _LineDecoder_carriageReturnIndex;
 var LineDecoder = class {
@@ -735,7 +735,7 @@ function findDoubleNewlineIndex(buffer) {
   return -1;
 }
 
-// node_modules/@anthropic-ai/sdk/internal/utils/values.mjs
+// ../../../node_modules/@anthropic-ai/sdk/internal/utils/values.mjs
 var safeJSON = (text4) => {
   try {
     return JSON.parse(text4);
@@ -744,7 +744,7 @@ var safeJSON = (text4) => {
   }
 };
 
-// node_modules/@anthropic-ai/sdk/internal/utils/log.mjs
+// ../../../node_modules/@anthropic-ai/sdk/internal/utils/log.mjs
 var levelNumbers = {
   off: 0,
   error: 200,
@@ -788,7 +788,7 @@ function loggerFor(client) {
   return levelLogger;
 }
 
-// node_modules/@anthropic-ai/sdk/core/streaming.mjs
+// ../../../node_modules/@anthropic-ai/sdk/core/streaming.mjs
 var _Stream_client;
 var Stream = class _Stream {
   constructor(iterator, controller, client) {
@@ -1037,7 +1037,7 @@ function partition(str, delimiter) {
   return [str, "", ""];
 }
 
-// node_modules/@anthropic-ai/sdk/_vendor/partial-json-parser/parser.mjs
+// ../../../node_modules/@anthropic-ai/sdk/_vendor/partial-json-parser/parser.mjs
 var tokenize = (input) => {
   let current = 0;
   let tokens = [];
@@ -1257,7 +1257,7 @@ var generate = (tokens) => {
 };
 var partialParse = (input) => JSON.parse(generate(unstrip(strip(tokenize(input)))));
 
-// node_modules/@anthropic-ai/sdk/lib/MessageStream.mjs
+// ../../../node_modules/@anthropic-ai/sdk/lib/MessageStream.mjs
 var _MessageStream_instances;
 var _MessageStream_currentMessageSnapshot;
 var _MessageStream_connectedPromise;
@@ -4541,8 +4541,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-4SIQBHXH.js"),
-      import("./pool-model-TLHF7BE2.js")
+      import("./model-DA6H6UM6.js"),
+      import("./pool-model-UXKLTMHU.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     const params = translateOpenAiRequest(body);
@@ -7175,7 +7175,7 @@ function restartTimeoutAction(platform) {
 function gracefulQuitTimeoutMs(platform) {
   return platform === "darwin" ? 3e4 : 5e3;
 }
-async function launchOrRestartCodexApp(prompt = "Restart ChatGPT Desktop to apply relay-ai settings?", assumeYes = false) {
+async function launchOrRestartCodexApp(prompt = "Restart ChatGPT Desktop to apply relay-ai settings?", assumeYes = false, openAt = openCodexAppAt) {
   const appPath = findCodexApp();
   const originalPids = codexAppMainPids();
   if (!isCodexAppRunning()) {
@@ -7184,7 +7184,7 @@ async function launchOrRestartCodexApp(prompt = "Restart ChatGPT Desktop to appl
         "ChatGPT Desktop app not found. Install from https://developers.openai.com/codex/app then run relay-ai codex-app again."
       );
     }
-    openCodexAppAt(appPath);
+    openAt(appPath);
     return;
   }
   if (originalPids.length === 0) {
@@ -7217,7 +7217,7 @@ async function launchOrRestartCodexApp(prompt = "Restart ChatGPT Desktop to appl
     }
   }
   if (isCodexAppRunning()) return;
-  if (appPath) openCodexAppAt(appPath);
+  if (appPath) openAt(appPath);
   else openCodexApp();
 }
 function codexAppInstallHint() {
@@ -7587,6 +7587,7 @@ export {
   codexAppSupported,
   findCodexApp,
   findEmbeddedCodexBinary,
+  darwinMainExecutableCandidates,
   isCodexAppRunning,
   waitForCodexAppQuit,
   quitCodexAppGracefully,
@@ -7602,4 +7603,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-G4BPCJD3.js.map
+//# sourceMappingURL=chunk-64A5RL6O.js.map

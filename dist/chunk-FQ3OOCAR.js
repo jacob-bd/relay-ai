@@ -13,7 +13,7 @@ import {
   resolveRefreshCredential,
   skipWithCachedModels,
   syntheticTemplate
-} from "./chunk-4FILD3EW.js";
+} from "./chunk-KY5EUUVB.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -63,7 +63,7 @@ import {
   vertexAnthropicSetupError,
   wireApiKey,
   writeSecureLogLine
-} from "./chunk-DPF3ULBW.js";
+} from "./chunk-IC6KXYNU.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -86,11 +86,11 @@ import {
   resolveProviderOAuthProviderData,
   saveProviderCredential,
   saveToCredentialStore
-} from "./chunk-QWW5363P.js";
+} from "./chunk-4RBM6E57.js";
 import {
   getTemplateById,
   init_provider_templates
-} from "./chunk-7HZQ4HKC.js";
+} from "./chunk-COZ62SVI.js";
 import {
   DEFAULT_VERTEX_MODELS,
   loadVertexModelEntries,
@@ -2491,4 +2491,4 @@ export {
   toggleProviderEnabled,
   setProviderServerUrl
 };
-//# sourceMappingURL=chunk-OPCPDDH7.js.map
+//# sourceMappingURL=chunk-FQ3OOCAR.js.map

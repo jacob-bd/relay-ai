@@ -1,11 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [0.22.22] - 2026-12-24
 
 ### Added
 
-- **bf16.ai built-in provider template.** Add bf16.ai via `relay-ai providers add bf16` or **Add provider** in `relay-ai ui` (`https://api.bf16.ai/v1`, live model discovery from `/models`).
-- **MartLLM built-in provider template.** Add MartLLM via `relay-ai providers add martllm` or **Add provider** in `relay-ai ui` (`https://api.martllm.com/v1`, live model discovery from `/models`).
+- **Experimental: keep using Relay models when your ChatGPT plan runs out (macOS).** The ChatGPT desktop app disables Send for every model once your plan is out of usage, including Relay models that don't use it. `relay-ai codex-app --with-native --codex-usage-unlock` keeps Send available while you stay signed in. OpenAI's own models still stop until your usage resets, and nothing is changed while you have usage left. It is off by default, and we're running it for a while to see how well it works. See [how it works and the risks](https://github.com/jacob-bd/relay-ai/blob/main/docs/CODEX.md#out-of-chatgpt-usage-keep-working-on-relay-models).
+- **bf16.ai built-in provider template.** Add bf16.ai via `relay-ai providers add bf16` or **Add provider** in `relay-ai ui` to load its uncensored open-weight models. Thanks to [@FiendSaws](https://github.com/FiendSaws) for [PR #105](https://github.com/jacob-bd/relay-ai/pull/105).
+- **MartLLM built-in provider template.** Add MartLLM via `relay-ai providers add martllm` or **Add provider** in `relay-ai ui` to use chat models from many makers with one key. Thanks to [@al-global-tech](https://github.com/al-global-tech) for [PR #104](https://github.com/jacob-bd/relay-ai/pull/104).
+
+### Changed
+
+- **Updated model catalog.** Refreshed models.dev metadata for model pricing, context windows, and supported reasoning levels.
 
 ## [0.22.21] - 2026-12-23
 

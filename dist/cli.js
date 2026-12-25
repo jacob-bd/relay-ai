@@ -17,6 +17,7 @@ import {
   codexAppInstallHint,
   codexAppSupported,
   createGatewayModelCatalog,
+  darwinMainExecutableCandidates,
   estimateAnthropicInputTokens,
   favoriteProviderDisplayName,
   findBinaryOnPath,
@@ -75,13 +76,13 @@ import {
   supportsClaudeTransparentMode,
   upstreamModelId,
   waitForCodexAppQuit
-} from "./chunk-G4BPCJD3.js";
+} from "./chunk-64A5RL6O.js";
 import {
   extractApiKey,
   readBody,
   sendJson,
   warnDisabledPoolMembers
-} from "./chunk-NPUABKUR.js";
+} from "./chunk-KSZHDMQT.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
@@ -112,7 +113,7 @@ import {
   toggleProviderEnabled,
   updateCustomEndpointProvider,
   zenRegistryStub
-} from "./chunk-OPCPDDH7.js";
+} from "./chunk-FQ3OOCAR.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -173,7 +174,7 @@ import {
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-HQIOCR4B.js";
+} from "./chunk-PW5P6YTT.js";
 import {
   OPENCODE_SESSION_HEADER,
   PoolHealthStore,
@@ -212,19 +213,19 @@ import {
   retryPoolFailure,
   routableModelsForTarget,
   toOAuthRegistryId
-} from "./chunk-UJ3UAHE5.js";
+} from "./chunk-CJF5RB2Z.js";
 import {
   effectiveProviderBaseUrl,
   isLikelyPlaceholderKey,
   resolveProviderTemplate,
   resolveRefreshCredential,
   syntheticTemplate
-} from "./chunk-4FILD3EW.js";
+} from "./chunk-KY5EUUVB.js";
 import {
   addManualModel,
   removeManualModel
-} from "./chunk-2VVXVH3T.js";
-import "./chunk-7B7JM77S.js";
+} from "./chunk-YDBWJHVU.js";
+import "./chunk-X3GMRRXX.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -301,7 +302,7 @@ import {
   vertexModelDisplayName,
   withAnthropicThinkingDisplay,
   writeSecureLogLine
-} from "./chunk-DPF3ULBW.js";
+} from "./chunk-IC6KXYNU.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -339,7 +340,7 @@ import {
   saveToCredentialStore,
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth
-} from "./chunk-QWW5363P.js";
+} from "./chunk-4RBM6E57.js";
 import {
   filterTemplates,
   getTemplateById,
@@ -349,7 +350,7 @@ import {
   listSupportedTemplates,
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
-} from "./chunk-7HZQ4HKC.js";
+} from "./chunk-COZ62SVI.js";
 import {
   DEFAULT_VERTEX_MODELS,
   hasApplicationDefaultCredentials,
@@ -3548,7 +3549,7 @@ async function runModelContextMenu(providerId, model) {
     if (choice === "test") {
       const spinner11 = p8.spinner();
       spinner11.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-MFL7N5KH.js");
+      const { testModel } = await import("./test-model-NQZXFONE.js");
       const result = await testModel(providerId, current.id);
       spinner11.stop("");
       if (!result.ok) {
@@ -14322,6 +14323,157 @@ function waitForShutdown2() {
   });
 }
 
+// src/codex/usage-unlock.ts
+import { spawn as spawn7 } from "child_process";
+import { existsSync as existsSync13 } from "fs";
+var BINDING = "__relayUsageNote";
+var RESET_TICK_MS = 5e3;
+function usageUnlockUnsupportedReason(platform = process.platform) {
+  return platform === "darwin" ? null : "--codex-usage-unlock is experimental and only available on macOS for now.";
+}
+function installUsageHook(binding, tickMs) {
+  const scope = globalThis;
+  if (scope.location?.protocol !== "app:" || scope.__relayUsageHook) return;
+  scope.__relayUsageHook = true;
+  const RETRY_MS = 6e4;
+  const RESET_GRACE_MS = 5e3;
+  const parse3 = JSON.parse;
+  let last;
+  let timer;
+  let nextCheckAt = 0;
+  let lastCheckAt = 0;
+  const note = (state) => {
+    if (state === last) return;
+    last = state;
+    try {
+      scope[binding]?.(state);
+    } catch {
+    }
+  };
+  const stopWatching = () => {
+    if (timer !== void 0) scope.clearInterval(timer);
+    timer = void 0;
+  };
+  const watchReset = (resetAtMs) => {
+    nextCheckAt = Math.max(resetAtMs + RESET_GRACE_MS, lastCheckAt + RETRY_MS);
+    if (timer !== void 0) return;
+    timer = scope.setInterval(() => {
+      const now = Date.now();
+      if (now < nextCheckAt) return;
+      lastCheckAt = now;
+      nextCheckAt = now + RETRY_MS;
+      scope.dispatchEvent(new scope.Event("visibilitychange"));
+    }, tickMs);
+  };
+  const edit = (usage) => {
+    const limit = usage.rate_limit;
+    if (limit.allowed && limit.limit_reached !== true) {
+      stopWatching();
+      note("available");
+      return;
+    }
+    let resetAtMs = 0;
+    for (const window of [limit.primary_window, limit.secondary_window]) {
+      if (!(window?.used_percent >= 100)) continue;
+      window.used_percent = 99;
+      if (typeof window.reset_at === "number") resetAtMs = Math.max(resetAtMs, window.reset_at * 1e3);
+    }
+    limit.allowed = true;
+    limit.limit_reached = false;
+    if ("rate_limit_reached_type" in usage) usage.rate_limit_reached_type = null;
+    if ("rate_limit_upsell" in usage) usage.rate_limit_upsell = null;
+    if (resetAtMs > 0) watchReset(resetAtMs);
+    note("exhausted");
+  };
+  const visit = (value, depth) => {
+    if (!value || typeof value !== "object" || depth > 8) return;
+    if (typeof value.rate_limit?.allowed === "boolean" && "plan_type" in value && "user_id" in value) edit(value);
+    else for (const child of Object.values(value)) visit(child, depth + 1);
+  };
+  JSON.parse = function(text7, reviver) {
+    const value = parse3(text7, reviver);
+    if (typeof text7 === "string" && text7.includes('"rate_limit"') && text7.includes('"plan_type"')) visit(value, 0);
+    return value;
+  };
+}
+function openCodexAppWithUsageUnlock(appPath, options = {}) {
+  const executable = darwinMainExecutableCandidates(appPath).find((candidate) => existsSync13(candidate));
+  if (!executable) throw new Error(`Could not find the ChatGPT program inside ${appPath}.`);
+  const app = spawn7(executable, ["--remote-debugging-pipe", ...options.args ?? []], {
+    env: options.env ?? process.env,
+    detached: true,
+    stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"]
+  });
+  const toApp = app.stdio[3];
+  const fromApp = app.stdio[4];
+  const source = `(${installUsageHook.toString()})(${JSON.stringify(BINDING)}, ${options.tickMs ?? RESET_TICK_MS})`;
+  const waiting = /* @__PURE__ */ new Map();
+  let closed = false;
+  let nextId = 0;
+  let buffer = Buffer.alloc(0);
+  const send = (method, params = {}, sessionId) => new Promise((resolve2, reject2) => {
+    if (closed) return reject2(new Error("ChatGPT closed"));
+    const id = ++nextId;
+    waiting.set(id, { resolve: resolve2, reject: reject2 });
+    toApp.write(`${JSON.stringify({ id, method, params, ...sessionId ? { sessionId } : {} })}\0`);
+  });
+  const problem = (error) => {
+    if (!closed) options.onProblem?.(error instanceof Error ? error.message : String(error));
+  };
+  const prepareWindow = async (sessionId) => {
+    await Promise.all([
+      send("Page.enable", {}, sessionId),
+      send("Runtime.enable", {}, sessionId),
+      send("Runtime.addBinding", { name: BINDING }, sessionId),
+      send("Page.addScriptToEvaluateOnNewDocument", { source }, sessionId),
+      send("Runtime.evaluate", { expression: source }, sessionId),
+      send("Runtime.runIfWaitingForDebugger", {}, sessionId)
+    ]);
+    options.onWindow?.(sessionId);
+  };
+  const receive = (message) => {
+    if (message.id) {
+      const pending = waiting.get(message.id);
+      waiting.delete(message.id);
+      if (message.error) pending?.reject(new Error(message.error.message));
+      else pending?.resolve(message.result);
+    } else if (message.method === "Target.attachedToTarget") {
+      prepareWindow(message.params.sessionId).catch(problem);
+    } else if (message.method === "Runtime.bindingCalled" && message.params.name === BINDING) {
+      options.onState?.(message.params.payload);
+    }
+  };
+  fromApp.on("data", (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    for (let end = buffer.indexOf(0); end >= 0; end = buffer.indexOf(0)) {
+      const text7 = buffer.subarray(0, end).toString("utf8");
+      buffer = buffer.subarray(end + 1);
+      receive(JSON.parse(text7));
+    }
+  });
+  const finish = () => {
+    closed = true;
+    for (const { reject: reject2 } of waiting.values()) reject2(new Error("ChatGPT closed"));
+    waiting.clear();
+  };
+  toApp.on("error", () => {
+  });
+  fromApp.on("error", () => {
+  });
+  app.once("exit", finish);
+  app.once("error", (error) => {
+    problem(error);
+    finish();
+  });
+  send("Target.setAutoAttach", {
+    autoAttach: true,
+    waitForDebuggerOnStart: true,
+    flatten: true,
+    filter: [{ type: "page" }]
+  }).catch(problem);
+  return { app, send };
+}
+
 // src/codex/app-shutdown.ts
 async function shutdownCodexAppSession(dependencies) {
   if (dependencies.isAppRunning()) {
@@ -14385,6 +14537,21 @@ async function waitForShutdownWithConfirm(assumeYes = false) {
     if (p14.isCancel(choice) || choice === "yes") return signal;
   }
 }
+async function launchCodexApp(assumeYes = false, usageUnlock = false) {
+  if (!usageUnlock) return launchOrRestartCodexApp(void 0, assumeYes);
+  p14.log.warn("Experimental: while your ChatGPT plan is out of usage, Relay shows the app 99% used so Send stays on. OpenAI still enforces the real limit.");
+  p14.log.info("ChatGPT is started from this terminal, so macOS may show its permission requests under the terminal's name.");
+  let active = false;
+  await launchOrRestartCodexApp(void 0, assumeYes, (appPath) => {
+    openCodexAppWithUsageUnlock(appPath, {
+      onState: (state) => console.log(state === "exhausted" ? pc9.yellow("\nChatGPT plan is out of usage: keeping Send available for Relay models.") : pc9.green("\nChatGPT plan has usage available: usage is shown unchanged.")),
+      onProblem: (message) => console.log(pc9.yellow(`
+Usage unlock may not be working: ${message}`))
+    });
+    active = true;
+  });
+  if (!active) p14.log.warn("--codex-usage-unlock is not active because Relay did not start this ChatGPT window. Quit ChatGPT and launch again.");
+}
 function codexAppHelpText() {
   return `${pc9.bold("relay-ai codex-app")} \u2014 launch the ChatGPT desktop app (Codex mode) with your registry providers
 ${pc9.dim('(OpenAI merged the Codex app into ChatGPT desktop on 2026-07-09; "chatgpt" is an alias for this command)')}
@@ -14404,6 +14571,9 @@ ${pc9.bold("Options:")}
   --with-native Load native Codex models beside Relay models for this launch
   --relay-only Keep the current Relay-only launch behavior
   --pool       Launch the shared free-model pool (requires relay-ai pool verify)
+  --codex-usage-unlock
+               Experimental, macOS: keep Send available for Relay models when your
+               ChatGPT plan runs out of usage (see docs/CODEX.md)
   --yes, -y     Approve a fully specified launch and skip restart prompts
   --restore    Restore Codex config after an interrupted app session
   --config     Preview the generated Codex app configuration without launching
@@ -14456,7 +14626,7 @@ function vertexEntryToLocalModel2(entry) {
     contextWindow: resolveContextWindow(entry.id)
   };
 }
-async function runCodexAppVertexLaunch(configOnly, trace = false) {
+async function runCodexAppVertexLaunch(configOnly, trace = false, usageUnlock = false) {
   if (!hasApplicationDefaultCredentials()) {
     p14.log.error("Google Application Default Credentials not found.");
     p14.log.info("Run: gcloud auth application-default login");
@@ -14578,7 +14748,7 @@ async function runCodexAppVertexLaunch(configOnly, trace = false) {
     logProxy(proxyPort);
     logActiveModel(selectedEntry.display_name, selectedEntry.id);
     try {
-      await launchOrRestartCodexApp();
+      await launchCodexApp(false, usageUnlock);
     } catch (err) {
       p14.log.warn(String(err instanceof Error ? err.message : err));
       p14.log.info(codexAppInstallHint());
@@ -14629,6 +14799,11 @@ async function runCodexAppCommand(args, opts = {}) {
     return result.liveSession ? 1 : 0;
   }
   const configOnly = args.includes("--config");
+  const usageUnlockProblem = opts.usageUnlock ? usageUnlockUnsupportedReason() : null;
+  if (usageUnlockProblem) {
+    console.error(pc9.red(usageUnlockProblem));
+    return 1;
+  }
   const vertexProviderAdded = Boolean(opts.vertex) && isVertexAnthropicRegistered();
   const legacyVertex = Boolean(opts.vertex) && !vertexProviderAdded;
   const launchProvider = vertexProviderAdded ? opts.launchProvider ?? VERTEX_ANTHROPIC_PROVIDER_ID : opts.launchProvider;
@@ -14674,7 +14849,7 @@ async function runCodexAppCommand(args, opts = {}) {
     }
   }
   if (legacyVertex) {
-    return runCodexAppVertexLaunch(configOnly, trace);
+    return runCodexAppVertexLaunch(configOnly, trace, opts.usageUnlock);
   }
   const catalogSpinner = p14.spinner();
   catalogSpinner.start("Loading your providers...");
@@ -15100,7 +15275,7 @@ Mixed Codex App mode is unavailable: ${err instanceof Error ? err.message : err}
     logProxy(proxyPort);
     logActiveModel(modelLabel, launchModelId);
     try {
-      await launchOrRestartCodexApp(void 0, opts.assumeYes);
+      await launchCodexApp(opts.assumeYes, opts.usageUnlock);
     } catch (err) {
       p14.log.warn(String(err instanceof Error ? err.message : err));
       p14.log.info(codexAppInstallHint());
@@ -15147,7 +15322,7 @@ import pc10 from "picocolors";
 import * as p15 from "@clack/prompts";
 
 // src/claude-desktop/app-config.ts
-import { existsSync as existsSync13, readFileSync as readFileSync11, writeFileSync as writeFileSync8, mkdirSync as mkdirSync8 } from "fs";
+import { existsSync as existsSync14, readFileSync as readFileSync11, writeFileSync as writeFileSync8, mkdirSync as mkdirSync8 } from "fs";
 import { homedir as homedir12 } from "os";
 import { join as join19, dirname as dirname6 } from "path";
 import { randomUUID as randomUUID6 } from "crypto";
@@ -15171,7 +15346,7 @@ function getClaudeDesktopConfigJsonPath() {
 }
 function readDesktopConfigJson() {
   const path3 = getClaudeDesktopConfigJsonPath();
-  if (!existsSync13(path3)) return {};
+  if (!existsSync14(path3)) return {};
   try {
     const parsed = JSON.parse(readFileSync11(path3, "utf8"));
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : {};
@@ -15205,7 +15380,7 @@ function restoreDeploymentMode(previous) {
 }
 function readMetaJson() {
   const metaPath = getMetaJsonPath();
-  if (!existsSync13(metaPath)) return null;
+  if (!existsSync14(metaPath)) return null;
   try {
     return JSON.parse(readFileSync11(metaPath, "utf8"));
   } catch {
@@ -15414,7 +15589,7 @@ function expandClaudeAppEffortVariants(models, max = MAX_MODEL_CATALOG) {
 // src/claude-desktop/app-session.ts
 import {
   copyFileSync as copyFileSync4,
-  existsSync as existsSync14,
+  existsSync as existsSync15,
   mkdirSync as mkdirSync9,
   readFileSync as readFileSync12,
   renameSync as renameSync3,
@@ -15428,7 +15603,7 @@ function getSessionLockPath2() {
 }
 function inspectSessionLock() {
   const path3 = getSessionLockPath2();
-  if (!existsSync14(path3)) return { status: "missing" };
+  if (!existsSync15(path3)) return { status: "missing" };
   try {
     const parsed = JSON.parse(readFileSync12(path3, "utf8"));
     if (typeof parsed.pid === "number" && typeof parsed.startedAt === "string" && typeof parsed.uuid === "string" && typeof parsed.proxyPort === "number") {
@@ -15465,14 +15640,14 @@ function isProcessAlive3(pid) {
 function backupMetaJson() {
   const metaPath = getMetaJsonPath();
   const backupPath = `${metaPath}.bak`;
-  if (existsSync14(metaPath) && !existsSync14(backupPath)) {
+  if (existsSync15(metaPath) && !existsSync15(backupPath)) {
     copyFileSync4(metaPath, backupPath);
   }
 }
 function restoreMetaJson() {
   const metaPath = getMetaJsonPath();
   const backupPath = `${metaPath}.bak`;
-  if (existsSync14(backupPath)) {
+  if (existsSync15(backupPath)) {
     copyFileSync4(backupPath, metaPath);
     unlinkSync4(backupPath);
   }
@@ -15490,7 +15665,7 @@ function safeCleanupStep(label, fn) {
 }
 function removeRelayAiConfig(uuid) {
   const configPath = join20(getConfigLibraryPath(), `${uuid}.json`);
-  if (existsSync14(configPath)) {
+  if (existsSync15(configPath)) {
     try {
       rmSync7(configPath, { force: true });
     } catch {
@@ -15572,7 +15747,7 @@ function cleanupSession(uuid) {
     }
   }
   const meta = readMetaJson();
-  const configIsReferenced = meta === null ? existsSync14(getMetaJsonPath()) : meta.appliedId === uuid || meta.entries.some((entry) => entry.id === uuid);
+  const configIsReferenced = meta === null ? existsSync15(getMetaJsonPath()) : meta.appliedId === uuid || meta.entries.some((entry) => entry.id === uuid);
   if (!sharedStateIsOwnedElsewhere || !configIsReferenced) {
     removeRelayAiConfig(uuid);
   }
@@ -15895,7 +16070,7 @@ ${pc10.bold("Claude Desktop 3P Mode Active")}`);
 }
 
 // src/ai-doc.ts
-import { existsSync as existsSync15, mkdirSync as mkdirSync10, readFileSync as readFileSync13, writeFileSync as writeFileSync10 } from "fs";
+import { existsSync as existsSync16, mkdirSync as mkdirSync10, readFileSync as readFileSync13, writeFileSync as writeFileSync10 } from "fs";
 import { homedir as homedir13 } from "os";
 import { join as join21 } from "path";
 var SKILL_DIR_NAME = "relay-ai-cli";
@@ -15920,7 +16095,7 @@ function parseSkillVersion(content) {
 }
 function readInstalledSkillVersion(skillDir) {
   const skillPath = join21(skillDir, "SKILL.md");
-  if (!existsSync15(skillPath)) return null;
+  if (!existsSync16(skillPath)) return null;
   try {
     const head = readFileSync13(skillPath, "utf-8").slice(0, 1024);
     return parseSkillVersion(head.includes("---", 4) ? head : `${head}
@@ -16157,6 +16332,8 @@ CODEX SUBAGENT / MIXED NATIVE MODE:
   Codex-marked child to the configured Codex SubAgent model.
   Enable native models alongside Relay with --with-native on codex/codex-app, or
   use the same option in the Relay UI launch card. Use --relay-only to opt out.
+  EXPERIMENTAL (macOS): codex-app --codex-usage-unlock keeps Send available for Relay
+  models while the signed-in ChatGPT plan is out of usage. Only use it if the user asks.
 
 ================================================================================
 COMMANDS
@@ -16662,7 +16839,7 @@ function buildHttpProxyChildEnv(baseEnv, proxyUrl, caCertPath) {
 import { randomBytes as randomBytes3, randomUUID as randomUUID7 } from "crypto";
 import {
   chmodSync as chmodSync3,
-  existsSync as existsSync16,
+  existsSync as existsSync17,
   mkdirSync as mkdirSync12,
   readFileSync as readFileSync14,
   readdirSync as readdirSync3,
@@ -16691,7 +16868,7 @@ function processIsRunning(pid) {
 }
 function cleanupStaleHttpProxySessions(appHome = getAppHome()) {
   const root = join23(appHome, SESSION_ROOT);
-  if (!existsSync16(root)) return;
+  if (!existsSync17(root)) return;
   const now = Date.now();
   for (const name of readdirSync3(root)) {
     const sessionDir = join23(root, name);
@@ -16699,7 +16876,7 @@ function cleanupStaleHttpProxySessions(appHome = getAppHome()) {
       const stat = statSync3(sessionDir);
       if (!stat.isDirectory()) continue;
       const ownerPath = join23(sessionDir, OWNER_FILE);
-      if (!existsSync16(ownerPath)) {
+      if (!existsSync17(ownerPath)) {
         if (now - stat.mtimeMs > MID_CREATION_GRACE_MS) {
           rmSync8(sessionDir, { recursive: true, force: true });
         }
@@ -17636,6 +17813,10 @@ function parseArgs(args) {
       }
       if (arg === "--yes" || arg === "-y") {
         parsed2.assumeYes = true;
+        continue;
+      }
+      if (arg === "--codex-usage-unlock") {
+        parsed2.codexUsageUnlock = true;
         continue;
       }
       if (arg === "--with-native") {
@@ -19159,7 +19340,7 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-VGJCW3S4.js");
+      const { stopUiServer } = await import("./ui-command-LQIIE7XO.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
@@ -19172,11 +19353,11 @@ Options:
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-VGJCW3S4.js");
+    const { runUiCommand } = await import("./ui-command-LQIIE7XO.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-SB4VNUAL.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-NKSCYHSW.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;
@@ -19230,7 +19411,7 @@ Options:
       console.log(codexAppHelpText());
       return 0;
     }
-    return runCodexAppCommand(parsed.claudeArgs, { vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel, codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool });
+    return runCodexAppCommand(parsed.claudeArgs, { vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel, codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool, usageUnlock: parsed.codexUsageUnlock });
   }
   if (parsed.command === "claude-app") {
     if (parsed.showVersion) {
