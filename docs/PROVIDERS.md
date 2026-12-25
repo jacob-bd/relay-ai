@@ -162,6 +162,12 @@ Run `relay-ai providers add martllm` or select **MartLLM** under **Providers & K
 
 Relay uses the base URL `https://api.martllm.com/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` lists chat models only. Every model ID has a vendor prefix, such as `z-ai/glm-5.4` or `anthropic/claude-haiku-5.5`, so Claude Code keeps MartLLM's Claude models separate from an Anthropic account. See the [MartLLM quickstart](https://martllm.com/docs/quickstart?ref=agent:relay-ai).
 
+### TrustedRouter
+
+Run `relay-ai providers add trustedrouter` or select **TrustedRouter** under **Providers & Keys** in `relay-ai ui`. Enter a [TrustedRouter API key](https://trustedrouter.com/console/api-keys). TrustedRouter charges per token from your prepaid balance.
+
+Relay uses the base URL `https://api.trustedrouter.com/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` is public, so a mistyped key shows up on the first request rather than when you add the provider. Every model ID has a vendor prefix, such as `anthropic/claude-sonnet-5.6`, `openai/gpt-6.2-sol` or `deepseek/deepseek-v4-flash`, so Claude Code keeps TrustedRouter's Claude models separate from an Anthropic account. The list also includes image, video, speech and embedding models, which Relay cannot use for chat. See the [TrustedRouter documentation](https://trustedrouter.com/docs).
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`

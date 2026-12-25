@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **TrustedRouter built-in provider template.** Add TrustedRouter via `relay-ai providers add trustedrouter` or **Add provider** in `relay-ai ui` to use chat models from many makers with one key.
+
 ## [0.22.22] - 2026-12-24
 
 ### Added
