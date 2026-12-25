@@ -160,7 +160,7 @@ Relay uses the base URL `https://api.bf16.ai/v1` for model discovery (`/models`)
 
 Run `relay-ai providers add martllm` or select **MartLLM** under **Providers & Keys** in `relay-ai ui`. Enter a [MartLLM API key](https://martllm.com/signup?ref=agent:relay-ai&next=/dashboard/keys) (keys start with `mart_`). MartLLM charges per token from your prepaid balance.
 
-Relay uses the base URL `https://api.martllm.com/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` lists chat models only. Every model ID has a vendor prefix, such as `z-ai/glm-5.4` or `anthropic/claude-haiku-5.5`, so Claude Code keeps MartLLM's Claude models separate from an Anthropic account. See the [MartLLM quickstart](https://martllm.com/docs/quickstart?ref=agent:relay-ai).
+Relay uses the base URL `https://api.martllm.com/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` lists chat models only. Every model ID has a vendor prefix, such as `z-ai/glm-5.4` or `deepseek/deepseek-v4.1-flash`. MartLLM does not serve Claude or OpenAI GPT chat models. See the [MartLLM quickstart](https://martllm.com/docs/quickstart?ref=agent:relay-ai).
 
 ### Scrokroad
 
