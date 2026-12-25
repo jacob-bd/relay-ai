@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
-import { installUsageHook, usageUnlockUnsupportedReason } from '../src/codex/usage-unlock.js';
+import { installUsageHook, usageUnlockSupported } from '../src/codex/usage-unlock.js';
 
 const RESET = 1_800_000_000; // seconds
 
@@ -100,6 +100,13 @@ describe('codex usage unlock hook', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
+  it('recognises a plan that reports no limit, without changing it', () => {
+    const { decode, states } = windowWithHook();
+    const unlimited = usage({ rate_limit: null });
+    expect(decode(unlimited)).toEqual(unlimited);
+    expect(states).toEqual(['available']);
+  });
+
   it('ignores unrelated data and pages outside the app', () => {
     const unrelated = { text: '"rate_limit" "plan_type"', rate_limit: { allowed: false }, plan_type: 'x' };
     expect(windowWithHook().decode(unrelated)).toEqual(unrelated);
@@ -107,8 +114,6 @@ describe('codex usage unlock hook', () => {
   });
 
   it('is limited to macOS for now', () => {
-    expect(usageUnlockUnsupportedReason('darwin')).toBeNull();
-    expect(usageUnlockUnsupportedReason('win32')).toMatch(/macOS/);
-    expect(usageUnlockUnsupportedReason('linux')).toMatch(/macOS/);
+    expect((['darwin', 'win32', 'linux'] as const).map(usageUnlockSupported)).toEqual([true, false, false]);
   });
 });

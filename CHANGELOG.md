@@ -4,8 +4,12 @@
 
 ### Added
 
-- **Scrokroad built-in provider template.** Add Scrokroad via `relay-ai providers add scrokroad` or **Add provider** in `relay-ai ui` (`https://api.scrokroad.com/v1`, live model discovery from `/models`).
-- **TrustedRouter built-in provider template.** Add TrustedRouter via `relay-ai providers add trustedrouter` or **Add provider** in `relay-ai ui` to use chat models from many makers with one key.
+- **Scrokroad built-in provider template.** Add Scrokroad via `relay-ai providers add scrokroad` or **Add provider** in `relay-ai ui` (`https://api.scrokroad.com/v1`, live model discovery from `/models`). Thanks to [@pcaarvalho](https://github.com/pcaarvalho) for [PR #106](https://github.com/jacob-bd/relay-ai/pull/106).
+- **TrustedRouter built-in provider template.** Add TrustedRouter via `relay-ai providers add trustedrouter` or **Add provider** in `relay-ai ui` to use chat models from many makers with one key. Thanks to [@jperla](https://github.com/jperla) for [PR #107](https://github.com/jacob-bd/relay-ai/pull/107).
+
+### Changed
+
+- **Relay models keep working when your ChatGPT plan runs out, with no flag needed (macOS).** `relay-ai codex-app --with-native`, and **Native + Relay** in `relay-ai ui`, now keep Send available for Relay models automatically. OpenAI's own models still stop until your usage resets. In this mode, closing Relay's terminal also closes ChatGPT. If the new way of starting ChatGPT fails, Relay opens it normally, and it warns you if it can't read the app's usage. The `--codex-usage-unlock` flag is no longer needed: it is still accepted but only prints a notice. See [how it works and the risks](https://github.com/jacob-bd/relay-ai/blob/main/docs/CODEX.md#out-of-chatgpt-usage-keep-working-on-relay-models).
 
 ## [0.22.22] - 2026-12-24
 

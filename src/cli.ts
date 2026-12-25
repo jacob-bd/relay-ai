@@ -2099,7 +2099,10 @@ Options:
       console.log(codexAppHelpText());
       return 0;
     }
-    return runCodexAppCommand(parsed.claudeArgs, { vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel, codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool, usageUnlock: parsed.codexUsageUnlock });
+    if (parsed.codexUsageUnlock) {
+      console.error(pc.yellow('--codex-usage-unlock is no longer needed and is ignored. On macOS, Native + Relay (--with-native) now keeps Relay models usable automatically when your ChatGPT plan runs out.'));
+    }
+    return runCodexAppCommand(parsed.claudeArgs, { vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel, codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool });
   }
 
   if (parsed.command === 'claude-app') {

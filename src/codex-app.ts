@@ -1,7 +1,8 @@
 // codex-app.ts — relay-ai codex-app / chatgpt: launch the ChatGPT desktop app (Codex mode) with registry providers
 import pc from 'picocolors';
 import * as p from '@clack/prompts';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fetchProviderCatalog, launchModelsForProvider, providersForPicker, resolveLocalProviderApiKey } from './provider-catalog.js';
 import { loadPreferences, savePreferences } from './config.js';
 import { resolveApiKey, readFromCredentialStore } from './env.js';
@@ -51,10 +52,11 @@ import {
   forceQuitCodexApp,
   isCodexAppRunning,
   launchOrRestartCodexApp,
+  openCodexApp,
   quitCodexAppGracefully,
   waitForCodexAppQuit,
 } from './codex/app-launch.js';
-import { openCodexAppWithUsageUnlock, usageUnlockUnsupportedReason } from './codex/usage-unlock.js';
+import { openCodexAppWithUsageUnlock, usageUnlockSupported, type UsageUnlockSession, type UsageUnlockState } from './codex/usage-unlock.js';
 import {
   codexAppIntro,
   codexAppOutro,
@@ -171,23 +173,60 @@ export async function maybeCloseRunningCodexApp(assumeYes = false): Promise<bool
   return closeRunningCodexApp();
 }
 
-/** Open ChatGPT, optionally with the experimental --codex-usage-unlock hook. */
-async function launchCodexApp(assumeYes = false, usageUnlock = false): Promise<void> {
-  if (!usageUnlock) return launchOrRestartCodexApp(undefined, assumeYes);
+const USAGE_CHECK_DELAY_MS = 120_000;
 
-  p.log.warn('Experimental: while your ChatGPT plan is out of usage, Relay shows the app 99% used so Send stays on. OpenAI still enforces the real limit.');
-  p.log.info('ChatGPT is started from this terminal, so macOS may show its permission requests under the terminal\'s name.');
-  let active = false;
+/** Whether the ChatGPT app is signed in with a ChatGPT account, the only case where it reports plan usage. */
+function signedInWithChatGpt(): boolean {
+  try {
+    return JSON.parse(readFileSync(join(dirname(getCodexConfigPath()), 'auth.json'), 'utf8')).auth_mode === 'chatgpt';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Native + Relay on macOS: open ChatGPT so that Send stays available for Relay models when the
+ * ChatGPT plan runs out. If that way of starting fails, ChatGPT is opened normally instead.
+ */
+export async function launchCodexAppKeepingSend(assumeYes = false): Promise<void> {
+  const unavailable = 'If your ChatGPT plan runs out of usage, the app may block Send for Relay models too.';
+  let session: UsageUnlockSession | undefined;
+  let openedNormally = false;
+  let shown: UsageUnlockState | undefined;
+  const onState = (state: UsageUnlockState): void => {
+    const before = shown;
+    shown = state;
+    if (state === before) return;
+    if (state === 'exhausted') console.log(pc.yellow('\nChatGPT plan is out of usage: keeping Send available for Relay models. ChatGPT\'s own models stop until it resets.'));
+    else if (before === 'exhausted') console.log(pc.green('\nChatGPT plan has usage available again.'));
+  };
+
   await launchOrRestartCodexApp(undefined, assumeYes, appPath => {
-    openCodexAppWithUsageUnlock(appPath, {
-      onState: state => console.log(state === 'exhausted'
-        ? pc.yellow('\nChatGPT plan is out of usage: keeping Send available for Relay models.')
-        : pc.green('\nChatGPT plan has usage available: usage is shown unchanged.')),
-      onProblem: message => console.log(pc.yellow(`\nUsage unlock may not be working: ${message}`)),
-    });
-    active = true;
+    try {
+      session = openCodexAppWithUsageUnlock(appPath, {
+        onState,
+        onProblem: message => console.log(pc.yellow(`\nRelay may not be able to keep Send available: ${message}`)),
+      });
+    } catch {
+      openedNormally = true;
+      openCodexApp();
+    }
   });
-  if (!active) p.log.warn('--codex-usage-unlock is not active because Relay did not start this ChatGPT window. Quit ChatGPT and launch again.');
+  if (session && !(await session.ready)) {
+    openedNormally = true;
+    if (!isCodexAppRunning()) openCodexApp();
+  }
+  if (!session || openedNormally) {
+    p.log.warn(openedNormally ? `Opened ChatGPT normally. ${unavailable}` : `Relay did not start this ChatGPT window. ${unavailable}`);
+    return;
+  }
+
+  p.log.info('Relay models stay usable if your ChatGPT plan runs out of usage. Keep this terminal open: closing it closes ChatGPT.');
+  const { app } = session;
+  setTimeout(() => {
+    if (shown || app.exitCode !== null || app.signalCode !== null || !signedInWithChatGpt()) return;
+    console.log(pc.yellow(`\nRelay hasn't been able to read ChatGPT's usage; a ChatGPT update may have changed it. ${unavailable}`));
+  }, USAGE_CHECK_DELAY_MS).unref();
 }
 
 export function codexAppHelpText(): string {
@@ -206,12 +245,10 @@ ${pc.bold('Usage:')}
 ${pc.bold('Options:')}
   --vertex     Use Claude on Google Vertex AI (with the Vertex provider added, works with
                --with-native, favorites and --yes: relay-ai providers add vertex-anthropic)
-  --with-native Load native Codex models beside Relay models for this launch
+  --with-native Load native Codex models beside Relay models for this launch. On macOS, Relay
+               models stay usable when your ChatGPT plan runs out (see docs/CODEX.md)
   --relay-only Keep the current Relay-only launch behavior
   --pool       Launch the shared free-model pool (requires relay-ai pool verify)
-  --codex-usage-unlock
-               Experimental, macOS: keep Send available for Relay models when your
-               ChatGPT plan runs out of usage (see docs/CODEX.md)
   --yes, -y     Approve a fully specified launch and skip restart prompts
   --restore    Restore Codex config after an interrupted app session
   --config     Preview the generated Codex app configuration without launching
@@ -267,7 +304,7 @@ function vertexEntryToLocalModel(entry: VertexModelEntry): import('./types.js').
   };
 }
 
-async function runCodexAppVertexLaunch(configOnly: boolean, trace = false, usageUnlock = false): Promise<number> {
+async function runCodexAppVertexLaunch(configOnly: boolean, trace = false): Promise<number> {
   if (!hasApplicationDefaultCredentials()) {
     p.log.error('Google Application Default Credentials not found.');
     p.log.info('Run: gcloud auth application-default login');
@@ -399,7 +436,7 @@ async function runCodexAppVertexLaunch(configOnly: boolean, trace = false, usage
     logCodexActiveModel(selectedEntry.display_name, selectedEntry.id);
 
     try {
-      await launchCodexApp(false, usageUnlock);
+      await launchOrRestartCodexApp();
     } catch (err) {
       p.log.warn(String(err instanceof Error ? err.message : err));
       p.log.info(codexAppInstallHint());
@@ -443,7 +480,7 @@ async function runCodexAppVertexLaunch(configOnly: boolean, trace = false, usage
   }
 }
 
-export async function runCodexAppCommand(args: string[], opts: { vertex?: boolean; launchProvider?: string; launchModel?: string; codexLaunchMode?: 'mixed' | 'relay-only'; assumeYes?: boolean; pool?: boolean; usageUnlock?: boolean } = {}): Promise<number> {
+export async function runCodexAppCommand(args: string[], opts: { vertex?: boolean; launchProvider?: string; launchModel?: string; codexLaunchMode?: 'mixed' | 'relay-only'; assumeYes?: boolean; pool?: boolean } = {}): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) {
     console.log(codexAppHelpText());
     return 0;
@@ -456,11 +493,6 @@ export async function runCodexAppCommand(args: string[], opts: { vertex?: boolea
   }
 
   const configOnly = args.includes('--config');
-  const usageUnlockProblem = opts.usageUnlock ? usageUnlockUnsupportedReason() : null;
-  if (usageUnlockProblem) {
-    console.error(pc.red(usageUnlockProblem));
-    return 1;
-  }
   // With the Vertex provider added, --vertex just preselects it so native
   // models, favorites and --yes work; otherwise keep the dedicated Vertex launch.
   const vertexProviderAdded = Boolean(opts.vertex) && isVertexAnthropicRegistered();
@@ -513,7 +545,7 @@ export async function runCodexAppCommand(args: string[], opts: { vertex?: boolea
   }
 
   if (legacyVertex) {
-    return runCodexAppVertexLaunch(configOnly, trace, opts.usageUnlock);
+    return runCodexAppVertexLaunch(configOnly, trace);
   }
 
   const catalogSpinner = p.spinner();
@@ -1008,7 +1040,8 @@ export async function runCodexAppCommand(args: string[], opts: { vertex?: boolea
     logCodexActiveModel(modelLabel, launchModelId);
 
     try {
-      await launchCodexApp(opts.assumeYes, opts.usageUnlock);
+      if (mixedPlan && usageUnlockSupported()) await launchCodexAppKeepingSend(opts.assumeYes);
+      else await launchOrRestartCodexApp(undefined, opts.assumeYes);
     } catch (err) {
       p.log.warn(String(err instanceof Error ? err.message : err));
       p.log.info(codexAppInstallHint());

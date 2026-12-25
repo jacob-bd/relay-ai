@@ -286,8 +286,8 @@ CODEX SUBAGENT / MIXED NATIVE MODE:
   Codex-marked child to the configured Codex SubAgent model.
   Enable native models alongside Relay with --with-native on codex/codex-app, or
   use the same option in the Relay UI launch card. Use --relay-only to opt out.
-  EXPERIMENTAL (macOS): codex-app --codex-usage-unlock keeps Send available for Relay
-  models while the signed-in ChatGPT plan is out of usage. Only use it if the user asks.
+  On macOS, codex-app --with-native keeps Send available for Relay models while the
+  signed-in ChatGPT plan is out of usage. The old --codex-usage-unlock flag is ignored.
 
 ================================================================================
 COMMANDS

@@ -427,9 +427,27 @@ Codex exposes a **reasoning effort** picker when relay-ai's model catalog includ
 
 ## Out of ChatGPT usage? Keep working on Relay models
 
-When the ChatGPT account signed in to the Codex app reaches its usage limit, the app shows **"You're out of Codex and Work usage"** and disables Send for **every** model — including Relay models, which don't use ChatGPT usage at all. The check runs inside the app against the signed-in ChatGPT account, so Relay does not lift it by default while that account is signed in. Switching to Relay-only mode alone is not enough.
+When the ChatGPT account signed in to the Codex app reaches its usage limit, the app shows **"You're out of Codex and Work usage"** and disables Send for **every** model — including Relay models, which don't use ChatGPT usage at all. The check runs inside the app against the signed-in ChatGPT account, so switching to Relay-only mode alone is not enough.
 
-Your conversations are stored on your computer, so after any of these workarounds you can reopen the stuck conversation, pick a Relay model, and continue.
+Your conversations are stored on your computer, so with any of these options you can reopen the stuck conversation, pick a Relay model, and continue.
+
+**On macOS, Native + Relay handles this for you:**
+
+```bash
+relay-ai codex-app --with-native
+```
+
+This also applies when you choose **Native + Relay** in the launch prompt or in `relay-ai ui`. You stay signed in, keep your local projects and chats, and Send keeps working for Relay models while the plan is out of usage.
+
+- **What it does:** when OpenAI reports that your plan is out, Relay changes the copy of that message the app window reads to "99% used", so the app's own "out of usage" banner is hidden. The Relay terminal tells you instead. Native GPT models, voice and other ChatGPT features still fail with OpenAI's own usage error, because OpenAI's servers enforce the real limit. Automatic chat titles may not appear.
+- **When it stops:** every usage message is judged on its own, and nothing is changed while you have usage left. Once OpenAI reports usage again, messages pass through unchanged. Relay also asks the app to refresh just after the reported reset time.
+- **What it touches:** nothing on disk. ChatGPT is started with a private debugging pipe (no network port), and the change lasts only while that window is open. Keep the terminal open: if Relay stops, ChatGPT closes too. If you quit ChatGPT and reopen it yourself, or the app restarts to update, the change is gone; launch it through Relay again.
+- **Permissions:** because ChatGPT is started from your terminal, macOS may show requests (for example for computer use) under the terminal's name. Allowing one grants it to the terminal app.
+- **Risks:** a ChatGPT update can break it, and OpenAI may object to the app being shown altered usage. Relay warns you when it can't read the app's usage, and opens ChatGPT normally if this way of starting it fails. To avoid it altogether, use `--relay-only`.
+
+The `--codex-usage-unlock` flag from 0.22.22 is no longer needed. It is still accepted, but only prints a notice.
+
+**On Windows and Linux, or in Relay-only mode, use one of these:**
 
 **Option A — sign in with an API key (no ChatGPT account):**
 
@@ -445,22 +463,6 @@ Features that need a ChatGPT account — voice / speech-to-text, remote control,
 Use `relay-ai codex-app --relay-only` and sign in with any other ChatGPT account you own that has usage left; a free account works (free accounts include limited monthly usage). Relay models don't use that account's usage, so the block doesn't return, and account features stay available as far as that account's plan includes them. Use Relay-only mode for this: in mixed mode, native GPT models would spend that account's small allowance quickly.
 
 > OpenAI's terms prohibit circumventing usage limits. Relay models don't consume OpenAI usage, but decide for yourself whether switching accounts fits your situation.
-
-**Option C — `--codex-usage-unlock` (experimental, macOS only):**
-
-```bash
-relay-ai codex-app --with-native --codex-usage-unlock
-```
-
-This is an early experiment that we're running for a while to see how well it works. It is off unless you pass the flag, and it may change or be removed. Please [report problems](https://github.com/jacob-bd/relay-ai/issues).
-
-You stay signed in, keep your local projects and chats, and Send keeps working for Relay models while the plan is out of usage.
-
-- **What it does:** when OpenAI reports that your plan is out, Relay changes the copy of that message the app window reads to "99% used". Native GPT models, voice and other ChatGPT features still fail with OpenAI's own usage error, because OpenAI's servers enforce the real limit. Automatic chat titles may not appear.
-- **When it stops:** every usage message is judged on its own. Once OpenAI reports usage again, messages pass through unchanged. Relay also asks the app to refresh just after the reported reset time.
-- **What it touches:** nothing on disk. ChatGPT is started with a private debugging pipe, and the change lasts only while that window is open. Keep the terminal open: if Relay stops, ChatGPT closes too. If you quit ChatGPT and reopen it yourself, the change is gone; launch it through Relay again.
-- **Permissions:** because ChatGPT is started from your terminal, macOS may show requests (for example for computer use) under the terminal's name. Allowing one grants it to the terminal app.
-- **Risks:** a ChatGPT update can break it, and OpenAI may object to the app being shown altered usage. Use it at your own discretion.
 
 ## Troubleshooting
 

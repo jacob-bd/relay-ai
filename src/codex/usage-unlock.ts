@@ -1,11 +1,12 @@
-// EXPERIMENTAL (--codex-usage-unlock, macOS): keep Send usable for Relay models while the
-// signed-in ChatGPT plan is out of usage.
+// Native + Relay launches on macOS: keep Send usable for Relay models while the signed-in
+// ChatGPT plan is out of usage.
 //
 // The app disables Send for every model when a usage message says `rate_limit.allowed: false`.
 // ChatGPT is started with Chromium's private debugging pipe (inherited fds, no network port, no
 // file changed) and the copy of that message its window reads is edited to "99% used". Each
 // message is judged on its own, so nothing is changed once OpenAI reports usage again.
-// OpenAI's servers still enforce the real limit.
+// OpenAI's servers still enforce the real limit. Per-model limits (`additional_rate_limits`) are
+// left alone: the app matches them by model name, and Relay's names always carry a provider prefix.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { Readable, Writable } from 'node:stream';
@@ -16,9 +17,11 @@ export type UsageUnlockState = 'exhausted' | 'available';
 const BINDING = '__relayUsageNote';
 /** How often the window compares the clock with the reset time while usage is exhausted. */
 const RESET_TICK_MS = 5_000;
+/** How long a launch waits for the first window before carrying on. */
+const READY_TIMEOUT_MS = 10_000;
 
-export function usageUnlockUnsupportedReason(platform: NodeJS.Platform = process.platform): string | null {
-  return platform === 'darwin' ? null : '--codex-usage-unlock is experimental and only available on macOS for now.';
+export function usageUnlockSupported(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'darwin';
 }
 
 /**
@@ -84,7 +87,9 @@ export function installUsageHook(binding: string, tickMs: number): void {
   };
   const visit = (value: any, depth: number) => {
     if (!value || typeof value !== 'object' || depth > 8) return;
-    if (typeof value.rate_limit?.allowed === 'boolean' && 'plan_type' in value && 'user_id' in value) edit(value);
+    const isUsage = 'rate_limit' in value && 'plan_type' in value && 'user_id' in value;
+    if (isUsage && typeof value.rate_limit?.allowed === 'boolean') edit(value);
+    else if (isUsage && value.rate_limit === null) note('available'); // a plan without this limit
     else for (const child of Object.values(value)) visit(child, depth + 1);
   };
   JSON.parse = function (text: string, reviver?: any) {
@@ -96,6 +101,8 @@ export function installUsageHook(binding: string, tickMs: number): void {
 
 export interface UsageUnlockSession {
   app: ChildProcess;
+  /** False when ChatGPT failed to start or closed before showing a window. */
+  ready: Promise<boolean>;
   send: (method: string, params?: object, sessionId?: string) => Promise<any>;
 }
 
@@ -126,6 +133,9 @@ export function openCodexAppWithUsageUnlock(appPath: string, options: UsageUnloc
   let closed = false;
   let nextId = 0;
   let buffer = Buffer.alloc(0);
+  let settleReady: (started: boolean) => void = () => {};
+  const ready = new Promise<boolean>(resolve => { settleReady = resolve; });
+  setTimeout(() => settleReady(true), READY_TIMEOUT_MS).unref();
 
   const send: UsageUnlockSession['send'] = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     if (closed) return reject(new Error('ChatGPT closed'));
@@ -147,6 +157,7 @@ export function openCodexAppWithUsageUnlock(appPath: string, options: UsageUnloc
       send('Runtime.evaluate', { expression: source }, sessionId),
       send('Runtime.runIfWaitingForDebugger', {}, sessionId),
     ]);
+    settleReady(true);
     options.onWindow?.(sessionId);
   };
 
@@ -172,6 +183,7 @@ export function openCodexAppWithUsageUnlock(appPath: string, options: UsageUnloc
   });
   const finish = () => {
     closed = true;
+    settleReady(false);
     for (const { reject } of waiting.values()) reject(new Error('ChatGPT closed'));
     waiting.clear();
   };
@@ -183,5 +195,5 @@ export function openCodexAppWithUsageUnlock(appPath: string, options: UsageUnloc
   send('Target.setAutoAttach', {
     autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'page' }],
   }).catch(problem);
-  return { app, send };
+  return { app, ready, send };
 }
