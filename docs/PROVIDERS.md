@@ -162,6 +162,12 @@ Run `relay-ai providers add martllm` or select **MartLLM** under **Providers & K
 
 Relay uses the base URL `https://api.martllm.com/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` lists chat models only. Every model ID has a vendor prefix, such as `z-ai/glm-5.4` or `anthropic/claude-haiku-5.5`, so Claude Code keeps MartLLM's Claude models separate from an Anthropic account. See the [MartLLM quickstart](https://martllm.com/docs/quickstart?ref=agent:relay-ai).
 
+### Scrokroad
+
+Run `relay-ai providers add scrokroad` or select **Scrokroad** under **Providers & Keys** in `relay-ai ui`. Enter a [Scrokroad API key](https://scrokroad.com/dashboard/keys). API calls use prepaid credit.
+
+Relay uses the base URL `https://api.scrokroad.com/v1` for model discovery (`/models`, which needs the key) and chat (`/chat/completions`). Model IDs have no vendor prefix, such as `deepseek-v4.1-flash-uncensored`. See the [Scrokroad docs](https://scrokroad.com/docs).
+
 ### TrustedRouter
 
 Run `relay-ai providers add trustedrouter` or select **TrustedRouter** under **Providers & Keys** in `relay-ai ui`. Enter a [TrustedRouter API key](https://trustedrouter.com/console/api-keys?utm_source=relay-ai). TrustedRouter charges per token from your prepaid balance.
