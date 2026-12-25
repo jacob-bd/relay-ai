@@ -150,6 +150,12 @@ Run `relay-ai providers add straitly` or select **Straitly** under **Providers &
 
 Relay uses the base URL `https://api.straitly.ai/v1` for model discovery (`/models`) and chat (`/chat/completions`). Use model IDs exactly as listed. Some include a vendor prefix, such as `deepseek/deepseek-v4-1-flash-1017`, while others use a bare ID such as `claude-haiku-5-5`. See the [Straitly quickstart](https://straitly.ai/docs/quickstart).
 
+### bf16.ai
+
+Run `relay-ai providers add bf16` or select **bf16.ai** under **Providers & Keys** in `relay-ai ui`. Enter a [bf16.ai API key](https://bf16.ai/docs/api-keys). bf16.ai charges per token from a prepaid balance with no subscription required.
+
+Relay uses the base URL `https://api.bf16.ai/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` returns OpenAI-compatible chat models and smart-router aliases (`bf16/auto*`) with 1M context windows and per-token pricing metadata. Every model ID carries a vendor prefix, such as `deepseek/deepseek-v4.1-flash-uncensored` (default, $0.14 / $0.045 cached / $0.55 per 1M tokens), `qwen/qwen4-35b-a3b-uncensored` ($0.058 / $0.02 / $0.34), or `zai-org/glm-5.4-uncensored` ($2.00 / $0.28 / $4.40; slower output than GLM-5.3). See the [bf16.ai documentation](https://bf16.ai/docs).
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`
