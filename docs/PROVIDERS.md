@@ -156,6 +156,12 @@ Run `relay-ai providers add bf16` or select **bf16.ai** under **Providers & Keys
 
 Relay uses the base URL `https://api.bf16.ai/v1` for model discovery (`/models`) and chat (`/chat/completions`). The list includes uncensored open-weight chat models and smart-router aliases (`bf16/auto*`). Every model ID carries a vendor prefix, such as `deepseek/deepseek-v4.1-flash-uncensored`. Prices and context sizes come from the live list. See the [bf16.ai documentation](https://bf16.ai/docs).
 
+### MartLLM
+
+Run `relay-ai providers add martllm` or select **MartLLM** under **Providers & Keys** in `relay-ai ui`. Enter a [MartLLM API key](https://martllm.com/signup?ref=agent:relay-ai&next=/dashboard/keys) (keys start with `mart_`). MartLLM charges per token from your prepaid balance.
+
+Relay uses the base URL `https://api.martllm.com/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` lists chat models only. Every model ID has a vendor prefix, such as `z-ai/glm-5.4` or `anthropic/claude-haiku-5.5`, so Claude Code keeps MartLLM's Claude models separate from an Anthropic account. See the [MartLLM quickstart](https://martllm.com/docs/quickstart?ref=agent:relay-ai).
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`
