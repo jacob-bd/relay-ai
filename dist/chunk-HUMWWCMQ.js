@@ -13,10 +13,10 @@ import {
   sseChunk,
   thinkingProviderOptions,
   upstreamHttpStatus
-} from "./chunk-IC6KXYNU.js";
+} from "./chunk-RLNE6L55.js";
 import {
   MAX_MODEL_CATALOG
-} from "./chunk-4RBM6E57.js";
+} from "./chunk-CTUUWUB7.js";
 
 // src/subagent-route-registry.ts
 import { randomUUID } from "crypto";
@@ -774,4 +774,4 @@ export {
   streamAnthropicResponse,
   generateAnthropicResponse
 };
-//# sourceMappingURL=chunk-X3GMRRXX.js.map
+//# sourceMappingURL=chunk-HUMWWCMQ.js.map

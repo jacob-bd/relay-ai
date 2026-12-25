@@ -230,6 +230,27 @@ var init_provider_templates = __esm({
         supported: true
       },
       {
+        id: "scrokroad",
+        name: "Scrokroad",
+        authType: "api",
+        npm: "@ai-sdk/openai-compatible",
+        defaultBaseUrl: "https://api.scrokroad.com/v1",
+        signupUrl: "https://scrokroad.com/dashboard/keys",
+        modelSource: "api-list",
+        supported: true
+      },
+      {
+        id: "trustedrouter",
+        name: "TrustedRouter",
+        authType: "api",
+        npm: "@ai-sdk/openai-compatible",
+        defaultBaseUrl: "https://api.trustedrouter.com/v1",
+        signupUrl: "https://trustedrouter.com/console/api-keys?utm_source=relay-ai",
+        modelSource: "api-list",
+        headers: { "X-Title": "Relay AI" },
+        supported: true
+      },
+      {
         id: "deepseek",
         name: "DeepSeek",
         authType: "api",
@@ -584,4 +605,4 @@ export {
   provider_templates_exports,
   init_provider_templates
 };
-//# sourceMappingURL=chunk-COZ62SVI.js.map
+//# sourceMappingURL=chunk-AOLK5SND.js.map

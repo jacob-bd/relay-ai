@@ -4,7 +4,7 @@ import {
   invalidateUiPoolMember,
   recordUiPoolTestFailure,
   verifyUiPoolMember
-} from "./chunk-BEE3SJI3.js";
+} from "./chunk-VN37UY6M.js";
 import {
   AA_SITE_URL,
   IntelligenceError,
@@ -14,7 +14,7 @@ import {
   loadIntelligenceCache,
   refreshIntelligence,
   removeIntelligence
-} from "./chunk-7YTODVML.js";
+} from "./chunk-P3BXERZE.js";
 import {
   addProviderFromTemplate,
   buildDedupedModelRows,
@@ -48,11 +48,11 @@ import {
   subscriptionOAuthRiskLines,
   summarizeServerProviders,
   supportsClaudeTransparentMode
-} from "./chunk-64A5RL6O.js";
+} from "./chunk-O3PYNSYQ.js";
 import {
   readBody,
   sendJson
-} from "./chunk-KSZHDMQT.js";
+} from "./chunk-DSNDLGWM.js";
 import {
   DEFAULT_SERVER_UI_PORT,
   checkExistingServer,
@@ -84,20 +84,20 @@ import {
   setModelMarkedFree,
   setModelsHidden,
   updateCustomEndpointProvider
-} from "./chunk-FQ3OOCAR.js";
+} from "./chunk-AQ7NJGBY.js";
 import {
   poolCatalogEntry
-} from "./chunk-PW5P6YTT.js";
+} from "./chunk-XLFSAO4P.js";
 import {
   clearPoolActivity,
   fetchProviderCatalog,
   providersForCodexSubagents,
   providersForTarget
-} from "./chunk-CJF5RB2Z.js";
+} from "./chunk-2773YY5W.js";
 import {
   copilotPlanTier
-} from "./chunk-KY5EUUVB.js";
-import "./chunk-X3GMRRXX.js";
+} from "./chunk-I6FP6WWN.js";
+import "./chunk-HUMWWCMQ.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -143,7 +143,7 @@ import {
   setTrustSystemCertificates,
   supportsManualModels,
   writeSecureLogLine
-} from "./chunk-IC6KXYNU.js";
+} from "./chunk-RLNE6L55.js";
 import {
   BACKENDS,
   CODEX_SUBAGENT_MODEL_CAP,
@@ -172,7 +172,7 @@ import {
   resolveProviderCredential,
   saveProviderCredential,
   supportsAdditionalOAuthAccounts
-} from "./chunk-4RBM6E57.js";
+} from "./chunk-CTUUWUB7.js";
 import {
   getTemplateById,
   init_provider_templates,
@@ -181,7 +181,7 @@ import {
   listVisibleOAuthTemplates,
   provider_templates_exports,
   supportsAdditionalApiAccounts
-} from "./chunk-COZ62SVI.js";
+} from "./chunk-AOLK5SND.js";
 import "./chunk-W32XKRNU.js";
 import "./chunk-XEH2JMTL.js";
 import {
@@ -1259,7 +1259,7 @@ async function handleMeasureContextWindow(req, res) {
     if (!res.writableEnded) controller.abort();
   });
   try {
-    const { checkContextWindow } = await import("./test-model-NQZXFONE.js");
+    const { checkContextWindow } = await import("./test-model-V6GEYWR6.js");
     const context = await checkContextWindow(provider.id, body.modelId, controller.signal);
     if (!res.destroyed) sendJson(res, 200, { ok: true, context });
   } catch {
@@ -1286,7 +1286,7 @@ async function handleManualModel(req, res, action) {
     return;
   }
   try {
-    const { addManualModel, removeManualModel } = await import("./manual-models-QEFGMI2I.js");
+    const { addManualModel, removeManualModel } = await import("./manual-models-GQ763STA.js");
     const result = action === "add" ? await addManualModel({
       providerId: providerId.trim(),
       modelId: modelId.trim(),
@@ -1523,7 +1523,7 @@ async function handleAddProvider(req, res) {
       sendJson(res, 400, { error: "templateId required" });
       return;
     }
-    const { listSupportedTemplates, listAccountTemplates: listAccountTemplates2 } = await import("./provider-templates-3A3PBT4T.js");
+    const { listSupportedTemplates, listAccountTemplates: listAccountTemplates2 } = await import("./provider-templates-J22ZLHAY.js");
     const addAccount = body.addAccount === true;
     const template = (addAccount ? listAccountTemplates2() : listSupportedTemplates()).find((t) => t.id === templateId) ?? (addAccount ? listSupportedTemplates().find((t) => t.id === templateId) : void 0);
     if (!template) {
@@ -1618,7 +1618,7 @@ async function handleTestModel(req, res) {
   };
   res.on("close", cancel);
   try {
-    const { testModel } = await import("./test-model-NQZXFONE.js");
+    const { testModel } = await import("./test-model-V6GEYWR6.js");
     const result = await testModel(body.providerId.trim(), body.modelId.trim(), controller.signal);
     if (!result.ok) {
       invalidateUiPoolMember(body.providerId.trim(), body.modelId.trim());
@@ -1634,7 +1634,7 @@ async function handleTestModel(req, res) {
         if (provider && cachedModel) {
           const probeAllowed = customEndpointKind(provider) || isFreeStatus(classifyFreeStatus({ model: cachedModel, providerId: provider.id, templateId: provider.templateId }));
           if (probeAllowed || providerKind(provider.id) === "ollama") {
-            const { checkContextWindow } = await import("./test-model-NQZXFONE.js");
+            const { checkContextWindow } = await import("./test-model-V6GEYWR6.js");
             context = await checkContextWindow(provider.id, cachedModel.id, controller.signal, { lookupOnly: !probeAllowed });
           }
         }
@@ -1730,13 +1730,13 @@ async function handleIntelligenceKey(req, res) {
       sendJson(res, 400, { ok: false, error: "Paste your Artificial Analysis API key." });
       return;
     }
-    const { fetchIntelligenceScores, saveIntelligenceKey: save } = await import("./artificial-analysis-ZZKQBJOK.js");
+    const { fetchIntelligenceScores, saveIntelligenceKey: save } = await import("./artificial-analysis-IHCMWT6P.js");
     const cache = await fetchIntelligenceScores(key);
     if (!await save(key)) {
       sendJson(res, 200, { ok: false, error: "Could not store the key in the system credential store." });
       return;
     }
-    const { writeIntelligenceCache } = await import("./artificial-analysis-ZZKQBJOK.js");
+    const { writeIntelligenceCache } = await import("./artificial-analysis-IHCMWT6P.js");
     writeIntelligenceCache(cache);
     sendJson(res, 200, { ok: true, ...await intelligenceStatusBody() });
   } catch (err) {
@@ -1803,7 +1803,7 @@ async function handleEditServerUrl(req, res) {
       sendJson(res, 400, { ok: false, error: valid.error ?? "Invalid URL", hint: valid.hint });
       return;
     }
-    const { setProviderServerUrl } = await import("./crud-2FUUJTIN.js");
+    const { setProviderServerUrl } = await import("./crud-ZPZTLYPJ.js");
     const previous = provider.api.url ?? "";
     if (previous.replace(/\/+$/, "") === newUrl) {
       sendJson(res, 200, { ok: true, unchanged: true });
@@ -2704,4 +2704,4 @@ export {
   runUiCommand,
   stopUiServer
 };
-//# sourceMappingURL=ui-command-LQIIE7XO.js.map
+//# sourceMappingURL=ui-command-57G2IUFM.js.map

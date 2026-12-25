@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.22.23] - 2026-12-25
 
 ### Added
 
@@ -10,6 +10,7 @@
 ### Changed
 
 - **Relay models keep working when your ChatGPT plan runs out, with no flag needed (macOS).** `relay-ai codex-app --with-native`, and **Native + Relay** in `relay-ai ui`, now keep Send available for Relay models automatically. OpenAI's own models still stop until your usage resets. In this mode, closing Relay's terminal also closes ChatGPT. If the new way of starting ChatGPT fails, Relay opens it normally, and it warns you if it can't read the app's usage. The `--codex-usage-unlock` flag is no longer needed: it is still accepted but only prints a notice. See [how it works and the risks](https://github.com/jacob-bd/relay-ai/blob/main/docs/CODEX.md#out-of-chatgpt-usage-keep-working-on-relay-models).
+- **Updated model catalog.** Refreshed models.dev metadata for model pricing, context windows, and supported reasoning levels.
 
 ## [0.22.22] - 2026-12-24
 
