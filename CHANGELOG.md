@@ -4,6 +4,7 @@
 
 ### Added
 
+- **bf16.ai built-in provider template.** Add bf16.ai via `relay-ai providers add bf16` or **Add provider** in `relay-ai ui` (`https://api.bf16.ai/v1`, live model discovery from `/models`).
 - **MartLLM built-in provider template.** Add MartLLM via `relay-ai providers add martllm` or **Add provider** in `relay-ai ui` (`https://api.martllm.com/v1`, live model discovery from `/models`).
 
 ## [0.22.21] - 2026-12-23

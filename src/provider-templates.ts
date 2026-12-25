@@ -192,6 +192,16 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     supported: true,
   },
   {
+    id: 'bf16',
+    name: 'bf16.ai',
+    authType: 'api',
+    npm: '@ai-sdk/openai-compatible',
+    defaultBaseUrl: 'https://api.bf16.ai/v1',
+    signupUrl: 'https://bf16.ai/docs/api-keys',
+    modelSource: 'api-list',
+    supported: true,
+  },
+  {
     id: 'martllm',
     name: 'MartLLM',
     authType: 'api',
