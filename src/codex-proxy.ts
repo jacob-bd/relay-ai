@@ -1500,6 +1500,8 @@ export async function startCodexProxy(
       return Buffer.concat([Buffer.from([0x8a, bytes.length]), bytes]);
     }
 
+    // Node's HTTP server no longer owns a socket after the upgrade.
+    const upgraded = new Set<Socket>();
     server.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
       if (mixedNative) {
         const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -1541,12 +1543,16 @@ export async function startCodexProxy(
         '\r\n',
       );
 
+      upgraded.add(socket);
       let frameBuf = Buffer.alloc(0);
       let fragmentedText: Buffer[] | undefined;
       let fragmentedBytes = 0;
       let externalActive = false;
       let poolActive = false;
-      let nativeActive = false;
+      // A completed native bridge can stay open while the next turn uses a
+      // different route. That old bridge no longer owns the downstream socket.
+      let nativeSelected = false;
+      let nativeBusy = false;
       let nativeUpstream: WebSocket | undefined;
       let nativeSendTurn: ((body: Record<string, unknown>, modelId: string) => void) | undefined;
       let socketClosing = false;
@@ -1634,8 +1640,7 @@ export async function startCodexProxy(
           frameBuf = frameBuf.slice(frame.consumed);
           if (frame.opcode === 0x9) {
             if (!frame.fin || frame.payload.length > 125) {
-              socket.write(wsCloseFrame(1002));
-              socket.end();
+              closeSocket(1002);
               return;
             }
             socket.write(wsPongFrame(frame.payload.toString('utf8')));
@@ -1647,14 +1652,12 @@ export async function startCodexProxy(
             return;
           }
           if (frame.opcode === -1) {
-            socket.write(wsCloseFrame(1009));
-            socket.end();
+            closeSocket(1009);
             return;
           }
           if (frame.opcode === 0x1) {
             if (fragmentedText) {
-              socket.write(wsCloseFrame(1002));
-              socket.end();
+              closeSocket(1002);
               return;
             }
             if (!frame.fin) {
@@ -1664,22 +1667,19 @@ export async function startCodexProxy(
             }
           } else if (frame.opcode === 0x0) {
             if (!fragmentedText) {
-              socket.write(wsCloseFrame(1002));
-              socket.end();
+              closeSocket(1002);
               return;
             }
             fragmentedBytes += frame.payload.length;
             if (fragmentedBytes > MAX_CODEX_REQUEST_BYTES) {
               fragmentedText = undefined;
-              socket.write(wsCloseFrame(1009));
-              socket.end();
+              closeSocket(1009);
               return;
             }
             fragmentedText.push(frame.payload);
             if (!frame.fin) continue;
           } else {
-            socket.write(wsCloseFrame(1003));
-            socket.end();
+            closeSocket(1003);
             return;
           }
 
@@ -1688,9 +1688,8 @@ export async function startCodexProxy(
             : frame.payload.toString('utf8');
           fragmentedText = undefined;
           fragmentedBytes = 0;
-          if (externalActive || poolActive) {
-            // Neither the external SDK stream nor the pool can safely multiplex
-            // turns. Closing with policy violation makes the client fail closed
+          if (externalActive || poolActive || nativeBusy) {
+            // Each transport can only track one turn at a time. Fail closed
             // instead of starting a second provider request that could be
             // retried or double-billed.
             closeSocket(1008);
@@ -1731,6 +1730,7 @@ export async function startCodexProxy(
           }
 
           const modelId = String(body.model ?? '');
+          nativeSelected = false;
           if (modelId === FREE_POOL_MODEL_ID) {
             // Pool access is granted only by an explicitly configured runtime.
             // With requireAuth false the proxy already applies the same loopback
@@ -1741,16 +1741,13 @@ export async function startCodexProxy(
             }
             poolActive = true;
             currentRequestModel = modelId;
-            const poolAbort = new AbortController();
-            const abortPool = () => poolAbort.abort();
-            socket.once('close', abortPool);
             const wsKeepalive = startPoolWsKeepalive(() => {
               if (socketClosing || socket.destroyed) return false;
               socket.write(wsPingFrame());
               return true;
             });
             try {
-              const response = await opts.pool.respond(req.headers, body, poolAbort.signal, chunk => {
+              const response = await opts.pool.respond(req.headers, body, socketAbort.signal, chunk => {
                 wsKeepalive.stop();
                 sendWsEvent(chunk);
               });
@@ -1767,7 +1764,6 @@ export async function startCodexProxy(
             } finally {
               wsKeepalive.stop();
               poolActive = false;
-              socket.off('close', abortPool);
             }
             return;
           }
@@ -1800,12 +1796,14 @@ export async function startCodexProxy(
               if (debug && nativeBody !== body) {
                 log(`WS native history normalized: model=${modelId} converted Relay compaction for native verification`);
               }
-              if (nativeActive && nativeUpstream) {
+              nativeSelected = true;
+              nativeBusy = true;
+              if (nativeUpstream) {
                 if (nativeUpstream.readyState === WebSocket.OPEN) {
                   if (debug) log(`WS native forwarding next turn: model=${modelId}`);
                   nativeSendTurn?.(nativeBody, modelId);
-                } else if (debug) {
-                  log(`WS native cannot forward next turn: upstream_state=${nativeUpstream.readyState}`);
+                } else {
+                  closeSocket(1011);
                 }
                 return;
               }
@@ -1832,13 +1830,19 @@ export async function startCodexProxy(
                   error: { type: 'upstream_error', message },
                 })));
               };
-              const closeBoth = (message?: string, closeCode = 1011) => {
-                if (finished) return;
+              const dispose = () => {
                 finished = true;
-                nativeActive = false;
+                nativeBusy = false;
                 nativeSendTurn = undefined;
-                if (nativeUpstream === upstream) nativeUpstream = undefined;
+                nativeUpstream = undefined;
                 clearTimers();
+                socketAbort.signal.removeEventListener('abort', dispose);
+                upstream?.terminate();
+              };
+              const closeBoth = (message?: string) => {
+                if (finished) return;
+                dispose();
+                if (!nativeSelected) return;
                 if (debug && message) {
                   log(`WS native upstream failed: model=${nativeTurnModelId} opened=${nativeOpened} frames=${nativeFrameCount} message=${message}`);
                 }
@@ -1850,8 +1854,7 @@ export async function startCodexProxy(
                   });
                 }
                 if (message && !nativeCompleted) sendNativeError(message);
-                try { upstream?.close(); } catch { /* ignore */ }
-                closeSocket(closeCode);
+                closeSocket(nativeCompleted ? 1000 : 1011);
               };
               const sendNativeTurn = (turnBody: Record<string, unknown>, turnModelId: string) => {
                 if (!upstream || upstream.readyState !== WebSocket.OPEN) {
@@ -1871,9 +1874,10 @@ export async function startCodexProxy(
                 upstream = new WebSocket(target.url, { headers: target.headers });
                 nativeUpstream = upstream;
                 nativeSendTurn = sendNativeTurn;
-                nativeActive = true;
+                socketAbort.signal.addEventListener('abort', dispose, { once: true });
                 connectTimer = setTimeout(() => closeBoth('Native Codex WebSocket connection timed out'), 15_000);
                 upstream.once('open', () => {
+                  if (finished) return;
                   nativeOpened = true;
                   if (connectTimer) clearTimeout(connectTimer);
                   if (debug) log(`WS native upstream open: model=${modelId}`);
@@ -1881,11 +1885,11 @@ export async function startCodexProxy(
                 });
                 upstream.once('unexpected-response', (_request, response) => {
                   if (debug) log(`WS native upstream HTTP rejection: model=${modelId} status=${response.statusCode}`);
-                  response.resume();
+                  response.destroy();
                   closeBoth(`Native Codex WebSocket rejected (${response.statusCode})`);
                 });
                 upstream.on('message', data => {
-                  if (socket.destroyed) return;
+                  if (finished || !nativeSelected || socketClosing || socket.destroyed) return;
                   nativeFrameCount += 1;
                   if (firstFrameTimer) clearTimeout(firstFrameTimer);
                   const text = Array.isArray(data)
@@ -1895,11 +1899,12 @@ export async function startCodexProxy(
                   try {
                     const parsed = JSON.parse(text) as { type?: unknown };
                     if (typeof parsed.type === 'string') eventType = parsed.type;
-                    if (eventType === 'response.completed' || eventType === 'response.failed' || eventType === 'response.incomplete') {
+                    if (eventType === 'response.completed' || eventType === 'response.failed' || eventType === 'response.incomplete' || eventType === 'error') {
                       nativeCompleted = true;
+                      nativeBusy = false;
                       audit({
-                        transport: 'ws', requestedModel: modelId, dispatch: 'native', phase: 'complete',
-                        provider: 'openai-native', routeModel: modelId, upstreamModel: modelId,
+                        transport: 'ws', requestedModel: nativeTurnModelId, dispatch: 'native', phase: 'complete',
+                        provider: 'openai-native', routeModel: nativeTurnModelId, upstreamModel: nativeTurnModelId,
                         outcome: eventType === 'response.completed' ? 'ok' : 'error', status: eventType,
                       });
                     }
@@ -1913,18 +1918,7 @@ export async function startCodexProxy(
                 upstream.once('close', (code: number, reason: Buffer) => {
                   const detail = reason?.length ? ` reason=${reason.toString('utf8').slice(0, 200)}` : '';
                   if (debug) log(`WS native upstream close: model=${modelId} code=${code}${detail} frames=${nativeFrameCount}`);
-                  if (nativeUpstream === upstream) nativeUpstream = undefined;
-                  nativeActive = false;
-                  if (!finished) closeBoth(nativeCompleted ? undefined : `Native Codex WebSocket closed before completion (${code})`);
-                });
-                socket.once('close', () => {
-                  if (debug) log(`WS native downstream close: model=${modelId} frames=${nativeFrameCount} completed=${nativeCompleted}`);
-                  finished = true;
-                  nativeActive = false;
-                  nativeSendTurn = undefined;
-                  if (nativeUpstream === upstream) nativeUpstream = undefined;
-                  clearTimers();
-                  try { upstream?.close(); } catch { /* ignore */ }
+                  closeBoth(nativeCompleted ? undefined : `Native Codex WebSocket closed before completion (${code})`);
                 });
               } catch (err) {
                 closeBoth(`Native Codex WebSocket setup failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -2118,7 +2112,11 @@ export async function startCodexProxy(
       socket.on('error', () => socket.destroy());
       // Upgraded HTTP sockets are half-open. A peer can disappear without a WS close frame.
       socket.once('end', () => socket.destroy());
-      socket.once('close', () => { externalResponseStates.clear(); socketAbort.abort(); });
+      socket.once('close', () => {
+        upgraded.delete(socket);
+        externalResponseStates.clear();
+        socketAbort.abort();
+      });
       socket.on('data', onData);
       onData(head);
     });
@@ -2140,6 +2138,7 @@ export async function startCodexProxy(
         close: () => {
           process.off('unhandledRejection', onRejection);
           server.close();
+          for (const socket of upgraded) socket.destroy();
         },
       });
     });
