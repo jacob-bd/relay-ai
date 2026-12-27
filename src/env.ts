@@ -5,6 +5,7 @@ import { claudeCodeClientModelId, stripOneMContextSuffix } from './context-model
 import { resolveContextWindow } from './context-window.js';
 import { oauthCredentialToKeychainJson } from './registry/opencode-auth.js';
 import { copilotPlanTier } from './registry/copilot-models.js';
+import { isProviderKind } from './registry/provider-kind.js';
 import {
   parseStoredOAuthCredential,
   type StoredOAuthCredential,
@@ -490,7 +491,7 @@ export async function enrichGithubCopilotOAuthProviderData(
   diag?: (msg: string) => void,
 ): Promise<Record<string, unknown> | undefined> {
   const parsed = parseAuthRef(authRef);
-  if (!parsed || parsed.kind !== 'keyring' || oauthProviderIdFromAccount(parsed.account) !== 'github-copilot') {
+  if (!parsed || parsed.kind !== 'keyring' || !isProviderKind(oauthProviderIdFromAccount(parsed.account) ?? '', 'github-copilot')) {
     return undefined;
   }
   const raw = await readKeyringAccount(parsed.account, diag);
@@ -498,16 +499,16 @@ export async function enrichGithubCopilotOAuthProviderData(
   if (!credential?.refresh) return credential?.providerData;
   try {
     const summary = await fetchCopilotAccount(credential.refresh);
-    invalidateKeyringReadCache(parsed.account);
-    const current = await readKeyringAccount(parsed.account, diag);
-    if (current !== raw) return parseStoredOAuthCredential(current)?.providerData;
-    const providerData = { ...credential.providerData, copilot: summary };
-    await writeKeyringAccount(
-      parsed.account,
-      oauthCredentialToKeychainJson({ ...credential, providerData }),
-      diag,
-    );
-    return providerData;
+    return await withRefreshLock(parsed.account, async () => {
+      invalidateKeyringReadCache(parsed.account);
+      const current = parseStoredOAuthCredential(await readKeyringAccount(parsed.account, diag));
+      // The GitHub token identifies the sign-in and survives Copilot session rotation.
+      if (!current || current.refresh !== credential.refresh || current.accountId !== credential.accountId
+        || copilotPlanTier(current.providerData) !== 'unknown') return current?.providerData;
+      const providerData = { ...current.providerData, copilot: summary };
+      await writeKeyringAccount(parsed.account, oauthCredentialToKeychainJson({ ...current, providerData }), diag);
+      return providerData;
+    });
   } catch (err) {
     diag?.(`GitHub Copilot plan lookup unavailable — ${err instanceof Error ? err.message : String(err)}`);
     return credential.providerData;
