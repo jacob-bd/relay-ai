@@ -68,6 +68,19 @@ describe('Claude pool runtime', () => {
     expect(text.match(/event: error/g)).toHaveLength(1);
   });
 
+  it('leaves the HTTP error to the caller when a malformed tool fails before message_start', async () => {
+    const output: string[] = [];
+    const result = await serveClaudePool({
+      pool, routes: [route([
+        { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: '{"path":' },
+        { type: 'finish', finishReason: 'tool-calls' },
+      ], [])],
+      request: request(), limits, write: chunk => output.push(chunk),
+    });
+    expect(result).toMatchObject({ ok: false, committed: false });
+    expect(output).toEqual([]);
+  });
+
   it('returns a protocol error before commitment when nothing is eligible', async () => {
     const write: string[] = [];
     const result = await serveClaudePool({

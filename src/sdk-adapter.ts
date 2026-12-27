@@ -290,6 +290,12 @@ export function translateMessages(
   return out;
 }
 
+// The SDK can return the raw, truncated JSON string on an invalid tool call.
+// Object.entries would turn that string into a dictionary of character offsets.
+function isToolInput(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
 /** Strip top-level null values so models that emit `null` for optional params don't fail schema validation. */
 function stripNullInputs(input: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -415,9 +421,11 @@ export async function writeAnthropicStream(
   let pendingThinkingSig: string | undefined;
   const pendingToolStarts = new Map<string, FullStreamPart>();
   let finishReason = 'end_turn';
+  let finished = false;
   let usage: AnthropicUsage = { input_tokens: estimatedInputTokens, output_tokens: 0 };
 
   const emit = (event: string, data: unknown) => write(sseChunk(event, data));
+  const fail = (message: string) => emit('error', { type: 'error', error: { type: 'api_error', message } });
   const ensureStart = () => {
     if (started) return;
     emit('message_start', {
@@ -487,12 +495,13 @@ export async function writeAnthropicStream(
         break;
 
       case 'tool-call': {
+        if (!isToolInput(part.input)) return fail('Invalid tool call arguments');
         finishReason = 'tool_use';
         const toolCallId = part.toolCallId ?? '';
         const pendingStart = pendingToolStarts.get(toolCallId);
         pendingToolStarts.delete(toolCallId);
         closeOpen();
-        let input = part.input as Record<string, unknown> ?? {};
+        let input = part.input;
         if (subagentRouting && part.toolName === 'Agent') {
           try {
             const normalized = prepareClaudeAgentInput(part.input, subagentRouting);
@@ -521,7 +530,14 @@ export async function writeAnthropicStream(
         break;
       }
 
+      case 'abort':
+        return fail(part.reason || 'Upstream stream aborted');
       case 'finish':
+        if (part.finishReason === 'error') return fail('Upstream stream failed');
+        if (pendingToolStarts.size && part.finishReason !== 'length' && part.finishReason !== 'content-filter') {
+          return fail('Upstream stream ended with incomplete tool arguments');
+        }
+        finished = true;
         if (part.totalUsage) {
           usage = toAnthropicUsage(part.totalUsage, estimatedInputTokens);
         }
@@ -532,11 +548,9 @@ export async function writeAnthropicStream(
 
       case 'error': {
         const e = part.error as { data?: unknown; message?: string } | undefined;
-        const errMsg = e?.message || (typeof part.error === 'string' ? part.error : JSON.stringify(e?.data ?? part.error));
+        const errMsg = e?.message || (typeof part.error === 'string' ? part.error : JSON.stringify(e?.data ?? part.error)) || 'Upstream stream failed';
         const errorType = anthropicErrorType(upstreamHttpStatus(part.error, errMsg));
         log?.(() => `sdk stream error (${errorType}): ${errMsg}`);
-        pendingToolStarts.clear();
-        closeOpen();
         emit('error', { type: 'error', error: { type: errorType, message: errMsg } });
         return;
       }
@@ -545,6 +559,7 @@ export async function writeAnthropicStream(
     }
   }
 
+  if (!finished) return fail('Upstream stream ended without a finish event');
   closeOpen();
   ensureStart();
   emit('message_delta', { type: 'message_delta', delta: { stop_reason: finishReason, stop_sequence: null }, usage });
@@ -609,17 +624,20 @@ export async function generateAnthropicResponse(
       // when its result promises reject. Keep the original status and details.
       throw firstStreamError ? firstStreamError.error : error;
     }
+    if (firstStreamError) throw firstStreamError.error;
   } else {
     const r = await generateText({ model, ...providerParams } as Parameters<typeof generateText>[0]);
     ({ text, toolCalls, finishReason, usage } = r);
   }
 
+  if (finishReason === 'error') throw new Error('Upstream generation failed');
   return {
     id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: modelId,
     content: [
       ...(text ? [{ type: 'text', text }] : []),
       ...toolCalls.map(tc => {
-        let input = tc.input as Record<string, unknown>;
+        if (!isToolInput(tc.input)) throw new Error('Invalid tool call arguments');
+        let input = tc.input;
         if (subagentRouting && tc.toolName === 'Agent') {
           const normalized = prepareClaudeAgentInput(tc.input, subagentRouting);
           logSubagentDecision(options?.log, normalized.decision);

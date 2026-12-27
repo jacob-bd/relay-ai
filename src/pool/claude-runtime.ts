@@ -229,7 +229,10 @@ async function serveClaudePoolRequest(
     let sawError = false;
     try {
       await writeAnthropicStream(parts as Parameters<typeof writeAnthropicStream>[0], request.modelId, chunk => {
-        if (chunk.startsWith('event: error\n')) sawError = true;
+        if (chunk.startsWith('event: error\n')) {
+          sawError = true;
+          if (!committed) return; // the caller still owns the HTTP error
+        }
         if (chunk.startsWith('event: message_start') || chunk.startsWith('event: content_block')) committed = true;
         write(chunk);
       }, undefined, request.estimatedInputTokens ?? 0);

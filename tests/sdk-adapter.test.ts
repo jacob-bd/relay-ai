@@ -710,6 +710,34 @@ async function collect(
 }
 
 describe('writeAnthropicStream', () => {
+  it.each([
+    { type: 'abort', reason: 'cancelled' },
+    { type: 'finish', finishReason: 'error' },
+    { type: 'reasoning-delta', text: 'no terminal' },
+    { type: 'tool-input-start', id: 'a', toolName: 'Read' },
+  ])('fails interrupted output exactly once after $type', async last => {
+    const { events } = await collect([{ type: 'reasoning-start' }, last]);
+    expect(events.filter(e => e.event === 'error')).toHaveLength(1);
+    expect(events.some(e => ['message_stop', 'message_delta'].includes(e.event))).toBe(false);
+    expect(events.some(e => e.data.delta?.type === 'signature_delta')).toBe(false);
+  });
+
+  it.each([
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: '{"path":', invalid: true },
+    { type: 'tool-input-start', toolName: 'Read', id: 'a' },
+  ])('never emits corrupt tool input as an executable object ($type)', async part => {
+    const { events } = await collect([part, { type: 'finish', finishReason: 'tool-calls' }]);
+    expect(events.map(e => e.event)).toEqual(['error']);
+  });
+
+  it('keeps a length stop for a cut-off tool without opening a tool block', async () => {
+    const { events } = await collect([
+      { type: 'tool-input-start', id: 'a', toolName: 'Read' },
+      { type: 'finish', finishReason: 'length' },
+    ]);
+    expect(events.map(e => e.event)).toEqual(['message_start', 'message_delta', 'message_stop']);
+    expect(events[1].data.delta.stop_reason).toBe('max_tokens');
+  });
   it('emits a well-formed text turn', async () => {
     const { events } = await collect([
       { type: 'start' },

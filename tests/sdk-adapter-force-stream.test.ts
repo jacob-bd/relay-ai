@@ -20,6 +20,18 @@ function streamingModel(chunks: LanguageModelV4StreamPart[]) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('generateAnthropicResponse with the real SDK stream collector', () => {
+  it('rejects partial text when the SDK resolves its result promises after an error', async () => {
+    const error = Object.assign(new Error('interrupted'), { statusCode: 429 });
+    const model = streamingModel([
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'partial' },
+      { type: 'text-end', id: 't' },
+      { type: 'error', error },
+    ]);
+    await expect(generateAnthropicResponse(model, params, 'test', { forceStream: true })).rejects.toBe(error);
+  });
+
   it('preserves the first stream error and its code/status when result promises reject without output', async () => {
     const original = Object.assign(new Error('gpt-6-astra requires a newer version of Codex'), {
       code: 'invalid_request_error',
