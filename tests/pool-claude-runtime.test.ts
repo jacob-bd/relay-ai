@@ -24,6 +24,17 @@ function request(stream = true) {
 }
 
 describe('Claude pool runtime', () => {
+  it.each([true, false])('allows an SSE error example in the answer (stream=%s)', async stream => {
+    const text = 'The SSE header is event: error';
+    const output: string[] = [];
+    const result = await serveClaudePool({
+      pool, routes: [route([ok[0], { type: 'text-delta', text }, ok[2]], [])],
+      request: request(stream), limits, write: chunk => output.push(chunk),
+    });
+    expect(result.ok).toBe(true);
+    expect(stream ? output.join('') : JSON.stringify(result)).toContain(text);
+  });
+
   it('streams one protocol-valid message through bounded failover', async () => {
     const opened: string[] = [];
     const output: string[] = [];

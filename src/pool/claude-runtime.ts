@@ -126,7 +126,7 @@ async function collectMessage(parts: AsyncIterable<{ type: string; [key: string]
   let bytes = 0;
   let sawError = false;
   await writeAnthropicStream(parts as Parameters<typeof writeAnthropicStream>[0], model, chunk => {
-    if (chunk.includes('event: error')) sawError = true;
+    if (chunk.startsWith('event: error\n')) sawError = true;
     bytes += Buffer.byteLength(chunk, 'utf8');
     if (bytes > maxBytes) throw new Error('nonstream-output-limit');
     for (const line of chunk.split('\n')) if (line.startsWith('data: {')) lines.push(line.slice(6));
@@ -229,7 +229,7 @@ async function serveClaudePoolRequest(
     let sawError = false;
     try {
       await writeAnthropicStream(parts as Parameters<typeof writeAnthropicStream>[0], request.modelId, chunk => {
-        if (chunk.includes('event: error')) sawError = true;
+        if (chunk.startsWith('event: error\n')) sawError = true;
         if (chunk.startsWith('event: message_start') || chunk.startsWith('event: content_block')) committed = true;
         write(chunk);
       }, undefined, request.estimatedInputTokens ?? 0);

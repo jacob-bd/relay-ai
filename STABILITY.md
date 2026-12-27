@@ -5,7 +5,7 @@ The branch `codex/stability-20261227` starts at `376a800` on macOS arm64, Node 2
 ## Progress
 
 - The initial typecheck passed. Three tests expected the installed Antigravity IDE to have a profile even in an empty home. Creating an empty temporary `Library/Application Support/Antigravity IDE/User` directory satisfied that fixture. No test or assertion was changed. A full rerun passed typecheck, 3,511 tests with three existing skips (45.60 s), CLI build and Core build. The build reproduced tracked dist exactly.
-- All five area audits and five isolated worker branches below are integrated. No Codex worker is currently editing files. Gemini is reviewing the cancellation and state changes. Next are conversation memory, stream integrity and repeat measurements. Measurements run alone.
+- All five audits and seven isolated fixes are integrated. No workers are editing files. The next group addresses truncated replies and pool streams. Performance experiments follow the stability work.
 
 ## Measurement protocol
 
@@ -138,3 +138,6 @@ Rejected so far. Ordinary Claude lock reads are at launch, debug trace writes ar
 - The reverse metadata race also failed. A concurrent unknown lookup hid a paid plan discovered by exchange. Tested both orderings with actual known/unknown data shapes. The combined credential, UI and registry checks passed all 261 tests.
 - Confirmed the reviewer’s manual count caveat. When discovery did not return a count the admin UI reported zero models for a nonempty imported Azure catalog. The response now counts the available agent models as it does on initial load. Verified in the same 261-test run.
 - Pricing worker’s follow-up lead confirmed nine more failures. A provider’s null, blank, boolean or otherwise malformed rate could become zero before reaching pricing checks. Parse valid numbers and numeric strings, preserve the fallback field order and Cloudflare daily access rule, and skip broken rows without losing nearby valid models. All 77 related tests passed.
+
+- Group 5 at `2a13845` passed typecheck, 3,677 tests with 3 existing skips, and both builds. The Core declarations match the baseline. Gemini returned a quota error twice on this group. A fresh read-only Codex reviewer, `group5_review`, is inspecting `70f6b76..2a13845`. The clean pricing and Core worker worktrees have been removed. I will retry Gemini after its quota resets.
+- Gemini's pool findings reproduced in three failing tests. An answer containing `event: error` failed both Claude modes. A completed Codex reasoning item buffered every later text delta. Error detection now checks the frame header, and the pool still withholds executable completion until it stores history. All 392 pool tests passed.
