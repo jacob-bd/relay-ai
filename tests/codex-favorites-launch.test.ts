@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { generateText } from 'ai';
+import { createLanguageModel } from '../src/provider-factory.js';
+import * as env from '../src/env.js';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -68,6 +71,35 @@ afterEach(() => {
 });
 
 describe('buildCodexProxyRoutesFromResolved', () => {
+  it.each([true, false])('retries the right ClinePass account after a 401 (explicit callback=%s)', async explicit => {
+    const id = 'cline-pass-2';
+    const provider = { ...secondaryProvider, id, authType: 'oauth' as const, authRef: 'keyring:oauth:provider:cline-pass-2' };
+    const refresh = vi.fn(async () => 'new');
+    const lookup = vi.spyOn(env, 'forceRefreshProviderCredential').mockResolvedValue('new');
+    const auth: string[] = [];
+    vi.stubGlobal('fetch', async (_input: unknown, init: RequestInit) => {
+      auth.push(new Headers(init.headers).get('authorization')!);
+      if (auth.length === 1) return Response.json({ error: { message: 'expired' } }, { status: 401 });
+      return Response.json({ id: 'r', created: 1, model: 'm', object: 'chat.completion',
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] });
+    });
+    try {
+      const [route] = buildCodexProxyRoutesFromResolved([{
+        providerId: id, providerName: id, model: { ...provider.models[0]!, apiBaseUrl: 'http://localhost/v1' },
+        apiKey: 'old', refreshToken: explicit ? refresh : undefined,
+      }], new Map([[id, provider]]));
+      const model = await createLanguageModel({ ...route!, modelId: route!.upstreamModelId });
+      expect((await generateText({ model, prompt: 'hi', maxRetries: 0 })).text).toBe('ok');
+      expect(auth).toEqual(['Bearer workos:old', 'Bearer workos:new']);
+      expect(refresh).toHaveBeenCalledTimes(explicit ? 1 : 0);
+      expect(lookup).toHaveBeenCalledTimes(explicit ? 0 : 1);
+      if (!explicit) expect(lookup).toHaveBeenCalledWith(id, provider.authRef);
+    } finally {
+      lookup.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('maps ResolvedFavorite[] to CodexProxyRoute[]', () => {
     const resolved: ResolvedFavorite[] = [
       {

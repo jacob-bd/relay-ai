@@ -163,7 +163,7 @@ export function buildCodexProxyRoutesFromResolved(
       if (!provider) return undefined;
       const model = r.model as LocalProviderModel;
 
-      // Skip if OAuth provider has empty apiKey (OAuth refresh flows not supported in favorites proxy)
+      // OAuth still needs an initial access token before a 401 can be refreshed.
       if (!r.apiKey && provider.authType === 'oauth') {
         skippedOAuth.push(`${r.providerId}/${model.id}`);
         return undefined;
@@ -180,6 +180,7 @@ export function buildCodexProxyRoutesFromResolved(
         authType: route.authType,
         oauthAccountId: route.oauthAccountId,
         providerData: route.providerData,
+        refreshToken: r.refreshToken ?? route.refreshToken,
         contextWindow: route.contextWindow,
         // Reasoning metadata decides whether a picked effort can be translated
         // at all (e.g. OpenRouter's supportedParameters gate). Dropping these
