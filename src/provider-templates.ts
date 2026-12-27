@@ -302,6 +302,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     defaultBaseUrl: 'https://api.perplexity.ai',
     signupUrl: 'https://www.perplexity.ai/settings/api',
     modelSource: 'api-list',
+    headers: { 'X-Pplx-Integration': 'relay-ai' },
     supported: true,
   },
   {
