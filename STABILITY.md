@@ -53,13 +53,22 @@ The short workload emits 12 deltas with 64, 120 and 300 requests per trial at 1,
 
 In each of three stress runs, 3,600 short requests used distinct conversation IDs at concurrency ten. At 600-request checkpoints the median heap after two forced collections was 45.5, 47.7, 49.3, 50.4, 51.6 and 53.3 MiB (final range 53.3 to 53.8). Resident memory rose from 377.6 to 412.0 MiB (final range 411.8 to 413.3). Active TCP sockets stayed at 64 to 65. Of 120 clients that disconnected after text per run, only Gemini's 20 upstreams closed within 150 ms. The mock ended the other 100 at its 500 ms safety deadline. No crash or unhandled error. After shutdown there were 20 to 60 transient TCP handles and zero after 5.5 seconds. A persistent socket leak is not established by that transient count.
 
-## Working list
+## Ranked findings
 
-1. **High**. Client disconnects on five routes left work running in all three trials. Check cancellation throughout request preparation, streaming, retries and blocked writes. Partial output must never trigger a second generation.
-2. **High**. Heap growth under session churn. Inspect per-session SDK model maps and distinguish retained caches from ordinary startup allocation.
-3. **Performance**. Profile 512-delta output, high concurrency, large requests and CLI imports. Defer changes that do not beat run-to-run noise.
+Locations refer to the baseline. Each is a lead until the log records proof. Risk describes changing the behavior. All five Codex area audits have returned. The first Gemini review and the two plan challenges are pending. The catalog worker is finished. Next, run the complete suite and review the first group, then verify cancellations across routes.
 
-No optimization yet. The next step is independent read-only audit of the same starting sources. Wave 1 covers Codex, Claude/SDK and servers with Antigravity in parallel. Wave 2 covers state and startup. Audit agents share the task branch read-only and have no branches of their own. No fix workers are active.
+| Priority | Evidence and effect | Change risk |
+|---|---|---|
+| 1 | `upstream-forward.ts`, `proxy.ts`, `server/router.ts`, `codex-proxy.ts`, `antigravity/cloud-code-gateway.ts`. 100 of 120 abandoned requests kept generating in every trial. Raw streams can wait forever for drain or retry an interrupted first read. | High. Preserve a genuine empty-response retry, OAuth refresh and tool semantics. |
+| 2 | `oauth/responses-websocket.ts:578` handles a rejected upgrade without settling. `codex-proxy.ts:1088` buffers native responses past headers and can send two responses. `pool/attempt.ts:87` awaits admission before deadline protection. | High. Preserve mixed mode, no replay and remaining attempt budget. |
+| 3 | `codex-responses-adapter.ts:1266,1778`, `sdk-adapter.ts:597`, `gemini-proxy.ts:435` and `antigravity/cloud-code-gateway.ts:702`. Empty compaction, multiple text blocks, upstream error events and bundled thinking tags can lose output or report success. | High. Check provider-specific wire contracts and history. |
+| 4 | `oauth/refresh-lock.ts:59` can spin on stale unlink failure. `registry/refresh-models.ts:587` can revert concurrent edits. `env.ts:512` and `config.ts:221` risk overwriting a credential. | High. Reproduce locally with isolated fake stores. |
+| 5 | `server/router.ts:705` and `gemini-proxy.ts:253` keep models by session. Heap rose 7.8 MiB across checkpoints. `pool/continuation.ts:132` omits images from total bytes. `pool/activity.ts:132` leaks listeners. | Medium. Avoid credential sharing or losing the latest image. |
+| 6 | `http-proxy/server.ts:262` returns incompatible catalog framing and can retain abandoned requests. `proxy.ts:220` accepts malformed paths and sends token counts to generation. | Low. Already reproduced with local fixtures. |
+| 7 | `codex/favorites-launch.ts:172` drops refresh. `registry/load.ts:20` resolves disabled accounts. Core reads migrating preferences. | Medium. Check actual call sites and exported behavior. |
+| 8 | SDK stream getters tee data, Gemini formats large objects without tracing, catalog identity work repeats and CLI loads bundled data at startup. Old private functions may be orphaned. | Measure separately. Exclude public or dynamically loaded code. |
+
+Rejected so far. Ordinary Claude lock reads are at launch, debug trace writes are conditional, and the first stress run’s temporary sockets all settled. No speculative filesystem rewrite or connection-pool change.
 
 ### Audit log
 
@@ -70,3 +79,4 @@ No optimization yet. The next step is independent read-only audit of the same st
 - Fixed the idle listener leak in `src/pool/activity.ts:132`. After 100 simulated polls the old code retained 101 callbacks. The new listener is removed on timer expiry as well as cancellation. One active listener and zero after abort, 14 activity and Claude trace tests passed. Next, close invalid request paths and verify the catalog repair.
 - Claude request boundaries at `src/proxy.ts:220–273` now use the existing endpoint parsers. A token count authenticates, uses the same local estimate as transparent mode and bypasses generation and routing markers. Four malformed inputs originally timed out. All five new cases and 25 related tests pass, including a healthy request after each bad one. The next integration is the isolated catalog worker.
 - Integrated the catalog worker’s `b408d9b` after reproducing a client parser error with a chunked upstream. Re-encoding replaces the length and drops stale transport and representation metadata. All 15 transparent server tests passed.
+- Integrated the catalog worker’s `684dfa4` after two baseline timeouts. Both disconnects, one while waiting for headers and one while receiving the list, now close the upstream. All 17 server tests passed. The worker has no remaining changes.

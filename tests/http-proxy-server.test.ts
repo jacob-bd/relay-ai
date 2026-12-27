@@ -644,6 +644,31 @@ describe('transparent HTTP proxy server', () => {
     }
   });
 
+  it.each(['before headers', 'during the body'])('cancels upstream model discovery on disconnect %s', async phase => {
+    const origin = http.createServer();
+    const proxy = await startCatalogProxy(await listen(origin));
+    try {
+      const secure = await connectMitm(proxy);
+      const request = once(origin, 'request');
+      secure.write(`GET /v1/models HTTP/1.1\r\nHost: ${RELAY_SENTINEL_HOST}\r\n\r\n`);
+      const [req, res] = await request as [http.IncomingMessage, http.ServerResponse];
+      expect(req.url).toBe('/v1/models');
+      if (phase === 'during the body') {
+        await new Promise<void>(resolve => res.write('{"data":[', () => resolve()));
+      }
+
+      // The origin deliberately never finishes. Only the proxy can close it here.
+      const closed = once(res, 'close', { signal: AbortSignal.timeout(1_000) });
+      secure.destroy();
+      await closed;
+      expect(res.writableFinished).toBe(false);
+    } finally {
+      await proxy.close();
+      origin.closeAllConnections();
+      await new Promise<void>(resolve => origin.close(() => resolve()));
+    }
+  });
+
   it('falls back to relay models list when upstream GET /v1/models fails', async () => {
     const origin = http.createServer((_req, res) => {
       res.writeHead(500, { Connection: 'close' });
