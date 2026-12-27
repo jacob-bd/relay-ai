@@ -147,13 +147,20 @@ export function gatewayAliasId(model: ServerModelInfo): string {
   return aliasModelId(model.id, gatewayProviderId(model));
 }
 
+/** Build once per catalog snapshot, not once per row on every request. */
+function indexModelIds(models: ServerModelInfo[]) {
+  const first = new Map<string, ServerModelInfo>();
+  const collisions = new Set<string>();
+  for (const model of models) {
+    if (first.has(model.id)) collisions.add(model.id);
+    else first.set(model.id, model);
+  }
+  return { first, collisions };
+}
+
 /** Bare model ids that more than one exposed model shares (cross-provider collisions). */
 export function openAiIdCollisions(models: ServerModelInfo[]): Set<string> {
-  const counts = new Map<string, number>();
-  for (const model of models) counts.set(model.id, (counts.get(model.id) ?? 0) + 1);
-  const collisions = new Set<string>();
-  for (const [id, count] of counts) if (count > 1) collisions.add(id);
-  return collisions;
+  return indexModelIds(models).collisions;
 }
 
 /**
@@ -190,11 +197,15 @@ export function gatewayModelIdentity(
   models: ServerModelInfo[],
   opts?: GatewayModelOptions,
 ): GatewayModelIdentity {
-  const collisions = openAiIdCollisions(models);
+  return indexedIdentity(model, indexModelIds(models), opts, !models.includes(model));
+}
+
+function indexedIdentity(
+  model: ServerModelInfo, { first, collisions }: ReturnType<typeof indexModelIds>,
+  opts?: GatewayModelOptions, standalone = false,
+): GatewayModelIdentity {
   const ids: string[] = [];
-  const modelIndex = models.indexOf(model);
-  const firstBareIndex = models.findIndex(candidate => candidate.id === model.id);
-  if (modelIndex === firstBareIndex || modelIndex < 0) ids.push(model.id);
+  if (standalone || first.get(model.id) === model) ids.push(model.id);
 
   const scopedId = openAiExposedId(model, collisions);
   if (scopedId !== model.id) ids.push(scopedId);
@@ -236,22 +247,21 @@ export function buildServerSubagentModelRouting(
   parentModel: ServerModelInfo,
   opts?: GatewayModelOptions,
 ): SubagentModelRouting {
-  const identities = models.map(model => gatewayModelIdentity(model, models, opts));
-  const parentIndex = models.indexOf(parentModel);
-  const parentModelId = parentIndex >= 0
-    ? identities[parentIndex]!.publicId
-    : exposedGatewayAliasId(parentModel, opts);
+  const index = indexModelIds(models);
 
   return {
-    parentModelId,
-    models: models.map((model, index) => ({
-      id: identities[index]!.publicId,
-      compatibilityIds: identities[index]!.compatibilityIds,
-      displayName: gatewayDisplayName(model, opts),
-      family: model.modelFormat === 'anthropic'
-        ? claudeModelFamily(model.upstreamModelId ?? model.id)
-        : undefined,
-    })),
+    parentModelId: exposedGatewayAliasId(parentModel, opts),
+    models: models.map(model => {
+      const { publicId, compatibilityIds } = indexedIdentity(model, index, opts);
+      return {
+        id: publicId,
+        compatibilityIds,
+        displayName: gatewayDisplayName(model, opts),
+        family: model.modelFormat === 'anthropic'
+          ? claudeModelFamily(model.upstreamModelId ?? model.id)
+          : undefined,
+      };
+    }),
   };
 }
 
@@ -284,8 +294,9 @@ function usesSingleOneMEntry(model: ServerModelInfo, opts?: GatewayModelOptions)
 /** Catalog with alias → model lookup for gateway clients (Claude Desktop, Claude Code). */
 export function createGatewayModelCatalog(models: ServerModelInfo[], opts?: GatewayModelOptions): ModelCatalog {
   const byId = new Map<string, ServerModelInfo>();
+  const index = indexModelIds(models);
   for (const model of models) {
-    const identity = gatewayModelIdentity(model, models, opts);
+    const identity = indexedIdentity(model, index, opts);
     for (const compatibleId of identity.compatibilityIds) {
       byId.set(compatibleId, model);
     }
