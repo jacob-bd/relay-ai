@@ -59,6 +59,14 @@ describe('GitHub Copilot OAuth', () => {
   });
 
   describe('exchangeForCopilotToken', () => {
+    it('keeps a positive sub-second lifetime valid for the token parser', async () => {
+      const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+      try {
+        mockFetch.mockResolvedValueOnce(Response.json({ token: 'test', expires_at: new Date(Date.now() + 500).toISOString() }));
+        expect((await exchangeForCopilotToken('fake')).expires_in).toBe(1);
+      } finally { now.mockRestore(); }
+    });
+
     it('stores a normalized paid Copilot plan summary with the session token', async () => {
       mockFetch
         .mockResolvedValueOnce({

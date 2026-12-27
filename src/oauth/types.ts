@@ -7,8 +7,8 @@ export type StoredOAuthCredential = OpencodeOAuthCredential;
 
 export interface OAuthTokenResponse {
   access_token: string;
-  refresh_token?: string;
-  expires_in?: number;
+  refresh_token?: string | null;
+  expires_in?: number | null;
   id_token?: string;
   /** Non-secret provider metadata discovered during token exchange. */
   providerData?: Record<string, unknown>;
@@ -19,8 +19,8 @@ export function assertOAuthTokenResponse(value: unknown, errorPrefix: string): a
   const tokens = value as Partial<OAuthTokenResponse> | null;
   const seconds = tokens?.expires_in;
   if (typeof tokens?.access_token !== 'string' || !tokens.access_token.trim()
-    || (tokens.refresh_token !== undefined && typeof tokens.refresh_token !== 'string')
-    || (seconds !== undefined && (!Number.isInteger(seconds) || seconds <= 0
+    || (tokens.refresh_token != null && typeof tokens.refresh_token !== 'string')
+    || (seconds != null && (!Number.isInteger(seconds) || seconds <= 0
       || !Number.isSafeInteger(Date.now() + seconds * 1000)))) {
     throw new Error(`${errorPrefix}: invalid token response`);
   }

@@ -133,7 +133,7 @@ export async function exchangeForCopilotToken(ghuToken: string): Promise<OAuthTo
   let expiresIn = 1800; // default 30 min
   if (json.expires_at) {
     const expiresMs = new Date(json.expires_at).getTime() - Date.now();
-    if (expiresMs > 0) expiresIn = Math.floor(expiresMs / 1000);
+    if (expiresMs > 0) expiresIn = Math.max(1, Math.floor(expiresMs / 1000));
   }
   let account: CopilotAccountSummary = { lookup_status: 'unknown' };
   try {

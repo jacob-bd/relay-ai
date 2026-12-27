@@ -55,11 +55,19 @@ describe('OAuth refresh integrity', () => {
     expect(store.get(account)).toBe(saved);
   });
 
-  it.each([undefined, '', '  '])('retains the old refresh token and identity when the replacement is %j', async refresh_token => {
+  it.each([undefined, '', '  ', null])('retains the old refresh token and identity when the replacement is %j', async refresh_token => {
     store.set(account, JSON.stringify({ ...original, expires: 0 }));
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ access_token: 'new', refresh_token })));
     expect(await resolveProviderCredential('openai-oauth', ref)).toBe('new');
     expect(JSON.parse(store.get(account)!)).toEqual({ ...original, access: 'new', expires: expect.any(Number) });
+  });
+
+  it('uses the default lifetime for a null expiry field', async () => {
+    store.set(account, JSON.stringify({ ...original, expires: 0 }));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ access_token: 'new', expires_in: null })));
+    const now = Date.now();
+    expect(await resolveProviderCredential('openai-oauth', ref)).toBe('new');
+    expect(JSON.parse(store.get(account)!).expires).toBeGreaterThanOrEqual(now + 3_600_000);
   });
 
   it.each(['{"type":"oauth","refresh":"private","expires":0}', '{"type":"oauth","refresh":"private"'])(
