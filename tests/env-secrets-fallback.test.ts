@@ -34,6 +34,7 @@ describe('credential file fallback when keyring fails', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     if (prevHome === undefined) delete process.env.RELAY_AI_HOME;
     else process.env.RELAY_AI_HOME = prevHome;
     rmSync(home, { recursive: true, force: true });
@@ -49,6 +50,9 @@ describe('credential file fallback when keyring fails', () => {
   });
 
   it('saves and reads OAuth token JSON via secrets.json', async () => {
+    // This token is inside the refresh window. Simulate an unavailable provider locally.
+    const exchange = vi.fn(async () => new Response('offline', { status: 503 }));
+    vi.stubGlobal('fetch', exchange);
     const authRef = 'keyring:oauth:provider:github-copilot';
     const blob = JSON.stringify({
       type: 'oauth',
@@ -58,6 +62,7 @@ describe('credential file fallback when keyring fails', () => {
     });
     expect(await saveProviderCredential(authRef, blob)).toBe(true);
     expect(await resolveProviderCredential('github-copilot', authRef)).toBe('session');
+    expect(exchange).toHaveBeenCalledOnce();
     expect(readFileAccount('oauth:provider:github-copilot')).toBe(blob);
   });
 

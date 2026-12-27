@@ -22,6 +22,10 @@ vi.mock('@napi-rs/keyring', () => ({
 }));
 
 const adc = vi.hoisted(() => ({ present: true }));
+vi.mock('../src/registry/pricing.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/registry/pricing.js')>(),
+  enrichPricingAsync: vi.fn(),
+}));
 vi.mock('../src/vertex-env.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/vertex-env.js')>(),
   hasApplicationDefaultCredentials: () => adc.present,
