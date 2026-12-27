@@ -26,7 +26,8 @@ import { anthropicErrorType, upstreamHttpStatus } from './codex/upstream-error.j
 import {
   augmentClaudeAgentTool,
   isClaudeAgentTool,
-  prepareClaudeAgentInput,
+  normalizeClaudeAgentInput,
+  registerClaudeAgentInput,
   UnavailableSubagentModelError,
   type SubagentRoutingDecision,
   type SubagentModelRouting,
@@ -403,6 +404,33 @@ function logSubagentDecision(log: LogFn | undefined, decision: SubagentRoutingDe
     : `sdk Agent model ${decision.kind}: ${'requestedModelId' in decision ? `${decision.requestedModelId} -> ` : ''}${decision.resolvedModelId}`);
 }
 
+// Validation must not register a subagent route or cache a signature until the
+// entire turn completes. Claude can act on an individual content_block_stop.
+function deferredToolUse(
+  part: FullStreamPart,
+  seen: Set<string>,
+  routing?: SubagentModelRouting,
+  log?: LogFn,
+  start?: FullStreamPart,
+) {
+  const { toolName: name, toolCallId: id, input } = part;
+  const inputId = part.toolInputId ?? id;
+  if (part.invalid || !id?.trim() || !inputId || seen.has(inputId) || !name?.trim() || !isToolInput(input)
+    || (start?.toolName && start.toolName !== name)) throw new Error('Invalid tool call');
+  seen.add(inputId);
+  const agent = routing && name === 'Agent' ? normalizeClaudeAgentInput(input, routing) : undefined;
+  const signature = (start && grabRoundTripSignature(start)) ?? grabRoundTripSignature(part);
+  return () => {
+    const args = agent && routing ? registerClaudeAgentInput(agent, routing).input : input;
+    if (agent) logSubagentDecision(log, agent.decision);
+    return { type: 'tool_use', id: encodeToolUseId(id, signature), name, input: stripNullInputs(args) };
+  };
+}
+
+function truncated(reason?: string): boolean {
+  return reason === 'length' || reason === 'content-filter';
+}
+
 export async function writeAnthropicStream(
   fullStream: AsyncIterable<FullStreamPart>,
   modelId: string,
@@ -451,7 +479,7 @@ export async function writeAnthropicStream(
     emit('content_block_start', { type: 'content_block_start', index: blockIndex, content_block: contentBlock });
   };
 
-  for await (const part of fullStream) {
+  const writeContent = (part: FullStreamPart) => {
     switch (part.type) {
       case 'start': ensureStart(); break;
 
@@ -481,50 +509,35 @@ export async function writeAnthropicStream(
           delta: { type: 'text_delta', text: part.text ?? '' },
         });
         break;
-      case 'text-end': break;
+    }
+  };
 
-      // Complete tool arguments before opening a block: calls may interleave.
+  // Keep streaming prose immediately. Only defer the first complete tool and
+  // what follows it, preserving the positions of interleaved reasoning blocks.
+  const pending: (FullStreamPart | ReturnType<typeof deferredToolUse>)[] = [];
+  const seen = new Set<string>();
+  let incomplete = false;
+  for await (const part of fullStream) {
+    switch (part.type) {
       case 'tool-input-start':
         pendingToolStarts.set(part.id ?? '', part);
         break;
       case 'tool-input-delta':
       case 'tool-input-end':
         break;
-
       case 'tool-call': {
-        if (part.invalid || !part.toolName?.trim() || !isToolInput(part.input)) return fail('Invalid tool call');
-        finishReason = 'tool_use';
-        const toolCallId = part.toolCallId ?? '';
-        const inputId = part.toolInputId ?? toolCallId;
-        const pendingStart = pendingToolStarts.get(inputId);
-        pendingToolStarts.delete(inputId);
-        closeOpen();
-        let input = part.input;
-        if (subagentRouting && part.toolName === 'Agent') {
-          try {
-            const normalized = prepareClaudeAgentInput(part.input, subagentRouting);
-            logSubagentDecision(log, normalized.decision);
-            input = normalized.input;
-          } catch (error) {
-            if (error instanceof UnavailableSubagentModelError) {
-              emit('error', {
-                type: 'error',
-                error: { type: anthropicErrorType(error.statusCode), message: error.message },
-              });
-              return;
-            }
-            throw error;
-          }
+        const inputId = part.toolInputId ?? part.toolCallId ?? '';
+        try {
+          pending.push(deferredToolUse(part, seen, subagentRouting, log, pendingToolStarts.get(inputId)));
+        } catch (error) {
+          if (!(error instanceof UnavailableSubagentModelError)) return fail('Invalid tool call');
+          emit('error', {
+            type: 'error',
+            error: { type: anthropicErrorType(error.statusCode), message: error.message },
+          });
+          return;
         }
-        const sig = grabRoundTripSignature(pendingStart ?? part) ?? grabRoundTripSignature(part);
-        openBlock('tool', {
-          type: 'tool_use', id: encodeToolUseId(toolCallId, sig), name: part.toolName, input: {},
-        });
-        emit('content_block_delta', {
-          type: 'content_block_delta', index: blockIndex,
-          delta: { type: 'input_json_delta', partial_json: JSON.stringify(stripNullInputs(input)) },
-        });
-        closeOpen();
+        pendingToolStarts.delete(inputId);
         break;
       }
 
@@ -533,16 +546,16 @@ export async function writeAnthropicStream(
       case 'finish': {
         const failure = streamFinishError(part.finishReason, part.rawFinishReason);
         if (failure) return fail(failure);
-        if (pendingToolStarts.size && part.finishReason !== 'length' && part.finishReason !== 'content-filter') {
+        incomplete = truncated(part.finishReason);
+        if (pendingToolStarts.size && !incomplete) {
           return fail('Upstream stream ended with incomplete tool arguments');
         }
         finished = true;
         if (part.totalUsage) {
           usage = toAnthropicUsage(part.totalUsage, estimatedInputTokens);
         }
-        if (part.finishReason === 'tool-calls') finishReason = 'tool_use';
+        if (!incomplete && (seen.size || part.finishReason === 'tool-calls')) finishReason = 'tool_use';
         else if (part.finishReason === 'length') finishReason = 'max_tokens';
-        else if (part.finishReason === 'stop' && finishReason !== 'tool_use') finishReason = 'end_turn';
         break;
       }
 
@@ -555,11 +568,24 @@ export async function writeAnthropicStream(
         return;
       }
 
-      default: break;
+      default:
+        if (!pending.length) writeContent(part);
+        else if (part.type.startsWith('text-') || part.type.startsWith('reasoning-')) pending.push(part);
     }
   }
 
   if (!finished) return fail('Upstream stream ended without a finish event');
+  for (const item of pending) {
+    if (typeof item !== 'function') { writeContent(item); continue; }
+    if (incomplete) continue;
+    const tool = item();
+    openBlock('tool', { ...tool, input: {} });
+    emit('content_block_delta', {
+      type: 'content_block_delta', index: blockIndex,
+      delta: { type: 'input_json_delta', partial_json: JSON.stringify(tool.input) },
+    });
+    closeOpen();
+  }
   closeOpen();
   ensureStart();
   emit('message_delta', { type: 'message_delta', delta: { stop_reason: finishReason, stop_sequence: null }, usage });
@@ -605,27 +631,16 @@ export async function generateAnthropicResponse(
     { model, ...providerParams } as Parameters<typeof generateText>[0], options?.forceStream,
   );
   if (finishReason === 'error') throw new Error('Upstream generation failed');
+  const seen = new Set<string>();
+  const tools = truncated(finishReason) ? [] : toolCalls.map(tc =>
+    deferredToolUse(tc as FullStreamPart, seen, subagentRouting, options?.log));
   return {
     id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: modelId,
     content: [
       ...(text ? [{ type: 'text', text }] : []),
-      ...toolCalls.map(tc => {
-        if (tc.invalid || !tc.toolName?.trim() || !isToolInput(tc.input)) throw new Error('Invalid tool call');
-        let input = tc.input;
-        if (subagentRouting && tc.toolName === 'Agent') {
-          const normalized = prepareClaudeAgentInput(tc.input, subagentRouting);
-          logSubagentDecision(options?.log, normalized.decision);
-          input = normalized.input;
-        }
-        return {
-          type: 'tool_use',
-          id: encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc as FullStreamPart)),
-          name: tc.toolName,
-          input: stripNullInputs(input),
-        };
-      }),
+      ...tools.map(create => create()),
     ],
-    stop_reason: finishReason === 'tool-calls' ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
+    stop_reason: tools.length > 0 || finishReason === 'tool-calls' ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
     usage: toAnthropicUsage(usage),
   };
 }

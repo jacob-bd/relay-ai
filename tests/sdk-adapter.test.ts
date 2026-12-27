@@ -653,6 +653,22 @@ describe('generateAnthropicResponse', () => {
     vi.resetModules();
   });
 
+  it.each(['length', 'content-filter'])('does not publish Claude tools after %s in collected replies', async finishReason => {
+    vi.resetModules();
+    vi.doMock('ai', async importOriginal => ({
+      ...await importOriginal<object>(),
+      generateText: vi.fn(async () => ({
+        finishReason, text: 'partial', usage: {},
+        toolCalls: [{ toolCallId: 'a', toolName: 'Read', input: {} }],
+      })),
+    }));
+    try {
+      const { generateAnthropicResponse } = await import('../src/sdk-adapter.js');
+      const body = await generateAnthropicResponse({} as never, { messages: [] }, 'm');
+      expect(body.content).toEqual([{ type: 'text', text: 'partial' }]);
+    } finally { vi.doUnmock('ai'); vi.resetModules(); }
+  });
+
   it('normalizes completed Claude Agent calls without changing unrelated tools', async () => {
     vi.resetModules();
     vi.doMock('ai', () => ({
@@ -710,6 +726,40 @@ async function collect(
 }
 
 describe('writeAnthropicStream', () => {
+  const agent = { type: 'tool-call', toolName: 'Agent', toolCallId: 'a', input: { prompt: 'inspect' } };
+  it.each([
+    { type: 'abort' },
+    { type: 'error', error: 'connection reset' },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: {}, invalid: true },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: {} },
+    { type: 'tool-call', toolName: 'Agent', toolCallId: 'b', input: { model: 'unavailable' } },
+    { type: 'text-delta', text: 'EOF' },
+    { type: 'finish', finishReason: 'length' },
+    { type: 'finish', finishReason: 'content-filter' },
+  ])('does not register or release an Agent on failed or truncated batches (#%#)', async last => {
+    const registerSubagentRoute = vi.fn(() => 'unused');
+    const parts = [agent, last];
+    if (last.type === 'tool-call') parts.push({ type: 'finish', finishReason: 'tool-calls' });
+    const { events } = await collect(parts, 'm', { ...subagentRouting, registerSubagentRoute });
+    expect(events.some(e => e.data.content_block?.type === 'tool_use')).toBe(false);
+    expect(registerSubagentRoute).not.toHaveBeenCalled();
+    if (last.type !== 'finish') expect(events.filter(e => e.event === 'error')).toHaveLength(1);
+    else expect(events.at(-1)?.event).toBe('message_stop');
+  });
+
+  it('keeps text and signed reasoning in order around verified tools', async () => {
+    const { events } = await collect([
+      { type: 'text-delta', text: 'before' }, agent,
+      { type: 'reasoning-delta', text: 'why' },
+      { type: 'reasoning-end', providerMetadata: { google: { thoughtSignature: 'proof' } } },
+      { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: {} },
+      { type: 'finish', finishReason: 'stop' },
+    ]);
+    expect(events.filter(e => e.event === 'content_block_start').map(e => e.data.content_block.type))
+      .toEqual(['text', 'tool_use', 'thinking', 'tool_use']);
+    expect(events.find(e => e.data.delta?.signature === 'proof')?.data.index).toBe(2);
+    expect(events.find(e => e.event === 'message_delta')?.data.delta.stop_reason).toBe('tool_use');
+  });
   it.each([
     { type: 'abort', reason: 'cancelled' },
     { type: 'finish', finishReason: 'error' },

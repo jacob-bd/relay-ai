@@ -141,7 +141,14 @@ export function prepareClaudeAgentInput(
   input: unknown,
   routing: SubagentModelRouting,
 ): NormalizedSubagentInput {
-  const normalized = normalizeClaudeAgentInput(input, routing);
+  return registerClaudeAgentInput(normalizeClaudeAgentInput(input, routing), routing);
+}
+
+/** Register only after all selectors in a parallel tool batch have validated. */
+export function registerClaudeAgentInput(
+  normalized: NormalizedSubagentInput,
+  routing: SubagentModelRouting,
+): NormalizedSubagentInput {
   const decision = normalized.decision;
   if (decision.kind === 'fork') return normalized;
   if (!routing.registerSubagentRoute) return normalized;
