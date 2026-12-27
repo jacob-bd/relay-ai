@@ -82,10 +82,24 @@ export function loadBundledPricingCache(): PricingCacheFile {
   return bundledPricing as unknown as PricingCacheFile;
 }
 
+function pricedEntry(entry: PricingModelEntry) {
+  const id = entry?.model_id;
+  if (typeof id !== 'string' || !id.trim() || !Array.isArray(entry.pricing)) return undefined;
+  // Filter before tier selection so a broken standard row cannot hide a valid price.
+  const pricing = entry.pricing.filter(rowToCost);
+  return pricing.length ? { ...entry, model_id: id, pricing } : undefined;
+}
+
+// Never let a completely unusable payload replace the previous or bundled cache.
+function hasPrices(cache: PricingCacheFile): boolean {
+  return Array.isArray(cache?.models) && cache.models.some(pricedEntry);
+}
+
 function readPricingFile(path: string): PricingCacheFile | null {
   if (!existsSync(path)) return null;
   try {
-    return JSON.parse(readFileSync(path, 'utf8')) as PricingCacheFile;
+    const data = JSON.parse(readFileSync(path, 'utf8')) as PricingCacheFile;
+    return hasPrices(data) ? data : null;
   } catch {
     return null;
   }
@@ -127,7 +141,7 @@ export async function fetchPricingCache(): Promise<PricingCacheFile | null> {
     });
     if (!response.ok) return null;
     const data = (await response.json()) as PricingCacheFile;
-    if (!Array.isArray(data.models)) return null;
+    if (!hasPrices(data)) return null;
     writePricingCache(getUserPricingCachePath(), data);
     return data;
   } catch {
@@ -152,11 +166,11 @@ function pickPricingRow(rows: PricingTierRow[], platform?: string): PricingTierR
 }
 
 function rowToCost(row: PricingTierRow): CachedModel['cost'] | undefined {
-  if (row.input_per_1m_tokens === undefined && row.output_per_1m_tokens === undefined) return undefined;
-  return {
-    input: row.input_per_1m_tokens ?? 0,
-    output: row.output_per_1m_tokens ?? 0,
-  };
+  if (!row || (row.input_per_1m_tokens === undefined && row.output_per_1m_tokens === undefined)) return undefined;
+  // An omitted side defaults to zero. An explicit null is not a numeric price.
+  const { input_per_1m_tokens: input = 0, output_per_1m_tokens: output = 0 } = row;
+  const cost = { input, output };
+  return validCost(cost) ? cost : undefined;
 }
 
 export function normalizeModelIdCandidates(id: string): string[] {
@@ -182,13 +196,16 @@ export interface PricingIndex {
 
 export function buildPricingIndex(cache: PricingCacheFile): PricingIndex {
   const byId = new Map<string, PricingModelEntry>();
-  for (const entry of cache.models ?? []) {
-    if (!entry.model_id) continue;
+  if (!Array.isArray(cache?.models)) return { byId };
+  for (const model of cache.models) {
+    const entry = pricedEntry(model);
+    if (!entry) continue;
     for (const candidate of normalizeModelIdCandidates(entry.model_id)) {
       byId.set(candidate, entry);
     }
-    if (entry.aliases) {
+    if (entry.aliases && typeof entry.aliases === 'object' && !Array.isArray(entry.aliases)) {
       for (const alias of Object.values(entry.aliases)) {
+        if (typeof alias !== 'string' || !alias.trim()) continue;
         for (const candidate of normalizeModelIdCandidates(alias)) {
           byId.set(candidate, entry);
         }
@@ -268,8 +285,8 @@ function metadataPriceIndex(metadata: ModelsDevCacheFile) {
   index = new Map();
   for (const [bucket, provider] of Object.entries(metadata)) {
     const models = new Map<string, NonNullable<CachedModel['cost']>>();
-    for (const [id, row] of Object.entries(provider.models ?? {})) {
-      if (validCost(row.cost)) models.set(priceKey(id), row.cost);
+    for (const [id, row] of Object.entries(provider?.models ?? {})) {
+      if (validCost(row?.cost)) models.set(priceKey(id), row.cost);
     }
     index.set(bucket, models);
   }
@@ -305,7 +322,7 @@ function resolveProviderPrice(
   const legacy = lookupModelCost(index, model.id, platform) ?? lookupModelCost(index, model.upstreamModelId ?? model.id, platform);
   const legacyGeneric = !model.costSource && model.cost && legacy
     && model.cost.input === legacy.input && model.cost.output === legacy.output;
-  const providerCost = model.costSource === 'provider' || (model.cost && !model.costSource && !legacyGeneric)
+  const providerCost = validCost(model.cost) && (model.costSource === 'provider' || (!model.costSource && !legacyGeneric))
     ? model.cost : undefined;
   const cost = providerCost ?? own ?? feedCost;
   const { cost: _old, costSource: _source, referencePrice: _reference, ...base } = model;
@@ -381,8 +398,10 @@ export function enrichPricingAsync(onComplete?: (updated: boolean) => void): voi
     const registry = loadRegistry();
     const changed = applyPricingToRegistryProviders(registry, cache);
     if (changed) saveRegistry(registry);
-    onComplete?.(changed);
-  })();
+    return changed;
+  })().catch(() => false).then(onComplete).catch(() => {
+    // The optional completion handler must not reject this detached task either.
+  });
 }
 
 export function pricingPlatformForProvider(templateId: string, providerId: string): string | undefined {
