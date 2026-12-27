@@ -1244,17 +1244,16 @@ export async function writeResponsesStream(
   };
 
   const createToolState = (
-    rawId: string | undefined,
+    rawId: string,
     name: string | undefined,
     signature: string | undefined,
   ): StreamingToolState => {
     if (!name?.trim()) invalidTool = true;
     const kind = resolveOutputKind(name ?? '', options?.toolContext);
-    const upstreamId = rawId ?? newItemId('call');
-    const itemId = toolItemId(kind, upstreamId);
+    const itemId = toolItemId(kind, rawId);
     const state = rememberToolState({
       itemId,
-      callId: upstreamId,
+      callId: rawId,
       signature,
       name: name ?? 'unknown',
       outputIndex: outputIndex++,
@@ -1357,7 +1356,8 @@ export async function writeResponsesStream(
       case 'tool-input-start': {
         const sig = grabRoundTripSignature(part);
         const id = part.id ?? part.toolCallId;
-        const existing = id ? toolStatesById.get(id) : undefined;
+        if (!id?.trim()) { invalidTool = true; break; }
+        const existing = toolStatesById.get(id);
         if (existing) {
           if (part.toolName && part.toolName !== existing.name) invalidTool = true;
           existing.signature ??= sig;
@@ -1383,8 +1383,8 @@ export async function writeResponsesStream(
       case 'tool-call': {
         const sig = grabRoundTripSignature(part);
         const key = part.toolCallId ?? part.id;
-        const state = (key ? toolStatesById.get(key) : undefined)
-          ?? createToolState(key, part.toolName, sig);
+        if (!key?.trim()) { invalidTool = true; break; }
+        const state = toolStatesById.get(key) ?? createToolState(key, part.toolName, sig);
         state.ended = true;
         state.signature ??= sig;
         if (part.invalid || !isToolInput(part.input) || (part.toolName && state.name !== part.toolName)) {

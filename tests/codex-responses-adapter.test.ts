@@ -1369,6 +1369,17 @@ describe('Responses incomplete finishes', () => {
     return parseSseEvents(chunks.join(''));
   }
 
+  it.each(['', '  ', undefined])('never executes a streamed tool when its id is blank (#%#)', async id => {
+    const events = await toolEvents([
+      { type: 'tool-input-start', id, toolName: 'Write' },
+      { type: 'tool-input-delta', id, delta: '{}' },
+      { type: 'tool-input-end', id },
+      { type: 'tool-call', toolCallId: id, toolName: 'Write', input: {} },
+    ]);
+    expect(events.filter(e => e.event === 'response.output_item.done')).toHaveLength(0);
+    expect(events.at(-1)?.event).toBe('response.failed');
+  });
+
   it('deduplicates input starts and prefers the completed call to partial and late argument deltas', async () => {
     const start = { type: 'tool-input-start', id: 'a', toolName: 'Read' };
     const events = await toolEvents([
