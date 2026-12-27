@@ -14,7 +14,7 @@ import { streamActivity } from '../stream-activity.js';
 // requests (e.g. Claude Code's parallel title-generation + main inference).
 
 import type { FetchFunction } from '@ai-sdk/provider-utils';
-import type { RawData, WebSocket as WsWebSocket } from 'ws';
+import type { RawData } from 'ws';
 import { CODEX_RESPONSES_WEBSOCKETS_BETA } from '../constants.js';
 
 const RESPONSES_LITE_HEADER = 'x-openai-internal-codex-responses-lite';
@@ -550,7 +550,8 @@ export function createResponsesWebSocketFetch(wsUrl: string, log?: (msg: string)
     const outgoing = JSON.stringify({ type: 'response.create', ...payload });
 
     const encoder = new TextEncoder();
-    let socket: WsWebSocket;
+    const signal = init?.signal;
+    let release: () => void;
     const activity = streamActivity.getStore();
     let frameCount = 0;
     let closed = false;
@@ -558,10 +559,18 @@ export function createResponsesWebSocketFetch(wsUrl: string, log?: (msg: string)
 
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
+        if (signal?.aborted) { controller.close(); return; }
+        // Let ws abort rejected upgrades and emit a status-only error. Listening
+        // for unexpected-response disables that cleanup, even for a stalled body.
+        const socket = new WebSocket(wsUrl, { headers });
         const close = () => {
           if (closed) return;
+          release();
+          controller.close();
+        };
+        release = () => {
           closed = true;
-          try { controller.close(); } catch { /* already closed */ }
+          signal?.removeEventListener('abort', close);
           try { socket.close(); } catch { /* ignore */ }
         };
         const fail = (message: string) => {
@@ -575,15 +584,10 @@ export function createResponsesWebSocketFetch(wsUrl: string, log?: (msg: string)
           close();
         };
 
-        socket = new WebSocket(wsUrl, { headers });
-
         socket.on('open', () => {
           if (closed) { socket.close(); return; }
           debug(`open — sending ${outgoing.length}B payload`);
           socket.send(outgoing);
-        });
-        socket.on('unexpected-response', (_req, res) => {
-          debug(`unexpected-response status=${res.statusCode}`);
         });
 
         socket.on('message', (data: RawData) => {
@@ -617,20 +621,13 @@ export function createResponsesWebSocketFetch(wsUrl: string, log?: (msg: string)
         socket.on('error', (err: Error) => fail(err.message));
         socket.on('close', (code: number, reason: Buffer) => {
           debug(`close code=${code} frames=${frameCount}${reason?.length ? ` reasonChars=${reason.length}` : ''}`);
-          if (closed) return;
-          if (code === 1000 || code === 1005) { close(); return; }
-          fail(`WebSocket closed (${code})${reason?.length ? `: ${reason.toString('utf8')}` : ''}`);
+          fail(`WebSocket closed before a terminal response (${code})`);
         });
 
-        const signal = init?.signal;
-        if (signal) {
-          if (signal.aborted) { close(); return; }
-          signal.addEventListener('abort', close, { once: true });
-        }
+        signal?.addEventListener('abort', close, { once: true });
       },
       cancel() {
-        closed = true;
-        try { socket?.close(); } catch { /* ignore */ }
+        if (!closed) release();
       },
     });
 

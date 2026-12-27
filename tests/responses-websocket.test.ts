@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, getEventListeners } from 'node:events';
 
 // Fake `ws` WebSocket that records constructor args and lets tests drive events.
 const { fakeSockets } = vi.hoisted(() => ({ fakeSockets: [] as FakeWebSocket[] }));
@@ -168,6 +168,7 @@ describe('createResponsesWebSocketFetch', () => {
     else if (terminal === 'completed') socket.emit('message', Buffer.from(JSON.stringify({ type: 'response.completed' })));
     else socket.emit('error', new Error('boom'));
 
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
     expect(() => socket.emit('message', Buffer.from(JSON.stringify({ type: 'response.output_text.delta', delta: 'late' })))).not.toThrow();
     expect(() => socket.emit('message', Buffer.from('late non-JSON frame'))).not.toThrow();
     expect(() => socket.emit('error', new Error('late error'))).not.toThrow();
@@ -183,9 +184,25 @@ describe('createResponsesWebSocketFetch', () => {
     }
   });
 
-  it.each(['cancel', 'abort', 'already-aborted'] as const)('does not send a request when the socket opens after %s', async terminal => {
+  it('never opens a socket for an already-aborted request', async () => {
+    const wsFetch = createResponsesWebSocketFetch(WS_URL);
+    const res = await wsFetch('https://x', { method: 'POST', body: '{}', signal: AbortSignal.abort() });
+    expect(fakeSockets).toHaveLength(0);
+    expect(await readAll(res)).toBe('');
+  });
+
+  it('closes only once when the reader discards a queued terminal event', async () => {
+    const wsFetch = createResponsesWebSocketFetch(WS_URL);
+    const res = await wsFetch('https://x', { method: 'POST', body: '{}' });
+    const socket = lastSocket();
+    socket.emit('open');
+    socket.emit('message', Buffer.from(JSON.stringify({ type: 'response.completed' })));
+    await res.body!.cancel();
+    expect(socket.close).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['cancel', 'abort'] as const)('does not send a request when the socket opens after %s', async terminal => {
     const controller = new AbortController();
-    if (terminal === 'already-aborted') controller.abort();
     const wsFetch = createResponsesWebSocketFetch(WS_URL);
     const res = await wsFetch('https://x', { method: 'POST', body: '{}', signal: controller.signal });
     const socket = lastSocket();
