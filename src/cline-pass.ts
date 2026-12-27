@@ -47,6 +47,7 @@ export function createClinePassOAuthFetch(
   return async (input, init) => {
     const request = new Request(input, init);
     const send = (runtimeCredential: string) => {
+      request.signal.throwIfAborted();
       const headers = new Headers(request.headers);
       headers.set('Authorization', `Bearer ${runtimeCredential}`);
       return fetchImpl(request.clone(), { headers });
@@ -55,13 +56,14 @@ export function createClinePassOAuthFetch(
     const response = await send(currentRuntimeCredential);
     if (response.status !== 401) return response;
 
-    const refreshedRawToken = await refreshToken().catch(() => null);
+    const refreshedRawToken = request.signal.aborted ? null : await refreshToken().catch(() => null);
     const refreshedRuntimeCredential = refreshedRawToken
       ? formatClineRuntimeCredential('cline-pass', 'oauth', refreshedRawToken)
       : null;
-    if (!refreshedRawToken || !refreshedRuntimeCredential || refreshedRuntimeCredential === currentRuntimeCredential) {
-      return response;
-    }
+    const retry = refreshedRawToken && refreshedRuntimeCredential && refreshedRuntimeCredential !== currentRuntimeCredential;
+    if (retry || request.signal.aborted) void response.body?.cancel().catch(() => {});
+    request.signal.throwIfAborted();
+    if (!retry) return response;
 
     currentRuntimeCredential = refreshedRuntimeCredential;
     onTokenRefreshed?.(refreshedRawToken);

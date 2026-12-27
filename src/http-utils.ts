@@ -1,6 +1,38 @@
 // Shared HTTP helpers for local proxy servers.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { once } from 'node:events';
 import * as zlib from 'node:zlib';
+
+/** The request can be fully uploaded long before the client stops reading. */
+export function responseAbortSignal(res: ServerResponse): AbortSignal {
+  const controller = new AbortController();
+  if (res.destroyed) controller.abort();
+  else res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+  return controller.signal;
+}
+
+/** Forward an already committed response. A broken stream must stay broken on the wire. */
+export async function pipeResponseBody(
+  res: ServerResponse,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+  first?: ReadableStreamReadResult<Uint8Array>,
+): Promise<void> {
+  try {
+    let chunk = first ?? await reader.read();
+    while (!chunk.done) {
+      signal.throwIfAborted();
+      if (!res.write(chunk.value)) await once(res, 'drain', { signal });
+      chunk = await reader.read();
+    }
+    res.end();
+  } catch {
+    void reader.cancel().catch(() => {});
+    res.destroy();
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 /**
  * Decode a request body honoring Content-Encoding. Codex Desktop's built-in
