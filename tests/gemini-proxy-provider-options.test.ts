@@ -123,6 +123,16 @@ describe('startGeminiProxy provider options', () => {
     expect(raw).not.toContain('functionCall');
   });
 
+  it('accepts whitespace-only deltas for a confirmed no-argument tool', async () => {
+    const { output } = await request([
+      { type: 'tool-input-start', id: 'a', toolName: 'list' },
+      { type: 'tool-input-delta', id: 'a', delta: '  \n' },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'list', input: {} },
+      { type: 'finish', finishReason: 'tool-calls' },
+    ]);
+    expect(output).toEqual([{ functionCall: { name: 'list', args: {} } }]);
+  });
+
   it('uses incremental input if the final Gemini tool object is empty', async () => {
     const { output } = await request([
       { type: 'tool-input-start', id: 'a', toolName: 'read' },
@@ -131,6 +141,30 @@ describe('startGeminiProxy provider options', () => {
       { type: 'finish', finishReason: 'tool-calls' },
     ]);
     expect(output).toEqual([{ functionCall: { name: 'read', args: { path: 'a.ts' } } }]);
+  });
+
+  it.each(['length', 'content-filter'])('keeps a %s finish even when the SDK marks the last tool invalid', async finishReason => {
+    const { text, output, finishes } = await request([
+      { type: 'text-delta', text: 'partial' },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'write', input: '{"path":', invalid: true },
+      { type: 'finish', finishReason },
+    ]);
+    expect(text).toBe('partial');
+    expect(output.some(p => p.functionCall)).toBe(false);
+    expect(finishes).toEqual([finishReason === 'length' ? 'MAX_TOKENS' : 'SAFETY']);
+  });
+
+  it.each([
+    { type: 'tool-call', toolCallId: ' ', toolName: 'one', input: {} },
+    { type: 'tool-call', toolName: 'one', input: {} },
+    { type: 'tool-input-delta', id: 'unknown', delta: '{"x":' },
+  ])('rejects a tool batch with an unpaired event (#%#)', async part => {
+    const { output, finishes } = await request([
+      part, { type: 'tool-call', toolCallId: 'b', toolName: 'two', input: {} },
+      { type: 'finish', finishReason: 'tool-calls' },
+    ]);
+    expect(output.some(p => p.functionCall)).toBe(false);
+    expect(finishes).toEqual(['OTHER']);
   });
 
   it('keeps partial Gemini text on length but skips tools', async () => {

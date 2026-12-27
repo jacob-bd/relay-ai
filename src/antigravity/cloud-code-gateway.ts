@@ -785,9 +785,15 @@ export function parsePseudoToolCall(
     if (obj && typeof obj === 'object') {
       const name = obj.name || (obj.type === 'function' && typeof obj.function === 'object' && obj.function?.name) || obj.function_name;
       if (typeof name === 'string' && knownToolNames.has(name)) {
-        const nested = obj.function?.parameters ?? obj.function?.arguments;
-        const args = obj.parameters ?? obj.arguments ?? obj.args ?? nested ?? {};
-        return isToolInput(args) ? { name, args } : null;
+        for (const source of [obj, obj.function]) {
+          if (!isToolInput(source)) continue;
+          for (const key of ['parameters', 'arguments', 'args']) {
+            if (!Object.hasOwn(source, key)) continue;
+            const args = source[key];
+            return isToolInput(args) ? { name, args } : null;
+          }
+        }
+        return { name, args: {} };
       }
     }
   } catch {}

@@ -1531,6 +1531,14 @@ describe('cloud-code-gateway', () => {
 
   // --- Pseudo tool calls in text ---
 
+  it.each([
+    { name: 'read', arguments: null },
+    { name: 'read', parameters: null, args: {} },
+    { type: 'function', function: { name: 'read', parameters: null } },
+  ])('keeps explicit null arguments as text (#%#)', value => {
+    expect(parsePseudoToolCall(JSON.stringify(value), new Set(['read']))).toBeNull();
+  });
+
   it('only treats JSON text as a tool call when the tool was offered', () => {
     const declared = new Set(['call_mcp_tool']);
     const asToolCall = JSON.stringify({ name: 'call_mcp_tool', arguments: { ServerName: 'x' } });

@@ -462,8 +462,7 @@ export async function startGeminiProxy(
               tools.append(p);
             } else if (p.type === 'tool-call') {
               closeThinking();
-              const call = tools.complete(p);
-              if (debug) plog(`Streaming tool call: ${call.name} with args: ${JSON.stringify(call.args)}`);
+              tools.complete(p);
             } else if (p.type === 'finish') {
               const failure = streamFinishError(p.finishReason, p.rawFinishReason);
               if (failure) throw new Error(failure);
@@ -475,6 +474,7 @@ export async function startGeminiProxy(
           const reason = mapFinishReason(finish.finishReason ?? '');
           plog(`Stream finish. Reason: ${finish.finishReason}`);
           const calls = tools.finish(reason);
+          if (debug) for (const call of calls) plog(`Streaming tool call: ${call.name} with args: ${JSON.stringify(call.args)}`);
           if (calls.length) writeParts(calls.map(functionCall => ({ functionCall })));
           writeSseChunk({
             candidates: [{ finishReason: reason }],
@@ -506,7 +506,8 @@ export async function startGeminiProxy(
           const reason = mapFinishReason(result.finishReason);
           if (reason === 'STOP') {
             const tools = new GeminiToolCalls();
-            for (const tc of result.toolCalls ?? []) parts.push({ functionCall: tools.complete(tc) });
+            for (const tc of result.toolCalls ?? []) tools.complete(tc);
+            for (const functionCall of tools.finish(reason)) parts.push({ functionCall });
           }
 
           const response = {

@@ -248,6 +248,19 @@ describe('Antigravity free pool through the shared coordinator', () => {
     expect(calls).toEqual(['m-b']);
   });
 
+  it.each([STREAM, UNARY])('reports the token limit after the SDK flags truncated arguments on %s', async path => {
+    scripts.set('m-a', async function* () {
+      yield { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: '{"path":', invalid: true };
+      yield finish('length');
+    });
+    const res = await post(await gateway([member('prov-a', 'm-a')]), path, ask());
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain('MAX_TOKENS');
+    expect(body).toContain('"totalTokenCount":7');
+    expect(body).not.toContain('functionCall');
+  });
+
   it.each([STREAM, UNARY])('uses complete fragmented tool arguments and discards truncated batches on %s', async path => {
     const handle = await gateway([member('prov-a', 'm-a')]);
     for (const reason of ['tool-calls', 'length']) {

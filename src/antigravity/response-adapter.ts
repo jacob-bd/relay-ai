@@ -57,12 +57,13 @@ export class GeminiToolCalls {
   private readonly inputs = new Map<string, { name?: string; json: string }>();
   private readonly seen = new Set<string>();
   private readonly calls: { name: string; args: Record<string, unknown> }[] = [];
+  private invalid?: string;
 
   start(part: ToolPart) {
     const id = part.id ?? part.toolCallId ?? '';
     const existing = this.inputs.get(id);
     if (existing) {
-      if (existing.name && part.toolName && existing.name !== part.toolName) throw new Error('Conflicting tool names');
+      if (existing.name && part.toolName && existing.name !== part.toolName) this.invalid = 'Conflicting tool names';
       existing.name ??= part.toolName;
     } else this.inputs.set(id, { name: part.toolName, json: '' });
   }
@@ -70,6 +71,7 @@ export class GeminiToolCalls {
   append(part: ToolPart) {
     const buffer = this.inputs.get(part.id ?? part.toolCallId ?? '');
     if (buffer) buffer.json += part.delta ?? '';
+    else this.invalid = 'Unmatched tool arguments';
   }
 
   complete(part: ToolPart) {
@@ -77,24 +79,26 @@ export class GeminiToolCalls {
     const buffer = this.inputs.get(id);
     this.inputs.delete(id);
     const name = part.toolName ?? buffer?.name;
-    if (part.invalid || !name?.trim() || (id && this.seen.has(id)) || (buffer?.name && buffer.name !== name)) {
-      throw new Error('Invalid or duplicate tool call');
+    if (part.invalid || !name?.trim() || !id.trim() || this.seen.has(id) || (buffer?.name && buffer.name !== name)) {
+      this.invalid = 'Invalid or duplicate tool call';
+      return;
     }
-    if (id) this.seen.add(id);
+    this.seen.add(id);
     // Some providers put the actual input only in fragments, then send {}.
     let args = part.input;
-    if (buffer?.json && (args === undefined || (isToolInput(args) && !Object.keys(args).length))) {
+    if (buffer?.json.trim() && (args === undefined || (isToolInput(args) && !Object.keys(args).length))) {
       try { args = JSON.parse(buffer.json); }
-      catch { throw new Error('Invalid tool arguments'); }
+      catch { this.invalid = 'Invalid tool arguments'; return; }
     }
-    if (!isToolInput(args)) throw new Error('Invalid tool arguments');
-    const call = { name, args };
-    this.calls.push(call);
-    return call;
+    if (!isToolInput(args)) { this.invalid = 'Invalid tool arguments'; return; }
+    this.calls.push({ name, args });
   }
 
   finish(reason: string) {
+    // The SDK flags cut-off JSON as invalid before announcing MAX_TOKENS.
+    // Preserve the finish reason and usage but never expose those calls.
     if (reason !== 'STOP') return [];
+    if (this.invalid) throw new Error(this.invalid);
     if (this.inputs.size) throw new Error('Incomplete tool arguments');
     return this.calls;
   }
