@@ -610,6 +610,7 @@ async function handleCloudCodeForwardRequest(
   const signal = responseAbortSignal(res);
   const bodyJson = JSON.stringify(upstreamBody);
   const token = route.apiKey;
+  const refresh = route.refreshToken;
   const { response: upstream, apiKey } = await fetchWithOAuthRetry(token, key => fetch(endpoint, {
     method: 'POST',
     signal,
@@ -619,7 +620,7 @@ async function handleCloudCodeForwardRequest(
       'User-Agent': ANTIGRAVITY_USER_AGENT,
     },
     body: bodyJson,
-  }), route.refreshToken, signal);
+  }), refresh && (async () => route.apiKey === token ? refresh() : route.apiKey), signal);
   if (route.apiKey === token) route.apiKey = apiKey;
 
   if (!upstream.ok) {

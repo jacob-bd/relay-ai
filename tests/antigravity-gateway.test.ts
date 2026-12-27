@@ -813,6 +813,36 @@ describe('cloud-code-gateway', () => {
     } finally { mock.mockRestore(); }
   });
 
+  it('reuses a newer Cloud Code token when a concurrent 401 arrives late', async () => {
+    const route = cloudRoute();
+    route.refreshToken = vi.fn().mockResolvedValueOnce('rotated').mockResolvedValueOnce('again');
+    const handle = await start([route]);
+    const original = globalThis.fetch;
+    const started = Promise.withResolvers<void>();
+    const late = Promise.withResolvers<Response>();
+    const auth: string[] = [];
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).startsWith(handle.url)) return original(url, init);
+      auth.push(new Headers(init?.headers).get('authorization')!);
+      if (auth.length === 1) { started.resolve(); return late.promise; }
+      return auth.length === 2 ? new Response('expired', { status: 401 }) : new Response('ok');
+    });
+    const post = async () => (await postJson(handle, '/v1internal:generateContent', { model: route.catalogId, request: {} })).text();
+    try {
+      const slower = post();
+      await started.promise;
+      expect(await post()).toBe('ok');
+      late.resolve(new Response('expired', { status: 401 }));
+      expect(await slower).toBe('ok');
+      expect(await post()).toBe('ok');
+      expect(route.refreshToken).toHaveBeenCalledOnce();
+      expect(auth).toEqual(['Bearer old-token', 'Bearer old-token', 'Bearer rotated', 'Bearer rotated', 'Bearer rotated']);
+    } finally {
+      late.resolve(new Response('cancelled', { status: 500 }));
+      mock.mockRestore();
+    }
+  });
+
   it('forwards Cloud Code Assist Cloud Code routes without the OpenAI-compatible SDK', async () => {
     vi.mocked(createLanguageModel).mockClear();
     const originalFetch = globalThis.fetch;
