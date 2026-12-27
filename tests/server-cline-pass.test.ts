@@ -8,8 +8,11 @@ import { startServer } from '../src/server/router.js';
 
 it.each(['oauth', 'api'] as const)('uses the ClinePass %s wire credential through the Chat Completions gateway', async authType => {
   const auth: string[] = [];
-  const upstream = createServer((req, res) => {
-    req.resume();
+  const bodies: unknown[] = [];
+  const upstream = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    bodies.push(JSON.parse(raw));
     auth.push(req.headers.authorization ?? '');
     if (authType === 'oauth' && auth.length === 1) {
       res.writeHead(401).end('expired');
@@ -33,11 +36,16 @@ it.each(['oauth', 'api'] as const)('uses the ClinePass %s wire credential throug
   const refresh = vi.spyOn(env, 'forceRefreshProviderCredential').mockResolvedValue('new');
   const server = await startServer({ host: '127.0.0.1', port: 0, serverPassword: null, catalog, apiKey: 'test',
     backends: { zen: { baseUrl: apiBaseUrl }, go: { baseUrl: apiBaseUrl } } });
+  const body = {
+    model: 'example', tool_choice: 'none',
+    tools: [{ type: 'function', function: { name: 'read', parameters: { type: 'object' } } }],
+    messages: [{ role: 'developer', content: 'plain text only' }, { role: 'user', content: 'hi' }],
+  };
   try {
     for (let i = 0; i < 2; i++) {
       const response = await fetch(server.url + '/openai/v1/chat/completions', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'example', messages: [{ role: 'user', content: 'hi' }] }),
+        body: JSON.stringify(body),
       });
       expect(response.status).toBe(200);
       expect((await response.json()).choices[0].message.content).toBe('ok');
@@ -45,6 +53,7 @@ it.each(['oauth', 'api'] as const)('uses the ClinePass %s wire credential throug
     expect(auth).toEqual(authType === 'oauth'
       ? ['Bearer workos:old', 'Bearer workos:new', 'Bearer workos:new'] : ['Bearer old', 'Bearer old']);
     expect(refresh).toHaveBeenCalledTimes(authType === 'oauth' ? 1 : 0);
+    expect(bodies).toEqual(auth.map(() => body));
   } finally {
     refresh.mockRestore();
     await server.close();

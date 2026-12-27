@@ -24,6 +24,7 @@ import { sendJson, readBody, responseAbortSignal } from '../http-utils.js';
 import { ANTHROPIC_SSE_PING, GENERIC_SSE_KEEPALIVE, startPoolSseKeepalive } from '../pool/keepalive.js';
 import { relayAnthropicMessages, routeTokenRefresh } from '../upstream-forward.js';
 import { providerRefreshToken } from '../provider-runtime.js';
+import { formatClineRuntimeCredential, isClinePassOAuth } from '../cline-pass.js';
 import {
   injectClaudeCodeBillingSystemLine,
   injectClaudeIdentity,
@@ -605,9 +606,14 @@ async function handleOpenAIChatCompletions(
       model.headers,
     ) ?? model.headers;
     plog(() => `openai-direct-passthrough → ${completionsUrl} model=${forwardBody.model} stream=${Boolean(body.stream)}`);
+    // Preserve OpenAI-specific fields (including developer and tool_choice)
+    // verbatim while using the same WorkOS bearer as SDK-driven clients.
+    const cline = isClinePassOAuth(model.providerId, model.authType);
     await relayAnthropicMessages(
-      res, completionsUrl, forwardBody, apiKey, Boolean(body.stream), undefined, undefined,
+      res, completionsUrl, forwardBody, apiKey, Boolean(body.stream), undefined,
+      cline ? { bearer: key => formatClineRuntimeCredential(model.providerId, model.authType, key) } : undefined,
       message => plog(message), undefined, upstreamHeaders,
+      cline ? routeTokenRefresh(model, providerRefreshToken(model.providerId, model.authType)) : undefined,
     );
     return;
   }

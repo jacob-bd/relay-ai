@@ -4,15 +4,21 @@ import { sanitizeCredential } from './server/auth.js';
 import { sseChunk } from './proxy-shared.js';
 import { CLAUDE_CODE_USER_AGENT } from './oauth/claude-identity.js';
 
+// Direct Chat Completions routes can require a provider-specific bearer on each attempt.
+type ForwardAuth = 'api' | 'oauth' | { bearer: (key: string) => string };
+
 export function anthropicUpstreamHeaders(
   apiKey: string,
   stream = false,
   inboundBeta?: string,
-  authType?: 'api' | 'oauth',
+  authType?: ForwardAuth,
   claudeCodeSessionId?: string,
   extraHeaders?: Record<string, string>,
 ): Record<string, string> {
   const key = sanitizeCredential(apiKey) ?? apiKey.trim();
+  if (typeof authType === 'object') {
+    return { ...extraHeaders, 'Content-Type': 'application/json', Authorization: 'Bearer ' + authType.bearer(key) };
+  }
   const isOAuth = authType === 'oauth';
   const headers: Record<string, string> = {
     ...extraHeaders,
@@ -109,7 +115,7 @@ export async function relayAnthropicMessages(
   apiKey: string,
   clientWantsStream: boolean,
   inboundBeta?: string,
-  authType?: 'api' | 'oauth',
+  authType?: ForwardAuth,
   log?: (message: string) => void,
   claudeCodeSessionId?: string,
   extraHeaders?: Record<string, string>,
@@ -200,7 +206,7 @@ async function replayWithoutStreaming(
   body: Record<string, unknown>,
   apiKey: string,
   inboundBeta: string | undefined,
-  authType: 'api' | 'oauth' | undefined,
+  authType: ForwardAuth | undefined,
   claudeCodeSessionId: string | undefined,
   extraHeaders: Record<string, string> | undefined,
   signal: AbortSignal,
