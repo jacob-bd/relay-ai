@@ -576,7 +576,7 @@ function createProtocolFallbackMiddleware(
   // Read on every call, not once at creation: the server reuses one wrapped
   // model for its whole lifetime, so the learned order and the failure pause
   // must be checked per request.
-  const attemptOrder = (runPrimary: () => PromiseLike<unknown>, runAlternate: () => PromiseLike<unknown>) => (
+  const attemptOrder = <Primary, Alternate>(runPrimary: Primary, runAlternate: Alternate) => (
     rememberedProtocol(cacheKey) === alternateProtocol
       ? { first: runAlternate, second: runPrimary, firstProtocol: alternateProtocol, secondProtocol: primaryProtocol }
       : { first: runPrimary, second: runAlternate, firstProtocol: primaryProtocol, secondProtocol: alternateProtocol }
@@ -622,17 +622,18 @@ function createProtocolFallbackMiddleware(
         return result;
       }
     },
-    wrapStream: async ({ doStream, params }): Promise<any> => {
+    wrapStream: async ({ doStream, params, model }): Promise<any> => {
       const signal = params.abortSignal;
       signal?.throwIfAborted();
       if (protocolCooldownActive(cacheKey)) return doStream();
-      const { first, second, firstProtocol, secondProtocol } = attemptOrder(
-        doStream,
-        () => alternateModel.doStream(params),
-      );
       type StreamResult = Awaited<ReturnType<typeof alternateModel.doStream>>;
+      const { first, second, firstProtocol, secondProtocol } = attemptOrder(
+        (options: typeof params) => model.doStream(options),
+        (options: typeof params) => alternateModel.doStream(options),
+      );
       let switched = false;
       let cancelled = false;
+      let retry: AbortController | undefined;
       const fallback = async (cause: unknown, empty = false): Promise<StreamResult> => {
         signal?.throwIfAborted();
         const failure = classifyProtocolFailure(cause);
@@ -640,7 +641,10 @@ function createProtocolFallbackMiddleware(
         switched = true;
         note(`${firstProtocol} stream failed (${failure.reason}${failure.status ? `, HTTP ${failure.status}` : ''}); retrying ${secondProtocol}`);
         try {
-          return await second() as StreamResult;
+          // Reader cancellation can arrive while there is no new reader yet.
+          retry = new AbortController();
+          const abortSignal = signal ? AbortSignal.any([signal, retry.signal]) : retry.signal;
+          return await second({ ...params, abortSignal });
         } catch (error) {
           signal?.throwIfAborted();
           if (!cancelled) {
@@ -654,7 +658,7 @@ function createProtocolFallbackMiddleware(
 
       let result: StreamResult;
       try {
-        result = await first() as StreamResult;
+        result = await first(params);
       } catch (error) {
         result = await fallback(error);
       }
@@ -670,6 +674,7 @@ function createProtocolFallbackMiddleware(
       const stop = (reason: unknown) => {
         cancelled = true;
         signal?.removeEventListener('abort', onAbort);
+        retry?.abort(reason);
         void reader.cancel(reason).catch(() => {});
         reader.releaseLock();
       };

@@ -21,7 +21,7 @@ import {
   wrapGoogleThinkingLevelFetch,
 } from '../src/provider-factory.js';
 import { VERTEX_ANTHROPIC_NPM } from '../src/constants.js';
-import { clearRememberedProtocols, protocolCacheKey, protocolCooldownActive } from '../src/gateway-protocol.js';
+import { clearRememberedProtocols, protocolCacheKey, protocolCooldownActive, rememberProtocol } from '../src/gateway-protocol.js';
 
 describe('resolveProviderNpm', () => {
   it('routes the legacy Venice package through openai-compatible', () => {
@@ -618,6 +618,34 @@ describe('dual-protocol cancellation', () => {
     await reader.cancel();
     await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
     expect(protocolCooldownActive(key)).toBe(false);
+  });
+
+  it.each(['openai', 'anthropic'] as const)('aborts a fallback waiting for headers after an empty %s reply', async order => {
+    const empty = order === 'openai'
+      ? 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+      : 'event: message_start\ndata: {"type":"message_start","message":{"id":"a","type":"message","model":"union-alpha","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}\n\n'
+        + 'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":0}}\n\n'
+        + 'event: message_stop\ndata: {"type":"message_stop"}\n\n';
+    const started = Promise.withResolvers<AbortSignal | null | undefined>();
+    const pending = Promise.withResolvers<Response>();
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(empty, { headers }))
+      .mockImplementationOnce(async (_, init) => {
+        started.resolve(init?.signal);
+        return pending.promise;
+      });
+    vi.stubGlobal('fetch', request);
+    rememberProtocol(key, order);
+    const model = await createLanguageModel(spec) as MockLanguageModelV4;
+    const { stream } = await model.doStream({ prompt: [] });
+    const reader = stream.getReader();
+    try {
+      const signal = await started.promise;
+      await reader.cancel();
+      expect(signal?.aborted).toBe(true);
+      expect(protocolCooldownActive(key)).toBe(false);
+    } finally {
+      pending.resolve(new Response('late'));
+    }
   });
 });
 
