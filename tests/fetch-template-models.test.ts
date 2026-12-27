@@ -215,6 +215,16 @@ describe('fetchTemplateModels', () => {
     expect(models[1]?.cost?.output).toBe(4);
   });
 
+  it('treats malformed and zero aliases as unknown in either order', async () => {
+    const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'alias', isFree: true, pricing: { prompt: 'bad', input_per_million: 0, completion: 0 } },
+      { id: 'cache', pricing: { prompt: 0, completion: 0, cache_read: 0, cache_read_input_per_million: 'bad' } },
+    ] }));
+    const { models } = await fetchTemplateModels(openrouter, 'fake');
+    expect(models.map(m => m.freeStatus)).toEqual(['unknown', 'unknown']);
+  });
+
   it('does not let a zero alias conceal a positive price for the same rate', async () => {
     const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
     vi.mocked(fetch).mockResolvedValue(Response.json({ data: [

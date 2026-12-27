@@ -86,8 +86,8 @@ function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedMod
         if (raw === undefined) continue;
         const value = fields === perToken ? perMillion(toNumber(raw)) : toNumber(raw);
         if (value && Number.isFinite(value)) return value;
-        if (value === 0) fallback = 0;
-        else fallback ??= null;
+        if (value !== 0) fallback = null;
+        else if (fallback === undefined) fallback = 0;
       }
     }
     return fallback;
