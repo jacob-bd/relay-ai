@@ -97,6 +97,51 @@ for (const name of ['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 
   });
 }
 
+it.each(['http', 'ws'])('cancels pending Codex collaboration requests on %s disconnect', async protocol => {
+  const nativeBaseUrl = 'http://' + host + ':' + (upstream.address() as { port: number }).port;
+  const capability = 'E'.repeat(43);
+  const handle = await startCodexProxy([{
+    modelId: 'provider__child', npm: '@ai-sdk/openai-compatible', apiKey: 'test',
+    baseURL: nativeBaseUrl + '/v1', upstreamModelId: 'child', providerId: 'provider',
+  }], {
+    requireAuth: false,
+    mixedNative: {
+      nativeModelIds: new Set(['gpt-5.6-luna']), subagentRouteModelId: 'provider__child',
+      capability, nativeBaseUrl, nativePayloadRelayModel: 'gpt-5.6-luna',
+    },
+  });
+  const headers = { authorization: 'Bearer native', 'chatgpt-account-id': 'acct' };
+  const url = protocol + '://' + host + ':' + handle.port + '/_relay-codex/' + capability + '/v1/responses';
+  const body = JSON.stringify({
+    model: 'gpt-5.6-luna', stream: true, client_metadata: { 'x-openai-subagent': true },
+    input: [{ type: 'agent_message', content: [
+      { type: 'input_text', text: 'Message Type: NEW_TASK\nTask name: /root/probe\nSender: /root\nPayload:' },
+      { type: 'encrypted_content', encrypted_content: 'gAAAAA' + 'A'.repeat(40) },
+    ] }],
+  });
+  const abort = new AbortController();
+  const socket = protocol === 'ws' ? new WebSocket(url, { headers }) : undefined;
+  try {
+    if (socket) await once(socket, 'open');
+    const request = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
+    if (socket) socket.send(body);
+    else void fetch(url, { method: 'POST', headers, body, signal: abort.signal }).catch(() => {});
+    const [req, res] = await request;
+    expect(req.url).toBe('/responses');
+    if (socket) res.write('data: ');
+    const closed = once(res, 'close', { signal: AbortSignal.timeout(750) });
+    socket?.close();
+    abort.abort();
+    await closed;
+    expect(res.writableFinished).toBe(false);
+  } finally {
+    abort.abort();
+    socket?.terminate();
+    upstream.closeAllConnections();
+    await handle.close();
+  }
+});
+
 it.each(['close', 'terminate'] as const)('cancels a Codex stream after a WebSocket %s', async action => {
   const { url, headers, body } = targets.get('Codex')!;
   const socket = new WebSocket(url.replace('http:', 'ws:'), { headers });

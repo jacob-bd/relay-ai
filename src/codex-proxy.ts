@@ -748,6 +748,7 @@ async function prepareExternalCodexBody(
     relay: ReturnType<typeof createNativePayloadRelay> | undefined;
     mixedNative: CodexProxyOptions['mixedNative'];
     headers: CodexRequestHeaders;
+    signal: AbortSignal;
   },
 ): Promise<Record<string, unknown>> {
   const externalBody = isCodexSubagentRequest(body, context.headers)
@@ -759,6 +760,7 @@ async function prepareExternalCodexBody(
     {
       relay: context.relay,
       native: {
+        signal: context.signal,
         nativeBaseUrl: context.mixedNative?.nativeBaseUrl ?? 'https://chatgpt.com/backend-api/codex',
         nativeModelId: context.mixedNative?.nativePayloadRelayModel ?? 'gpt-5.5',
         headers: Object.fromEntries(Object.entries(context.headers).flatMap(([key, value]) => [
@@ -1175,6 +1177,7 @@ export async function startCodexProxy(
         try {
           const routedBody = await prepareExternalCodexBody(body, {
             relay: nativePayloadRelay,
+            signal,
             mixedNative,
             headers: req.headers,
           });
@@ -1971,6 +1974,7 @@ export async function startCodexProxy(
           try {
             const routedBody = await prepareExternalCodexBody(continuation.body, {
               relay: nativePayloadRelay,
+              signal: socketAbort.signal,
               mixedNative,
               headers: req.headers,
             });

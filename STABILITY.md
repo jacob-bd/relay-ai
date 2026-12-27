@@ -5,7 +5,7 @@ The branch `codex/stability-20261227` starts at `376a800` on macOS arm64, Node 2
 ## Progress
 
 - The initial typecheck passed. Three tests expected the installed Antigravity IDE to have a profile even in an empty home. Creating an empty temporary `Library/Application Support/Antigravity IDE/User` directory satisfied that fixture. No test or assertion was changed. A full rerun passed typecheck, 3,511 tests with three existing skips (45.60 s), CLI build and Core build. The build reproduced tracked dist exactly.
-- All five audits and seven isolated fixes are integrated. No workers are editing files. Seven groups passed full verification. Group eight covers session setup, WebSocket lifetimes, tool batches and summary safeguards. Gemini, Antigravity and server checks are next, followed by timed performance experiments, cleanup and final reviews.
+- All five audits and seven isolated fixes are integrated. No workers are editing files. Eight groups passed full verification. Group nine covers Gemini and Antigravity output, Codex cancellation and reviewer findings. Server checks, timed performance experiments, cleanup and final reviews follow.
 
 ## Measurement protocol
 
@@ -172,3 +172,4 @@ Rejected so far. Ordinary Claude lock reads are at launch, debug trace writes ar
 - Five red tests caught a phantom message index, leaked markup and recovery of disabled or capped tools. Hold only a possible marker suffix, restore rejected text verbatim, and check the translated tool choice and catalog. 327 tests passed including single-character splits. Typecheck passed.
 - Four tests failed when the start event contradicted the final item or an incomplete call changed replay state. Checked the installed OpenAI SDK event shapes. Custom tools now send unwrapped input on confirmation, and tool search uses client execution. Save late signatures only on confirmation and normalize subagent arguments once. 348 tests and typecheck passed.
 - Group 8 through `2bdedca` passed typecheck, 3,789 tests with three existing skips, both builds and the Core declaration comparison. No external test attempts. Both Antigravity calls hit quota. `group8_review` is the read-only Codex fallback. Gemini tests caught dropped reasoning, empty or duplicated calls, silent interruptions, pool setup returning 200 and duplicate STOP frames. After reproducing those cases, 131 tests and typecheck passed using the shared finish mapping and per-ID input buffers.
+- The group eight reviewer found cancellation stopped at delegated task preparation. HTTP and WebSocket disconnects both left the native request open. The size check waited for EOF past 4 MiB, and a 503 left its body open. Four reproductions failed before the fix. All 97 related tests and typecheck passed afterward.

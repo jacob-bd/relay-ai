@@ -126,6 +126,21 @@ describe('Codex collaboration payload handling', () => {
     expect(request.headers).toEqual(expect.objectContaining({ Accept: 'text/event-stream' }));
   });
 
+  it.each([200, 503])('cancels an unread or oversized native response (status %i)', async status => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(4 * 1024 * 1024 + 1)); },
+      cancel,
+    });
+    const relay = createNativePayloadRelay({ fetchImpl: async () => new Response(body, { status }) });
+    const resolving = relay.resolve(encrypted as never, {
+      nativeBaseUrl: 'http://127.0.0.1', nativeModelId: 'gpt-5.5',
+      headers: { authorization: 'Bearer native', 'chatgpt-account-id': 'acct' },
+    });
+    await expect(resolving).rejects.toThrow(status === 200 ? /size limit/ : /HTTP 503/);
+    expect(cancel).toHaveBeenCalledOnce();
+  }, 1000);
+
   it('keeps payload cache entries separated by native account', async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
       output: [{ type: 'function_call', name: 'relay_external_agent_payload', arguments: JSON.stringify({ payload: 'MARKER' }) }],
