@@ -693,42 +693,46 @@ function trailingPartial(text: string, tag: string): number {
  * from streamed text deltas (e.g. NVidia-hosted Kimi K2.6) and routes them as
  * thought content. Handles `<think>`/`</think>` tags split across chunk boundaries.
  */
-function createThinkFilter(): (chunk: string) => { thought: string; text: string } {
-  let state: 'scanning' | 'inside' | 'passthrough' = 'scanning';
+function createThinkFilter() {
+  let state: 'scanning' | 'inside' | 'separator' | 'passthrough' = 'scanning';
   let partial = '';
-  return function processChunk(chunk: string): { thought: string; text: string } {
+  return (chunk: string, final = false): { thought: string; text: string } => {
     if (state === 'passthrough') return { thought: '', text: chunk };
     let src = partial + chunk;
     partial = '';
     let thought = '';
-    let text = '';
-    while (src.length > 0) {
-      if (state === 'scanning') {
-        const idx = src.indexOf('<think>');
-        if (idx === -1) {
-          const len = trailingPartial(src, '<think>');
-          text += src.slice(0, src.length - len);
-          if (len > 0) { partial = src.slice(src.length - len); } else { state = 'passthrough'; }
-          break;
+    if (state === 'scanning') {
+      // Only an initial tag is reasoning. Code examples later in prose are literal.
+      const head = src.trimStart();
+      if (!head.startsWith('<think>')) {
+        if (!final && '<think>'.startsWith(head)) {
+          partial = src;
+          return { thought, text: '' };
         }
-        text += src.slice(0, idx);
-        src = src.slice(idx + 7);
-        state = 'inside';
-      } else {
-        const idx = src.indexOf('</think>');
-        if (idx === -1) {
-          const len = trailingPartial(src, '</think>');
-          thought += src.slice(0, src.length - len);
-          if (len > 0) partial = src.slice(src.length - len);
-          break;
-        }
-        thought += src.slice(0, idx);
-        src = src.slice(idx + 8);
-        if (src.startsWith('\n')) src = src.slice(1);
         state = 'passthrough';
+        return { thought, text: src };
       }
+      src = head.slice(7);
+      state = 'inside';
     }
-    return { thought, text };
+    if (state === 'inside') {
+      const end = src.indexOf('</think>');
+      if (end < 0) {
+        const split = src.length - (final ? 0 : trailingPartial(src, '</think>'));
+        partial = src.slice(split);
+        return { thought: src.slice(0, split), text: '' };
+      }
+      thought = src.slice(0, end);
+      src = src.slice(end + 8);
+      state = 'separator';
+    }
+    // The optional newline after a closing tag can be in the next delta.
+    if (!final && (!src || src === '\r')) {
+      partial = src;
+      return { thought, text: '' };
+    }
+    state = 'passthrough';
+    return { thought, text: src.replace(/^\r?\n/, '') };
   };
 }
 
@@ -1052,6 +1056,9 @@ async function collectCloudCodeResponse(
       calls.push({ name: p.toolName ?? buf?.name, args: normalizeFunctionCallArgs((p.input ?? {}) as Record<string, unknown>) });
     } else if (p.type === 'finish') { finish = p.finishReason ?? ''; usage = p.totalUsage; }
   }
+  const filtered = createThinkFilter()(text, true);
+  text = filtered.text;
+  reasoning += filtered.thought;
   const parts: any[] = [];
   if (reasoning) parts.push({ text: reasoning, thought: true });
   if (text) parts.push({ text });
@@ -1097,6 +1104,15 @@ async function writeCloudCodeStream(
   let sawToolCall = false;
   let textBuffer = '';
   let bufferingJsonText = false;
+
+  const flushThink = () => {
+    const { thought, text } = thinkFilter('', true);
+    if (thought) {
+      responseReasoning += thought;
+      emitThinkingDelta(res, route, responseId, thought, startSse);
+    }
+    textBuffer += text;
+  };
 
   const flushBufferedText = () => {
     if (!textBuffer) return;
@@ -1191,6 +1207,7 @@ async function writeCloudCodeStream(
         res.write(`data: ${JSON.stringify(chunk)}\n\n`);
       } else if (p.type === 'finish') {
         log(`[gateway] finish: ${p.finishReason ?? 'unknown'}`);
+        flushThink();
         if (textBuffer) {
           const pseudoTool = parsePseudoToolCall(textBuffer, knownToolNames);
           if (pseudoTool) {
@@ -1219,6 +1236,7 @@ async function writeCloudCodeStream(
           log(`[gateway] stream provider error detail: ${formatUpstreamErrorTrace(p.error)}`);
         }
         // Buffered JSON-shaped text is real output — don't lose it to the error.
+        flushThink();
         flushBufferedText();
         emitStreamError(res, route, responseId, message, startSse);
         break;
@@ -1232,6 +1250,7 @@ async function writeCloudCodeStream(
     if (!ctx.pool || !res.headersSent) throw error;
     // The client leaving is not a failure to report, and there is nobody to write to.
     if (!ctx.cancelled?.()) {
+      flushThink();
       flushBufferedText();
       emitStreamError(res, route, responseId, formatUpstreamError((error as { cause?: unknown }).cause ?? error), startSse);
     }
@@ -1293,13 +1312,12 @@ async function handleUnaryRequest(
   });
 
   const parts: any[] = [];
-  const reasoning = reasoningOutputText(result.reasoning);
+  const { thought, text } = createThinkFilter()(result.text ?? '', true);
+  const reasoning = reasoningOutputText(result.reasoning) + thought;
   if (reasoning) {
     parts.push({ text: reasoning, thought: true });
   }
-  if (result.text) {
-    parts.push({ text: result.text });
-  }
+  if (text) parts.push({ text });
   if (result.toolCalls?.length) {
     for (const tc of result.toolCalls) {
       parts.push({

@@ -1019,6 +1019,45 @@ describe('cloud-code-gateway', () => {
     expect(text).not.toContain('functionCall');
   });
 
+  const requestBody = {
+    model: testRoutes[0]!.catalogId,
+    request: { contents: [{ role: 'user', parts: [{ text: 'test' }] }] },
+  };
+
+  async function readCandidates(parts: AsyncIterable<unknown>, request = requestBody.request) {
+    vi.mocked(streamText).mockReturnValueOnce({ stream: parts } as never);
+    const res = await postJson(await start(), '/v1internal:streamGenerateContent?alt=sse', { ...requestBody, request });
+    expect(res.status).toBe(200);
+    return (await res.text()).split('\n').filter(l => l.startsWith('data: '))
+      .map(l => JSON.parse(l.slice(6)).response.candidates[0]);
+  }
+
+  it.each([
+    { deltas: ['<think>why</think>answer'], thought: 'why', text: 'answer' },
+    { deltas: [' \n', '<thi', 'nk>why</th', 'ink>', '\nanswer'], thought: 'why', text: 'answer' },
+    { deltas: ['<think>why</th'], thought: 'why</th', text: '' },
+    { deltas: ['<thi'], thought: '', text: '<thi' },
+    { deltas: ['Use <think>literally</think> here.'], thought: '', text: 'Use <think>literally</think> here.' },
+  ])('keeps inline reasoning separate from the answer across chunks (#%#)', async ({ deltas, thought, text }) => {
+    const candidates = await readCandidates((async function* () {
+      for (const delta of deltas) yield { type: 'text-delta', text: delta };
+      yield { type: 'finish', finishReason: 'stop' };
+    })());
+    const parts = candidates.flatMap(c => c.content?.parts ?? []);
+    expect(parts.filter(p => p.thought).map(p => p.text).join('')).toBe(thought);
+    expect(parts.filter(p => !p.thought).map(p => p.text).join('')).toBe(text);
+  });
+
+  it('applies the same inline reasoning filter to a unary answer', async () => {
+    vi.mocked(generateText).mockResolvedValueOnce({
+      text: '<think>why</think>\nanswer', finishReason: 'stop', toolCalls: [],
+    } as never);
+    const res = await postJson(await start(), '/v1internal:generateContent', requestBody);
+    expect((await res.json()).response.candidates[0].content.parts).toEqual([
+      { text: 'why', thought: true }, { text: 'answer' },
+    ]);
+  });
+
   it('separates streaming reasoning from visible response text', async () => {
     vi.mocked(streamText).mockImplementationOnce(() => ({
       stream: (async function* () {
