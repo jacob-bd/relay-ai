@@ -4,6 +4,7 @@ import { CONFLICTING_ENV_VARS, PARENT_SESSION_ENV_VARS } from './constants.js';
 import { claudeCodeClientModelId, stripOneMContextSuffix } from './context-model-id.js';
 import { resolveContextWindow } from './context-window.js';
 import { oauthCredentialToKeychainJson } from './registry/opencode-auth.js';
+import { copilotPlanTier } from './registry/copilot-models.js';
 import {
   parseStoredOAuthCredential,
   type StoredOAuthCredential,
@@ -572,6 +573,8 @@ async function refreshOAuthKeyringAccount(
         // The refresh result also copies old metadata. Prefer only the fields
         // changed by the concurrent writer, keeping new exchange data elsewhere.
         for (const [key, value] of Object.entries(replacement.providerData)) {
+          if (key === 'copilot' && copilotPlanTier(replacement.providerData) === 'unknown'
+            && copilotPlanTier(result.providerData) !== 'unknown') continue;
           if (!isDeepStrictEqual(value, cred.providerData?.[key])) {
             result.providerData = { ...result.providerData, [key]: value };
           }

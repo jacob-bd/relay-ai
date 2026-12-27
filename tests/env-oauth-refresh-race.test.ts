@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   duringRefresh: undefined as (() => void | Promise<void>) | undefined,
   refreshCalls: [] as Array<{ providerId: string; refresh: string }>,
   refreshError: undefined as Error | undefined,
+  exchangeData: undefined as Record<string, unknown> | undefined,
 }));
 
 vi.mock('@napi-rs/keyring', () => ({
@@ -42,7 +43,9 @@ vi.mock('../src/oauth/refresh.js', async importOriginal => ({
     await state.duringRefresh?.();
     if (state.refreshError) throw state.refreshError;
     const { tokensToStoredCredential } = await import('../src/oauth/types.js');
-    return tokensToStoredCredential({ access_token: 'REFRESHED', refresh_token: 'R-NEXT' }, cred.refresh, undefined, cred.providerData);
+    return tokensToStoredCredential({
+      access_token: 'REFRESHED', refresh_token: 'R-NEXT', providerData: state.exchangeData,
+    }, cred.refresh, undefined, cred.providerData);
   }),
 }));
 
@@ -80,6 +83,7 @@ describe('OAuth refresh across processes', () => {
     state.duringRefresh = undefined;
     state.refreshCalls = [];
     state.refreshError = undefined;
+    state.exchangeData = undefined;
     invalidateKeyringReadCache();
     delete process.env['RELAY_AI_KEY_OPENAI_OAUTH'];
   });
@@ -135,9 +139,23 @@ describe('OAuth refresh across processes', () => {
   it('keeps a newly discovered Copilot plan when rotation carries a stale plan', async () => {
     const account = 'oauth:provider:github-copilot';
     const expired = { ...JSON.parse(cred('A1', 'R1', -1000)), providerData: { copilot: { lookup_status: 'unknown' } } };
-    const paid = { copilot: { is_free_plan: false, lookup_status: 'ok' } };
+    const paid = { copilot: { is_free_plan: false, lookup_status: 'known' } };
+    state.exchangeData = { copilot: { lookup_status: 'unknown' } };
     state.store.set(account, JSON.stringify(expired));
     state.duringRefresh = () => { state.store.set(account, JSON.stringify({ ...expired, providerData: paid })); };
+    expect(await resolveProviderCredential('github-copilot', `keyring:${account}`)).toBe('REFRESHED');
+    expect(JSON.parse(state.store.get(account)!)).toMatchObject({ refresh: 'R-NEXT', providerData: paid });
+  });
+
+  it('keeps the known plan from an exchange when a concurrent lookup was inconclusive', async () => {
+    const account = 'oauth:provider:github-copilot';
+    const expired = cred('A1', 'R1', -1000);
+    const paid = { copilot: { is_free_plan: false, lookup_status: 'known' } };
+    state.exchangeData = paid;
+    state.store.set(account, expired);
+    state.duringRefresh = () => {
+      state.store.set(account, JSON.stringify({ ...JSON.parse(expired), providerData: { copilot: { lookup_status: 'unknown' } } }));
+    };
     expect(await resolveProviderCredential('github-copilot', `keyring:${account}`)).toBe('REFRESHED');
     expect(JSON.parse(state.store.get(account)!)).toMatchObject({ refresh: 'R-NEXT', providerData: paid });
   });
