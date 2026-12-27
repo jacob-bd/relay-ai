@@ -209,7 +209,7 @@ export function recordLaunchSelection(
 const SERVER_PASSWORD_SERVICE = 'relay-ai-server-password';
 const SERVER_PASSWORD_ACCOUNT = 'server-password';
 
-async function getServerPasswordKeyring(): Promise<any | null> {
+async function getServerPasswordKeyring() {
   try {
     const { Entry } = await import('@napi-rs/keyring');
     return new Entry(SERVER_PASSWORD_SERVICE, SERVER_PASSWORD_ACCOUNT);
@@ -218,17 +218,22 @@ async function getServerPasswordKeyring(): Promise<any | null> {
   }
 }
 
+function removePasswordFallback(config: UserPreferences): void {
+  if (!config.server || config.server.savedPassword === undefined) return;
+  delete config.server.savedPassword;
+  if (Object.keys(config.server).length === 0) delete config.server;
+  writeConfig(config);
+}
+
 export async function getSavedServerPassword(): Promise<string | null> {
+  const keyring = await getServerPasswordKeyring();
   const config = readConfig();
   if (config.server?.savedPassword) {
     const pwd = config.server.savedPassword;
-    const keyring = await getServerPasswordKeyring();
     if (keyring) {
       try {
-        await keyring.setPassword(pwd);
-        delete config.server.savedPassword;
-        if (Object.keys(config.server).length === 0) delete config.server;
-        writeConfig(config);
+        keyring.setPassword(pwd);
+        removePasswordFallback(config);
       } catch {
         // Fallback: keep in config.json if keyring fails
       }
@@ -236,10 +241,9 @@ export async function getSavedServerPassword(): Promise<string | null> {
     return pwd;
   }
 
-  const keyring = await getServerPasswordKeyring();
   if (keyring) {
     try {
-      return await keyring.getPassword();
+      return keyring.getPassword();
     } catch {
       return null;
     }
@@ -260,15 +264,18 @@ export async function resolveConfiguredServerPassword(): Promise<string | null> 
 
 export async function setSavedServerPassword(password: string): Promise<void> {
   const keyring = await getServerPasswordKeyring();
+  const config = readConfig();
+  let saved = false;
   if (keyring) {
     try {
-      await keyring.setPassword(password);
-      return;
+      keyring.setPassword(password);
+      saved = true;
     } catch {
-      // Fallback
+      // Fall back to the preferences file below.
     }
   }
-  const config = readConfig();
+  // A stale fallback would overwrite this password on the next read.
+  if (saved) return removePasswordFallback(config);
   config.server = {
     ...(config.server ?? {}),
     savedPassword: password,
@@ -280,16 +287,12 @@ export async function clearSavedServerPassword(): Promise<void> {
   const keyring = await getServerPasswordKeyring();
   if (keyring) {
     try {
-      await keyring.deletePassword();
+      keyring.deletePassword();
     } catch {
       // Ignore
     }
   }
-  const config = readConfig();
-  if (!config.server) return;
-  delete config.server.savedPassword;
-  if (Object.keys(config.server).length === 0) delete config.server;
-  writeConfig(config);
+  removePasswordFallback(readConfig());
 }
 
 export function getServerExposedProviders(): string[] | null {
