@@ -440,6 +440,29 @@ describe('server router', () => {
     expect(upstream.requests[0]?.body).toMatchObject({ model: 'kimi-k3' });
   });
 
+  it('routes overlapping Claude App 1M entries to the advertised endpoint and account', async () => {
+    const upstreams = [await startUpstream({ ok: true }), await startUpstream({ ok: true })];
+    handles.push(...upstreams);
+    const models = ['custom-acme', 'anthropic'].map((providerId, i) => ({
+      ...model(i === 0 ? 'claude-test[1m]' : 'claude-test', 'anthropic', 'zen'),
+      providerId, baseUrl: upstreams[i]!.baseUrl, apiKey: 'fake-' + providerId, contextWindow: 1_000_000,
+    }));
+    const gateway = { maskGatewayIds: true, longContextDisplay: 'single-1m' as const };
+    const server = await startTestServer({ catalog: createGatewayModelCatalog(models, gateway), gateway });
+    const { data } = await (await fetch(server.url + '/anthropic/v1/models')).json() as { data: { id: string }[] };
+    for (const { id } of data) {
+      const response = await fetch(server.url + '/anthropic/v1/messages', {
+        method: 'POST', body: JSON.stringify({ model: id, messages: [{ role: 'user', content: 'hi' }], max_tokens: 16 }),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+    }
+    for (const [i, upstream] of upstreams.entries()) {
+      expect(upstream.requests).toHaveLength(1);
+      expect(upstream.requests[0]).toMatchObject({ authorization: 'Bearer ' + models[i]!.apiKey, body: { model: 'claude-test' } });
+    }
+  });
+
   it('routes a Claude App single-entry 1M discovery id to the bare upstream model', async () => {
     const upstream = await startUpstream({
       id: 'msg-upstream',

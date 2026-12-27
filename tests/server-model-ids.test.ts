@@ -4,6 +4,7 @@ import {
   buildServerSubagentModelRouting,
   createGatewayModelCatalog,
   createModelCatalog,
+  formatGatewayAnthropicModels,
   formatOpenAIModels,
   gatewayModelIdentity,
   openAiExposedId,
@@ -117,6 +118,46 @@ describe('catalog lookup with collisions', () => {
     const options = { maskGatewayIds, longContextDisplay: 'single-1m' as const };
     const one = { ...collidingModels[0]!, contextWindow: 1_000_000 };
     const two = { ...collidingModels[1]!, contextWindow: 1_000_000 };
+
+    it.each([
+      ['claude-test', 'custom-acme', 'claude-test[1m]'],
+      ['claude-test[1m]', 'custom-acme', 'claude-test'],
+      ['claude-test', 'other', 'claude-test'],
+      ['claude-test', 'custom-acme', 'claude-test'],
+    ])('routes listed and parent ids to their own accounts for %s and %s/%s', (nativeId, providerId, id) => {
+      const native = { ...one, providerId: 'anthropic', id: nativeId };
+      const partner = { ...two, providerId, id };
+      for (const models of [[native, partner], [partner, native]]) {
+        const catalog = createGatewayModelCatalog(models, options);
+        const listing = formatGatewayAnthropicModels(models, options).data;
+        const rows = buildDedupedModelRows(models, options);
+        for (const [i, model] of models.entries()) {
+          const routing = buildServerSubagentModelRouting(models, model, options);
+          const listed = listing[i]!.id;
+          expect(catalog.get(listed)).toBe(model);
+          expect(catalog.get(listed.replace(/\[1m\]$/, ''))).toBe(model);
+          expect(routing.parentModelId).toBe(listed);
+          expect(routing.models[i]!.id).toBe(listed);
+          expect(gatewayModelIdentity(model, models, options).publicId).toBe(listed);
+          expect(rows.find(row => row.name === model.name)?.anthropicId).toBe(listed);
+          for (const key of routing.models[i]!.compatibilityIds) expect(catalog.get(key)).toBe(model);
+        }
+      }
+    });
+
+    it('reserves a third account’s literal id even when it resembles a generated alias', () => {
+      const first = { ...one, providerId: 'anthropic', id: 'claude-test' };
+      const second = { ...two, providerId: 'other', id: first.id };
+      const shadow = { ...two, providerId: 'partner', id: 'anthropic-other__claude-test' };
+      const models = [first, second, shadow];
+      const catalog = createGatewayModelCatalog(models, options);
+      expect(catalog.get(shadow.id)).toBe(shadow);
+      const listing = formatGatewayAnthropicModels(models, options).data;
+      for (const [i, model] of models.entries()) {
+        expect(catalog.get(listing[i]!.id)).toBe(model);
+        expect(catalog.get(listing[i]!.id.replace(/\[1m\]$/, ''))).toBe(model);
+      }
+    });
 
     it.each([128_000, 1_000_000])('does not replace the first account at %i tokens', contextWindow => {
       const first = { ...one, contextWindow };

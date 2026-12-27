@@ -188,15 +188,6 @@ export function openAiExposedId(model: ServerModelInfo, collisions: Set<string>)
   return collisions.has(model.id) ? `${gatewayProviderId(model)}/${model.id}` : model.id;
 }
 
-export function exposedGatewayAliasId(model: ServerModelInfo, opts?: GatewayModelOptions): string {
-  const singleOneM = usesSingleOneMEntry(model, opts);
-  const alias = gatewayAliasId(singleOneM
-    ? { ...model, id: stripOneMContextSuffix(model.id) }
-    : model);
-  const exposed = opts?.maskGatewayIds ? maskGatewayModelId(alias) : alias;
-  return singleOneM ? `${stripOneMContextSuffix(exposed)}[1m]` : exposed;
-}
-
 export interface GatewayModelIdentity {
   publicId: string;
   compatibilityIds: string[];
@@ -211,53 +202,52 @@ export function gatewayModelIdentity(
   models: ServerModelInfo[],
   opts?: GatewayModelOptions,
 ): GatewayModelIdentity {
-  return indexedIdentity(model, indexModelIds(models, opts), opts, !models.includes(model));
+  const index = indexGatewayModels(models, opts);
+  // A standalone model may be a preview, not one of the registered objects.
+  return index.identities.get(model) ?? assignIdentity(model, new Map(), index.collisions, opts);
 }
 
-function indexedIdentity(
-  model: ServerModelInfo, { first, collisions }: ReturnType<typeof indexModelIds>,
-  opts?: GatewayModelOptions, standalone = false,
+/** Assign aliases once across all providers, before grouping or sorting the rows. */
+export function indexGatewayModels(models: ServerModelInfo[], opts?: GatewayModelOptions) {
+  const { first, collisions } = indexModelIds(models, opts);
+  const identities = new Map<ServerModelInfo, GatewayModelIdentity>();
+  for (const model of models) {
+    identities.set(model, assignIdentity(model, first, collisions, opts));
+  }
+  return { identities, collisions, byId: first };
+}
+
+function assignIdentity(
+  model: ServerModelInfo, owners: Map<string, ServerModelInfo>, collisions: Set<string>, opts?: GatewayModelOptions,
 ): GatewayModelIdentity {
-  const ids: string[] = [];
-  if (standalone || first.get(model.id) === model) ids.push(model.id);
+  const single = usesSingleOneMEntry(model, opts);
+  const bare = single ? stripOneMContextSuffix(model.id) : model.id;
+  const provider = gatewayProviderId(model);
+  const taken = (id: string) => {
+    const owner = owners.get(id);
+    return owner && owner !== model && (owner.id !== model.id || gatewayProviderId(owner) !== provider);
+  };
 
-  const scopedId = openAiExposedId(model, collisions);
-  if (scopedId !== model.id) ids.push(scopedId);
+  // Claude may drop [1m] on a child request. Both spellings of an advertised
+  // alias must reach the same account, even when a literal id looks like an alias.
+  for (let attempt = 0; ; attempt++) {
+    const slug = attempt < 2 ? provider : provider + '-scope-' + attempt;
+    const raw = aliasModelId(bare, slug, attempt > 0);
+    const exposed = opts?.maskGatewayIds ? maskGatewayModelId(raw) : raw;
+    const publicId = single ? exposed + '[1m]' : exposed;
+    const aliases = single ? [raw, raw + '[1m]', exposed, publicId] : [raw, exposed];
+    if (aliases.some(taken)) continue;
 
-  const publicId = exposedGatewayAliasId(model, opts);
-  if (publicId !== model.id) ids.push(publicId);
-
-  const singleOneM = usesSingleOneMEntry(model, opts);
-  const bare = singleOneM ? stripOneMContextSuffix(model.id) : model.id;
-  if (singleOneM) {
-    const bareModel = { ...model, id: bare };
-    const rawBareAlias = gatewayAliasId(bareModel);
-    const exposedBareAlias = opts?.maskGatewayIds
-      ? maskGatewayModelId(rawBareAlias)
-      : rawBareAlias;
-    ids.push(
-      bare,
-      rawBareAlias,
-      `${rawBareAlias}[1m]`,
-      exposedBareAlias,
-      `${exposedBareAlias}[1m]`,
-    );
+    const ids = new Set([model.id, openAiExposedId(model, collisions), publicId]);
+    if (single) {
+      ids.add(bare);
+      if (owners.get(bare + '[1m]') === model) ids.add(bare + '[1m]');
+    }
+    for (const id of aliases) ids.add(id);
+    const compatibilityIds = [...ids].filter(id => !taken(id));
+    for (const id of compatibilityIds) owners.set(id, model);
+    return { publicId, compatibilityIds };
   }
-
-  if (opts?.maskGatewayIds) {
-    const rawAlias = gatewayAliasId(singleOneM
-      ? { ...model, id: bare }
-      : model);
-    if (rawAlias !== publicId) ids.push(rawAlias);
-  }
-
-  const compatible = new Set(ids);
-  if (singleOneM && !standalone) {
-    // For an unscoped Claude route the raw and exposed aliases can also be bare.
-    if (first.get(bare) !== model) compatible.delete(bare);
-    if (bare.startsWith('claude-') && first.get(bare + '[1m]') !== model) compatible.delete(bare + '[1m]');
-  }
-  return { publicId, compatibilityIds: [...compatible] };
 }
 
 export function buildServerSubagentModelRouting(
@@ -265,12 +255,12 @@ export function buildServerSubagentModelRouting(
   parentModel: ServerModelInfo,
   opts?: GatewayModelOptions,
 ): SubagentModelRouting {
-  const index = indexModelIds(models, opts);
-
+  const { identities, collisions } = indexGatewayModels(models, opts);
+  const parent = identities.get(parentModel) ?? assignIdentity(parentModel, new Map(), collisions, opts);
   return {
-    parentModelId: exposedGatewayAliasId(parentModel, opts),
+    parentModelId: parent.publicId,
     models: models.map(model => {
-      const { publicId, compatibilityIds } = indexedIdentity(model, index, opts);
+      const { publicId, compatibilityIds } = identities.get(model)!;
       return {
         id: publicId,
         compatibilityIds,
@@ -294,9 +284,10 @@ export function gatewayDisplayName(model: ServerModelInfo, opts?: GatewayModelOp
 }
 
 export function formatGatewayAnthropicModels(models: ServerModelInfo[], opts?: GatewayModelOptions) {
+  const { identities } = indexGatewayModels(models, opts);
   return formatAnthropicModelList(
     models.map(model => ({
-      id: exposedGatewayAliasId(model, opts),
+      id: identities.get(model)!.publicId,
       name: gatewayDisplayName(model, opts),
       contextWindow: model.contextWindow,
       supportsOneM: usesSingleOneMEntry(model, opts) ? false : undefined,
@@ -311,14 +302,7 @@ function usesSingleOneMEntry(model: ServerModelInfo, opts?: GatewayModelOptions)
 
 /** Catalog with alias → model lookup for gateway clients (Claude Desktop, Claude Code). */
 export function createGatewayModelCatalog(models: ServerModelInfo[], opts?: GatewayModelOptions): ModelCatalog {
-  const byId = new Map<string, ServerModelInfo>();
-  const index = indexModelIds(models, opts);
-  for (const model of models) {
-    const identity = indexedIdentity(model, index, opts);
-    for (const compatibleId of identity.compatibilityIds) {
-      byId.set(compatibleId, model);
-    }
-  }
+  const { byId } = indexGatewayModels(models, opts);
 
   return {
     get: (id: string) => byId.get(id),
@@ -349,13 +333,14 @@ export function buildDedupedModelRows(
   models: ServerModelInfo[],
   opts?: GatewayModelOptions,
   collisions: Set<string> = openAiIdCollisions(models),
+  identities = indexGatewayModels(models, opts).identities,
 ): ModelCatalogRow[] {
   const seen = new Set<string>();
   const rows: ModelCatalogRow[] = [];
   for (const model of [...models].sort((a, b) => a.name.localeCompare(b.name))) {
     const row: ModelCatalogRow = {
       name: model.name,
-      anthropicId: exposedGatewayAliasId(model, opts),
+      anthropicId: identities.get(model)!.publicId,
       openaiId: openAiExposedId(model, collisions),
     };
     const key = `${row.name}\u0000${row.anthropicId}\u0000${row.openaiId}`;

@@ -5,7 +5,6 @@ import {
   formatGatewayAnthropicModels,
   formatOpenAIModels,
   buildServerSubagentModelRouting,
-  exposedGatewayAliasId,
   gatewayDisplayName,
   supportsDirectOpenAIChatCompletions,
   type GatewayModelOptions,
@@ -178,14 +177,9 @@ async function routeRequest(
       const payload = formatGatewayAnthropicModels(models, options.gateway);
       // The masked-discovery display name appends the provider label; the pool is
       // a product name, so keep it exactly as configured.
-      const poolModel = options.pool
-        ? models.find(model => model.id === poolCatalogId(options))
-        : undefined;
-      if (poolModel && options.pool) {
-        const publicId = exposedGatewayAliasId(poolModel, options.gateway);
-        for (const entry of payload.data) {
-          if (entry.id === publicId) entry.display_name = options.pool.displayName;
-        }
+      if (options.pool) {
+        const poolIndex = models.findIndex(model => model.id === poolCatalogId(options));
+        if (poolIndex >= 0) payload.data[poolIndex]!.display_name = options.pool.displayName;
       }
       sendJson(res, 200, payload);
       return;

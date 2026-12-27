@@ -130,7 +130,7 @@ export interface ProxyRoute {
  * Unique claude-* ids stay bare. Other ids get an 'anthropic-{providerId}__' prefix.
  * Uses stable provider id (slug), not display name — renaming a provider does not break aliases.
  */
-export function aliasModelId(realId: string, providerId: string): string {
+export function aliasModelId(realId: string, providerId: string, forceScoped = false): string {
   const sanitized = providerId.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   // Custom backends and these providers can serve the same claude-* IDs as
   // Anthropic. Scope them so the switcher keeps each account's route and key.
@@ -138,7 +138,7 @@ export function aliasModelId(realId: string, providerId: string): string {
   const isNumberedAccount = providerKind(sanitized) !== sanitized;
   const sharesClaudeIds = sanitized.startsWith('custom-')
     || ['vertex-anthropic', 'aigrow', 'straitly'].includes(sanitized);
-  if (realId.startsWith('claude-') && !sharesClaudeIds && !isNumberedAccount) return realId;
+  if (!forceScoped && realId.startsWith('claude-') && !sharesClaudeIds && !isNumberedAccount) return realId;
   return `anthropic-${sanitized}__${realId}`;
 }
 
