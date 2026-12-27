@@ -430,6 +430,7 @@ export async function forceRefreshProviderCredential(
   providerId: string,
   authRef: string,
   diag?: (msg: string) => void,
+  rejectedToken?: string,
 ): Promise<string | null> {
   const parsed = parseAuthRef(authRef);
   if (!parsed || parsed.kind !== 'keyring') {
@@ -448,7 +449,10 @@ export async function forceRefreshProviderCredential(
   if (oauthProviderId) invalidateKeyringReadCache(parsed.account);
   const raw = await readKeyringAccount(parsed.account, diag);
   if (!raw || !oauthProviderId) return decodeProviderSecret(raw);
-  return refreshOAuthKeyringAccount(parsed.account, oauthProviderId, raw, diag, true);
+  // A different session can finish a rotation before this request's 401 arrives.
+  // Only override the expiry check for the credential the provider rejected.
+  const force = rejectedToken === undefined || parseStoredOAuthCredential(raw)?.access === rejectedToken;
+  return refreshOAuthKeyringAccount(parsed.account, oauthProviderId, raw, diag, force);
 }
 
 /**

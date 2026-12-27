@@ -37,10 +37,31 @@ export class UpstreamUnreachableError extends Error {
   }
 }
 
+type TokenRefresh = (rejectedToken: string) => Promise<string | null>;
+
+/** Publish a rotation before sending the retry. Its headers may be slow or never arrive. */
+export function routeTokenRefresh(
+  route: { apiKey?: string },
+  refresh?: TokenRefresh,
+  publish?: (key: string) => void,
+): TokenRefresh | undefined {
+  if (!refresh) return undefined;
+  return async rejected => {
+    if (route.apiKey && route.apiKey !== rejected) return route.apiKey;
+    const next = await refresh(rejected);
+    if (route.apiKey && route.apiKey !== rejected) return route.apiKey;
+    if (next && next !== rejected) {
+      route.apiKey = next;
+      publish?.(next);
+    }
+    return next;
+  };
+}
+
 export async function fetchWithOAuthRetry<TResponse extends { status: number; body?: ReadableStream | null }>(
   apiKey: string,
   request: (apiKey: string) => Promise<TResponse>,
-  refreshToken?: () => Promise<string | null>,
+  refreshToken?: TokenRefresh,
   signal?: AbortSignal,
 ): Promise<{ response: TResponse; apiKey: string; refreshed: boolean }> {
   signal?.throwIfAborted();
@@ -49,7 +70,7 @@ export async function fetchWithOAuthRetry<TResponse extends { status: number; bo
     return { response, apiKey, refreshed: false };
   }
 
-  const refreshed = signal?.aborted ? null : await refreshToken().catch(() => null);
+  const refreshed = signal?.aborted ? null : await refreshToken(apiKey).catch(() => null);
   // Keep the original error readable unless we are discarding it.
   const retry = refreshed && refreshed !== apiKey;
   if (retry || signal?.aborted) void response.body?.cancel().catch(() => {});
@@ -62,22 +83,20 @@ export async function fetchWithOAuthRetry<TResponse extends { status: number; bo
 /** Adapt the passthrough OAuth retry to SDK fetch, retaining a rotated token across calls. */
 export function createOAuthRetryFetch(
   initialToken: string,
-  refreshToken: () => Promise<string | null>,
+  refreshToken: TokenRefresh,
   onTokenRefreshed?: (token: string) => void,
   fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+  wireToken: (token: string) => string = token => token,
 ): typeof globalThis.fetch {
-  let token = initialToken;
+  const state = { apiKey: initialToken };
+  const refresh = routeTokenRefresh(state, refreshToken, onTokenRefreshed);
   return async (input, init) => {
     const request = new Request(input, init);
-    const result = await fetchWithOAuthRetry(token, nextToken => {
+    const result = await fetchWithOAuthRetry(state.apiKey, nextToken => {
       const headers = new Headers(request.headers);
-      headers.set('Authorization', `Bearer ${nextToken}`);
+      headers.set('Authorization', `Bearer ${wireToken(nextToken)}`);
       return fetchImpl(request.clone(), { headers });
-    }, refreshToken, request.signal);
-    if (result.refreshed) {
-      token = result.apiKey;
-      onTokenRefreshed?.(token);
-    }
+    }, refresh, request.signal);
     return result.response;
   };
 }
@@ -94,7 +113,7 @@ export async function relayAnthropicMessages(
   log?: (message: string) => void,
   claudeCodeSessionId?: string,
   extraHeaders?: Record<string, string>,
-  refreshToken?: () => Promise<string | null>,
+  refreshToken?: TokenRefresh,
   onTokenRefreshed?: (token: string) => void,
   retryEmptyStream = false,
 ): Promise<void> {

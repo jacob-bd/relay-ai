@@ -110,6 +110,16 @@ describe('OAuth refresh across processes', () => {
     expect(state.refreshCalls).toEqual([{ providerId: 'openai-oauth', refresh: 'R2' }]);
   });
 
+  it('does not exchange a new token for a different session’s late 401', async () => {
+    const { providerRefreshToken } = await import('../src/provider-runtime.js');
+    state.store.set(ACCOUNT, cred('A2', 'R2', 3_600_000));
+    const refresh = providerRefreshToken('openai-oauth', 'oauth', AUTH_REF)!;
+    expect(await refresh('A1')).toBe('A2');
+    expect(state.refreshCalls).toEqual([]);
+    expect(await refresh('A2')).toBe('REFRESHED');
+    expect(state.refreshCalls).toEqual([{ providerId: 'openai-oauth', refresh: 'R2' }]);
+  });
+
   it('after an upstream 401, reuses a token another process already replaced', async () => {
     state.store.set(ACCOUNT, cred('A1', 'R1', 3_600_000));
     state.afterFirstRead = { account: ACCOUNT, value: cred('A2', 'R2', 3_600_000) };

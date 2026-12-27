@@ -93,7 +93,7 @@ describe('buildCodexProxyRoutesFromResolved', () => {
       expect(auth).toEqual(['Bearer workos:old', 'Bearer workos:new']);
       expect(refresh).toHaveBeenCalledTimes(explicit ? 1 : 0);
       expect(lookup).toHaveBeenCalledTimes(explicit ? 0 : 1);
-      if (!explicit) expect(lookup).toHaveBeenCalledWith(id, provider.authRef);
+      if (!explicit) expect(lookup).toHaveBeenCalledWith(id, provider.authRef, undefined, 'old');
     } finally {
       lookup.mockRestore();
       vi.unstubAllGlobals();

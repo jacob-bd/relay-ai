@@ -1,3 +1,4 @@
+import { createOAuthRetryFetch } from './upstream-forward.js';
 import { isProviderKind } from './registry/provider-kind.js';
 /** Shared ClinePass endpoint and runtime credential rules. */
 
@@ -42,31 +43,9 @@ export function createClinePassOAuthFetch(
   onTokenRefreshed?: (rawToken: string) => void,
   fetchImpl: typeof globalThis.fetch = globalThis.fetch,
 ): typeof globalThis.fetch {
-  let currentRuntimeCredential = initialRuntimeCredential;
-
-  return async (input, init) => {
-    const request = new Request(input, init);
-    const send = (runtimeCredential: string) => {
-      request.signal.throwIfAborted();
-      const headers = new Headers(request.headers);
-      headers.set('Authorization', `Bearer ${runtimeCredential}`);
-      return fetchImpl(request.clone(), { headers });
-    };
-
-    const response = await send(currentRuntimeCredential);
-    if (response.status !== 401) return response;
-
-    const refreshedRawToken = request.signal.aborted ? null : await refreshToken().catch(() => null);
-    const refreshedRuntimeCredential = refreshedRawToken
-      ? formatClineRuntimeCredential('cline-pass', 'oauth', refreshedRawToken)
-      : null;
-    const retry = refreshedRawToken && refreshedRuntimeCredential && refreshedRuntimeCredential !== currentRuntimeCredential;
-    if (retry || request.signal.aborted) void response.body?.cancel().catch(() => {});
-    request.signal.throwIfAborted();
-    if (!retry) return response;
-
-    currentRuntimeCredential = refreshedRuntimeCredential;
-    onTokenRefreshed?.(refreshedRawToken);
-    return send(currentRuntimeCredential);
-  };
+  return createOAuthRetryFetch(
+    initialRuntimeCredential.replace(/^workos:/i, ''),
+    refreshToken, onTokenRefreshed, fetchImpl,
+    token => formatClineRuntimeCredential('cline-pass', 'oauth', token),
+  );
 }

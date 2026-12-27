@@ -10,7 +10,7 @@ export function providerRefreshToken(
   providerId: string | undefined,
   authType: 'api' | 'oauth' | 'none' | undefined,
   authRef?: string,
-): (() => Promise<string | null>) | undefined {
+): ((rejectedToken?: string) => Promise<string | null>) | undefined {
   if (authType !== 'oauth' || !providerId) return undefined;
-  return () => forceRefreshProviderCredential(providerId, authRef ?? oauthAuthRef(providerId));
+  return rejectedToken => forceRefreshProviderCredential(providerId, authRef ?? oauthAuthRef(providerId), undefined, rejectedToken);
 }

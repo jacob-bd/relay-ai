@@ -53,6 +53,35 @@ describe('anthropicUpstreamHeaders', () => {
 });
 
 describe('fetchWithOAuthRetry', () => {
+  it.each([createOAuthRetryFetch, createClinePassOAuthFetch])('retries late 401s with the new token even while retry headers are pending (#%#)', async create => {
+    const prefix = create === createClinePassOAuthFetch ? 'workos:' : '';
+    const refresh = vi.fn().mockResolvedValueOnce('new').mockResolvedValueOnce('extra');
+    const publish = vi.fn();
+    const auth: string[] = [];
+    const first = Promise.withResolvers<Response>();
+    const retry = Promise.withResolvers<Response>();
+    const pending = Promise.withResolvers<void>();
+    const request = create(prefix + 'old', refresh, publish, async (_, init) => {
+      auth.push(new Headers(init?.headers).get('authorization')!);
+      if (auth.length === 1) return first.promise;
+      if (auth.length === 2) return new Response('expired', { status: 401 });
+      if (auth.length === 3) { pending.resolve(); return retry.promise; }
+      return new Response('ok');
+    });
+    const a = request('http://localhost/');
+    const b = request('http://localhost/');
+    await pending.promise;
+    first.resolve(new Response('expired', { status: 401 }));
+    const response = await a;
+    retry.reject(new Error('socket closed before headers'));
+    await expect(b).rejects.toThrow('socket closed');
+    await request('http://localhost/');
+    expect(response.status).toBe(200);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(publish.mock.calls).toEqual([['new']]);
+    expect(auth).toEqual(['old', 'old', 'new', 'new', 'new'].map(t => 'Bearer ' + prefix + t));
+  });
+
   it.each([createOAuthRetryFetch, createClinePassOAuthFetch])('does not retry if the client leaves during refresh (#%#)', async create => {
     const abort = new AbortController();
     const cancel = vi.fn();
