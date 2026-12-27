@@ -60,3 +60,10 @@ In each of three stress runs, 3,600 short requests used distinct conversation ID
 3. **Performance**. Profile 512-delta output, high concurrency, large requests and CLI imports. Defer changes that do not beat run-to-run noise.
 
 No optimization yet. The next step is independent read-only audit of the same starting sources. Wave 1 covers Codex, Claude/SDK and servers with Antigravity in parallel. Wave 2 covers state and startup. Audit agents share the task branch read-only and have no branches of their own. No fix workers are active.
+
+### Audit log
+
+- Wave 1 active on `codex/stability-20261227` at `c902e10` (read only). `audit_codex`, `audit_claude`, `audit_servers` and an independent Gemini 4 Neon XHigh audit of the original sources.
+- Wave 2 active. `audit_state` and `audit_startup` are reading the same task branch. The first Claude and server reviews are in. A second Gemini 4 Neon XHigh review is challenging the cancellation and stream recovery design before implementation. A separate clean worktree on `codex/stability-catalog-20261227` is prepared for the isolated discovery fix.
+- `audit_servers` is now the catalog worker, isolated on `codex/stability-catalog-20261227`. The conflicting chunked and length headers yield `UND_ERR_RES_CONTENT_LENGTH_MISMATCH` on a two-byte local response. The worker owns only the transparent proxy model-list fetch and its tests.
+- The original outbound sandbox caught a Codex test attempting an external connection. It was blocked. Four test routes now use the existing fake Anthropic gateway, including the 6 MiB and over-limit frame fixtures. The fallback and no-auth tests require the right model and a deterministic upstream 429. An abort can no longer pass as success. All 67 Codex proxy tests passed under the extra loopback-only Node guard.
