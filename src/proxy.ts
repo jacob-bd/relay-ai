@@ -544,7 +544,7 @@ export function startProxyCatalog(
           if (clientWantsStream) {
             await streamCloudCodeToAnthropic(res, upstream, route.realModelId, signal, plog);
           } else {
-            const response = await collectCloudCodeToAnthropic(upstream, route.realModelId, plog);
+            const response = await collectCloudCodeToAnthropic(upstream, route.realModelId, plog, signal);
             sendJson(res, 200, response);
           }
         } catch (err) {

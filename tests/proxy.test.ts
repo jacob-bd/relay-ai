@@ -235,6 +235,36 @@ describe('cloud-code handler 401 retry', () => {
     expect(reply.body).not.toContain('tool_use');
   });
 
+  it.each([true, false])('does not release Cloud Code tools after a failed finish (stream=%s)', async stream => {
+    for (const finishReason of [true, 'MALFORMED_FUNCTION_CALL', 'MAX_TOKENS']) {
+      const end = JSON.stringify({ response: { candidates: [{ finishReason }] } });
+      const reply = await cloudReply(new Response(incomplete + 'data: ' + end + '\n\n'), stream);
+      if (stream) expect(reply.body.match(/^event: error$/gm)).toHaveLength(1);
+      else expect(reply.status).toBe(502);
+      expect(reply.body).not.toMatch(/tool_use|message_stop/);
+    }
+    const text = 'data: {"response":{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"MAX_TOKENS"}]}}';
+    expect((await cloudReply(new Response(text), stream)).body).toContain('"stop_reason":"max_tokens"');
+  });
+
+  it('returns a collected response at STOP without waiting for upstream EOF', async () => {
+    const cancel = vi.fn();
+    let timer: ReturnType<typeof setTimeout>;
+    const upstream = new ReadableStream({
+      start(c) {
+        c.enqueue(Buffer.from(incomplete + 'data: {"response":{"candidates":[{"finishReason":"STOP"}]}}\n\n'));
+        timer = setTimeout(() => c.error(new Error('waited for EOF')), 500);
+      },
+      cancel,
+    });
+    try {
+      const reply = await cloudReply(new Response(upstream), false);
+      expect(reply.status).toBe(200);
+      expect(JSON.parse(reply.body).stop_reason).toBe('tool_use');
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally { clearTimeout(timer!); }
+  });
+
   it('reads the final Cloud Code event without a trailing newline', async () => {
     const reply = await cloudReply(new Response('data:{"response":{"candidates":[{"content":{"parts":[{"text":"complete"}]},"finishReason":"STOP"}]}}'));
     expect(reply.body).toContain('complete');
