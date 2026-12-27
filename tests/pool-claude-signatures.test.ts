@@ -5,7 +5,8 @@ vi.mock('../src/provider-runtime.js', () => ({ providerRefreshToken: () => undef
 import * as sdk from '../src/pool/sdk-route.js';
 import { prepareClaudePoolRoutes } from '../src/pool/claude-prepare.js';
 import { serveClaudePool } from '../src/pool/claude-runtime.js';
-import { ClaudePoolSignatures } from '../src/pool/claude-signatures.js';
+import { ClaudePoolSignatures, claudePoolSignatures, trackClaudePoolSignatures } from '../src/pool/claude-signatures.js';
+import { writeAnthropicStream } from '../src/sdk-adapter.js';
 import { poolEndpointRevision } from '../src/pool/capabilities.js';
 import type { LocalProvider } from '../src/types.js';
 import type { PoolHealthStore } from '../src/pool/health.js';
@@ -58,6 +59,20 @@ async function prepare(p: LocalProvider, blocks: Array<Record<string, unknown>>)
   } finally { spy.mockRestore(); }
 }
 describe('Claude pool signature provenance', () => {
+  it('does not allocate a pool signature for an invalid batch', async () => {
+    const tool = vi.spyOn(claudePoolSignatures, 'tool');
+    try {
+      async function* events() {
+        yield { type: 'tool-call', toolCallId: 'a', toolName: 'Read', input: {}, providerMetadata: { google: { thoughtSignature: 'INVALID' } } };
+        yield { type: 'tool-call', toolCallId: 'b', toolName: 'Write', input: {}, invalid: true };
+        yield { type: 'finish', finishReason: 'tool-calls' };
+      }
+      const chunks: string[] = [];
+      await writeAnthropicStream(trackClaudePoolSignatures(events(), () => 'owner'), 'm', c => chunks.push(c));
+      expect(chunks.join('')).toContain('event: error');
+      expect(tool).not.toHaveBeenCalled();
+    } finally { tool.mockRestore(); }
+  });
   it.each(['start', 'call'] as const)('pairs start and final ids when the signature arrives at %s', async signedAt => {
     for (const stream of [true, false]) {
       const owner = account('paired');

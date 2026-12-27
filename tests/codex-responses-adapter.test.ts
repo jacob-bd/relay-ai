@@ -1147,6 +1147,20 @@ describe('writeResponsesStream', () => {
     expect(toolCall.call_id.length).toBeLessThanOrEqual(64);
   });
 
+  it('retains a signature first supplied by a repeated tool start', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const { splitToolUseId } = await import('../src/proxy-shared.js');
+    const start = { type: 'tool-input-start', id: 'sig-repeat', toolName: 'Read' };
+    async function* stream() {
+      yield start;
+      yield { ...start, providerMetadata: { google: { thoughtSignature: 'REPEAT' } } };
+      yield { type: 'tool-call', toolCallId: start.id, toolName: start.toolName, input: {} };
+      yield { type: 'finish', finishReason: 'tool-calls' };
+    }
+    await writeResponsesStream(stream(), 'm', () => {});
+    expect(splitToolUseId(start.id).thoughtSignature).toBe('REPEAT');
+  });
+
   it('keeps late provider signatures only for confirmed calls', async () => {
     const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
     const { splitToolUseId } = await import('../src/proxy-shared.js');
@@ -1488,6 +1502,26 @@ describe('Responses incomplete finishes', () => {
 });
 
 describe('generateResponsesResponse', () => {
+  it.each([
+    { toolCallId: 'signed-1' }, { toolCallId: '  ' }, { toolCallId: undefined },
+    { toolCallId: 'bad', invalid: true },
+  ])('validates the entire collected batch before retaining signatures (%j)', async extra => {
+    vi.resetModules();
+    const toolCalls = [
+      { toolCallId: 'signed-1', toolName: 'Read', input: {}, providerMetadata: { google: { thoughtSignature: 'DO_NOT_CACHE' } } },
+      { toolName: 'Write', input: {}, ...extra },
+    ];
+    vi.doMock('ai', () => ({
+      generateText: async () => ({ toolCalls, finishReason: 'tool-calls' }),
+      streamText: vi.fn(), tool: (spec: unknown) => spec, jsonSchema: (schema: unknown) => schema,
+    }));
+    try {
+      const { generateResponsesResponse } = await import('../src/codex-responses-adapter.js');
+      const { splitToolUseId } = await import('../src/proxy-shared.js');
+      await expect(generateResponsesResponse({} as never, { messages: [] }, 'm')).rejects.toThrow(/invalid tool/i);
+      expect(splitToolUseId('signed-1').thoughtSignature).toBeUndefined();
+    } finally { vi.doUnmock('ai'); vi.resetModules(); }
+  });
   it('rejects an invalid nonstreaming tool even with parseable input', async () => {
     const { generateResponsesResponse } = await import('../src/codex-responses-adapter.js');
     const model = new MockLanguageModelV4({ doGenerate: {

@@ -61,7 +61,7 @@ export async function* trackClaudePoolSignatures(
       starts.delete(part.toolCallId ?? '');
       yield {
         ...event, providerMetadata: undefined,
-        ...(sig ? { toolInputId: part.toolCallId, toolCallId: claudePoolSignatures.tool(owner, sig) } : {}),
+        ...(sig ? { getToolUseId: () => claudePoolSignatures.tool(owner, sig) } : {}),
       };
     } else if (part.type === 'reasoning-end' && owner && signature) {
       claudePoolSignatures.thinking(owner, signature);

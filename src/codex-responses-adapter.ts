@@ -1356,6 +1356,7 @@ export async function writeResponsesStream(
         const existing = id ? toolStatesById.get(id) : undefined;
         if (existing) {
           if (part.toolName && part.toolName !== existing.name) invalidTool = true;
+          existing.signature ??= sig;
           currentToolState = existing;
         } else {
           createToolState(id, part.toolName, sig);
@@ -1714,19 +1715,24 @@ export async function generateResponsesResponse(
     });
   }
 
-  for (const tc of incompleteReason ? [] : r.toolCalls) {
-    if (tc.invalid || !tc.toolName?.trim() || !isToolInput(tc.input)) throw new Error('Invalid tool call');
-    const encodedId = encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc as FullStreamPart), false);
-    const argsStr = JSON.stringify(tc.input ?? {});
+  const calls = incompleteReason ? [] : r.toolCalls;
+  const seen = new Set<string>();
+  for (const tc of calls) {
+    if (tc.invalid || !tc.toolCallId?.trim() || seen.has(tc.toolCallId) || !tc.toolName?.trim() || !isToolInput(tc.input)) {
+      throw new Error('Invalid tool call');
+    }
+    seen.add(tc.toolCallId);
     const kind = resolveOutputKind(tc.toolName, toolContext);
     output.push(buildToolItem(
       kind,
       tc.toolName,
-      encodedId,
+      tc.toolCallId,
       toolItemId(kind, tc.toolCallId),
-      argsStr,
+      JSON.stringify(tc.input),
     ));
   }
+  // Codex keeps the raw id. Only remember signatures for an entirely valid batch.
+  for (const tc of calls) encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc as FullStreamPart), false);
 
   if (output.length === 0 && !incompleteReason) {
     output.push({ id: newItemId('msg'), type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: '(conversation context was too large to summarize)' }] });

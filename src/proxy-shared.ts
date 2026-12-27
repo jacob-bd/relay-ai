@@ -7,8 +7,8 @@ export type FullStreamPart = {
   delta?: string;
   toolName?: string;
   toolCallId?: string;
-  /** Pool calls retain the upstream id for pairing when the public id is opaque. */
-  toolInputId?: string;
+  /** Allocate an opaque pool id only after the entire tool batch is validated. */
+  getToolUseId?: () => string;
   input?: unknown;
   invalid?: boolean;
   finishReason?: string;

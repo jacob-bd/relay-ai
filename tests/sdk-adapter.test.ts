@@ -849,6 +849,27 @@ describe('writeAnthropicStream', () => {
     expect(errorEvent.data.error).toEqual({ type: 'api_error', message: 'Something went wrong' });
   });
 
+  it('preserves signed tool starts when the provider repeats a start without metadata', async () => {
+    const start = { type: 'tool-input-start', id: 'repeat', toolName: 'Read' };
+    const { events } = await collect([
+      { ...start, providerMetadata: { google: { thoughtSignature: 'SIG9' } } }, start,
+      { type: 'tool-call', toolCallId: 'repeat', toolName: 'Read', input: {} },
+      { type: 'finish', finishReason: 'tool-calls' },
+    ]);
+    expect(events.find(e => e.event === 'content_block_start')?.data.content_block.id).toBe('repeat__ts__U0lHOQ');
+  });
+
+  it('rejects conflicting tool names for the same start id', async () => {
+    const { events } = await collect([
+      { type: 'tool-input-start', id: 'conflict', toolName: 'Read' },
+      { type: 'tool-input-start', id: 'conflict', toolName: 'Write' },
+      { type: 'tool-call', toolCallId: 'conflict', toolName: 'Write', input: {} },
+      { type: 'finish', finishReason: 'tool-calls' },
+    ]);
+    expect(events.at(-1)?.event).toBe('error');
+    expect(events.some(e => e.data.content_block?.type === 'tool_use')).toBe(false);
+  });
+
   it('encodes thought_signature into the tool_use id and reports tool_use stop', async () => {
     const { events } = await collect([
       { type: 'start' },

@@ -414,16 +414,15 @@ function deferredToolUse(
   start?: FullStreamPart,
 ) {
   const { toolName: name, toolCallId: id, input } = part;
-  const inputId = part.toolInputId ?? id;
-  if (part.invalid || !id?.trim() || !inputId || seen.has(inputId) || !name?.trim() || !isToolInput(input)
+  if (part.invalid || !id?.trim() || seen.has(id) || !name?.trim() || !isToolInput(input)
     || (start?.toolName && start.toolName !== name)) throw new Error('Invalid tool call');
-  seen.add(inputId);
+  seen.add(id);
   const agent = routing && name === 'Agent' ? normalizeClaudeAgentInput(input, routing) : undefined;
   const signature = (start && grabRoundTripSignature(start)) ?? grabRoundTripSignature(part);
   return () => {
     const args = agent && routing ? registerClaudeAgentInput(agent, routing).input : input;
     if (agent) logSubagentDecision(log, agent.decision);
-    return { type: 'tool_use', id: encodeToolUseId(id, signature), name, input: stripNullInputs(args) };
+    return { type: 'tool_use', id: part.getToolUseId?.() ?? encodeToolUseId(id, signature), name, input: stripNullInputs(args) };
   };
 }
 
@@ -519,14 +518,21 @@ export async function writeAnthropicStream(
   let incomplete = false;
   for await (const part of fullStream) {
     switch (part.type) {
-      case 'tool-input-start':
-        pendingToolStarts.set(part.id ?? '', part);
+      case 'tool-input-start': {
+        const id = part.id ?? part.toolCallId ?? '';
+        const previous = pendingToolStarts.get(id);
+        if (previous?.toolName && part.toolName && previous.toolName !== part.toolName) return fail('Invalid tool call');
+        pendingToolStarts.set(id, previous ? {
+          ...part, toolName: previous.toolName || part.toolName,
+          providerMetadata: grabRoundTripSignature(previous) ? previous.providerMetadata : part.providerMetadata,
+        } : part);
         break;
+      }
       case 'tool-input-delta':
       case 'tool-input-end':
         break;
       case 'tool-call': {
-        const inputId = part.toolInputId ?? part.toolCallId ?? '';
+        const inputId = part.toolCallId ?? '';
         try {
           pending.push(deferredToolUse(part, seen, subagentRouting, log, pendingToolStarts.get(inputId)));
         } catch (error) {
