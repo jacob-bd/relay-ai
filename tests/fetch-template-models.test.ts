@@ -185,6 +185,42 @@ describe('fetchTemplateModels', () => {
     });
   });
 
+  it.each([null, '', '  ', false, [], 'bad', -1])('does not turn an invalid price %j into free access', async price => {
+    const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'invalid', pricing: { prompt: '0', completion: price } },
+      { id: 'explicit-zero', pricing: { prompt: '0', completion: '0' } },
+      { id: 'alternate', pricing: { prompt: price, input_per_million: '5', completion: '0' } },
+    ] }));
+    const { models } = await fetchTemplateModels(openrouter, 'fake');
+    expect(models[0]?.cost).toBeUndefined();
+    expect(models[0]?.freeStatus).toBe('unknown');
+    expect(models[1]?.freeStatus).toBe('verified_free');
+    expect(models[2]?.cost).toEqual({ input: 5, output: 0 });
+  });
+
+  it('keeps neighboring paid models when malformed entries occur in a model list', async () => {
+    const groq = PROVIDER_TEMPLATES.find(t => t.id === 'groq')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      null, { id: 1 }, { id: 'valid', name: 123, pricing: { prompt: '0.000001', completion: '0.000002' } },
+    ] }));
+    const result = await fetchTemplateModels(groq, 'fake');
+    expect(result.error).toBeUndefined();
+    expect(result.models).toMatchObject([{ id: 'valid', name: 'valid', cost: { input: 1, output: 2 } }]);
+  });
+
+  it('ignores a malformed Cloudflare price without changing its free-access rules', async () => {
+    const cloudflare = PROVIDER_TEMPLATES.find(t => t.id === 'cloudflare')!;
+    const properties = [{ property_id: 'price', value: [{ unit: 'input', price: null }, { unit: 'output', price: '0' }] }];
+    vi.mocked(fetch).mockResolvedValue(Response.json({ result: [
+      { id: '@cf/test/glm-model', properties }, { id: '@cf/test/standard', properties },
+    ] }));
+    const { models } = await fetchTemplateModels(cloudflare, 'fake', 'https://example.invalid/v1');
+    expect(models[0]?.freeStatus).toBe('unknown');
+    expect(models[1]?.freeStatus).toBe('free_provider');
+    expect(models[1]?.cost).toBeUndefined();
+  });
+
   it('parses Cloudflare Workers AI result array and properties correctly', async () => {
     const cloudflare = PROVIDER_TEMPLATES.find(t => t.id === 'cloudflare')!;
     vi.mocked(fetch).mockResolvedValue({

@@ -61,10 +61,10 @@ function modelsUrl(baseUrl: string, template: ProviderTemplate): string {
   return `${trimmed}/v1/models`;
 }
 
-function toNumber(value: string | number | undefined): number | undefined {
-  if (value === undefined) return undefined;
+function toNumber(value: unknown): number | undefined {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return undefined;
   const num = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(num) ? num : undefined;
+  return Number.isFinite(num) && num >= 0 ? num : undefined;
 }
 
 function perMillion(value: number | undefined): number | undefined {
@@ -75,29 +75,23 @@ function perMillion(value: number | undefined): number | undefined {
 function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedModel['cost'] | undefined {
   if (!pricing) return undefined;
 
-  const inputPerToken =
-    toNumber(pricing.prompt) ??
-    toNumber(pricing.input) ??
-    toNumber(pricing.input_cost_per_token) ??
-    toNumber(pricing.inputCostPerToken);
-  const outputPerToken =
-    toNumber(pricing.completion) ??
-    toNumber(pricing.output) ??
-    toNumber(pricing.output_cost_per_token) ??
-    toNumber(pricing.outputCostPerToken);
-
-  const inputPerMillion =
-    toNumber(pricing.input_per_1m_tokens) ??
-    toNumber(pricing.input_per_million) ??
-    toNumber(pricing.inputPer1MTokens);
-  const outputPerMillion =
-    toNumber(pricing.output_per_1m_tokens) ??
-    toNumber(pricing.output_per_million) ??
-    toNumber(pricing.outputPer1MTokens);
-
-  const input = perMillion(inputPerToken) ?? inputPerMillion;
-  const output = perMillion(outputPerToken) ?? outputPerMillion;
-  if (input === undefined && output === undefined) return undefined;
+  // Try all aliases in provider order. An omitted side can default to zero,
+  // but an explicitly malformed price cannot establish free access.
+  const price = (perToken: unknown[], perMillionFields: unknown[]) => {
+    const value = perMillion(perToken.map(toNumber).find(n => n !== undefined))
+      ?? perMillionFields.map(toNumber).find(n => n !== undefined);
+    if (value !== undefined && Number.isFinite(value)) return value;
+    return perToken.some(n => n !== undefined) || perMillionFields.some(n => n !== undefined) ? null : undefined;
+  };
+  const input = price(
+    [pricing.prompt, pricing.input, pricing.input_cost_per_token, pricing.inputCostPerToken],
+    [pricing.input_per_1m_tokens, pricing.input_per_million, pricing.inputPer1MTokens],
+  );
+  const output = price(
+    [pricing.completion, pricing.output, pricing.output_cost_per_token, pricing.outputCostPerToken],
+    [pricing.output_per_1m_tokens, pricing.output_per_million, pricing.outputPer1MTokens],
+  );
+  if (input === null || output === null || (input === undefined && output === undefined)) return undefined;
 
   const cost: CachedModel['cost'] = {
     input: input ?? 0,
@@ -122,8 +116,11 @@ function parseCloudflarePricing(priceValue: unknown): CachedModel['cost'] | unde
     if (typeof item !== 'object' || !item) continue;
     const row = item as Record<string, unknown>;
     const unit = String(row.unit || '').toLowerCase();
-    const price = Number(row.price);
-    if (!Number.isFinite(price)) continue;
+    const price = toNumber(row.price);
+    if (price === undefined) {
+      if (unit.includes('input') || unit.includes('output')) return undefined;
+      continue;
+    }
     if (unit.includes('input')) input = price;
     else if (unit.includes('output')) output = price;
   }
@@ -140,12 +137,15 @@ const LEGACY_NON_TOOL_MODELS = new Set([
 ]);
 
 function parseModelList(body: OpenAiModelListResponse, npm: string): CachedModel[] {
-  const rows = body.data ?? body.models ?? body.result ?? [];
+  const rows = body?.data ?? body?.models ?? body?.result;
+  if (!Array.isArray(rows)) return [];
   const format = modelFormatForNpm(npm);
   const models: CachedModel[] = [];
 
   for (const row of rows) {
-    const rawId = (row.name?.startsWith('@cf/') || row.name?.startsWith('@hf/') ? row.name : row.id)?.trim();
+    const name = typeof row?.name === 'string' ? row.name : undefined;
+    const idField = name?.startsWith('@cf/') || name?.startsWith('@hf/') ? name : row?.id;
+    const rawId = typeof idField === 'string' ? idField.trim() : '';
     if (!rawId) continue;
 
     let contextWindowFromProps: number | undefined;
@@ -154,9 +154,9 @@ function parseModelList(body: OpenAiModelListResponse, npm: string): CachedModel
     if (Array.isArray(row.properties)) {
       if (LEGACY_NON_TOOL_MODELS.has(rawId)) continue;
 
-      const cwProp = row.properties.find(p => p.property_id === 'context_window');
+      const cwProp = row.properties.find(p => p?.property_id === 'context_window');
       if (cwProp?.value) contextWindowFromProps = toNumber(cwProp.value as string | number);
-      const priceProp = row.properties.find(p => p.property_id === 'price');
+      const priceProp = row.properties.find(p => p?.property_id === 'price');
       const isRestrictedPaidPlan = rawId.includes('/glm-') || rawId.includes('/kimi-');
       if (isRestrictedPaidPlan) {
         costFromProps = parseCloudflarePricing(priceProp?.value);
@@ -187,7 +187,7 @@ function parseModelList(body: OpenAiModelListResponse, npm: string): CachedModel
     const contextWindow = reportedWindow ?? resolveContextWindow(id);
     models.push({
       id,
-      name: normalizeGoogleDisplayName(row.name, id),
+      name: normalizeGoogleDisplayName(name, id),
       upstreamModelId,
       family,
       brand: deriveBrand(family),
@@ -343,7 +343,7 @@ export async function fetchTemplateModels(
       // The catalog also contains models served only via Responses or Messages.
       const chat = '/v1/chat/completions';
       const data = json.data
-        ?.filter(row => Array.isArray(row.supported_endpoints) && row.supported_endpoints.includes(chat))
+        ?.filter(row => Array.isArray(row?.supported_endpoints) && row.supported_endpoints.includes(chat))
         .map(row => ({
           ...row,
           supported_parameters: Array.isArray(row.supported_parameters)
