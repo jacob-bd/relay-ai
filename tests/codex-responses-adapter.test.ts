@@ -1021,6 +1021,28 @@ describe('writeResponsesStream', () => {
     expect(completed.output.some((item: { type: string }) => item.type === 'message')).toBe(false);
   });
 
+  it('routes recovered DSML through the same namespace and custom tool mapping as structured calls', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() {
+      yield { type: 'text-delta', text: 'plan\n<｜DSML｜tool_calls>'
+        + '<｜DSML｜invoke name="mcp__server__read"></｜DSML｜invoke>'
+        + '<｜DSML｜invoke name="exec"><｜DSML｜parameter name="input" string="true">code</｜DSML｜parameter></｜DSML｜invoke>'
+        + '</｜DSML｜tool_calls>' };
+      yield { type: 'finish', finishReason: 'stop' };
+    }
+    await writeResponsesStream(stream(), 'm', chunk => chunks.push(chunk), undefined, undefined, { toolContext: {
+      namespaceByFlatName: new Map([['mcp__server__read', { namespace: 'mcp__server', name: 'read' }]]),
+      customToolNames: new Set(['exec']),
+    } });
+    const events = parseSseEvents(chunks.join(''));
+    expect(events.at(-1)?.data.response.output).toMatchObject([
+      { type: 'message', content: [{ text: 'plan' }] },
+      { type: 'function_call', id: expect.stringMatching(/^fc_/), namespace: 'mcp__server', name: 'read' },
+      { type: 'custom_tool_call', id: expect.stringMatching(/^ctc_/), input: 'code' },
+    ]);
+  });
+
   it('keeps streaming Responses item id and call_id native-safe when provider signatures exist', async () => {
     const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
     const chunks: string[] = [];

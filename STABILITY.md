@@ -5,7 +5,7 @@ The branch `codex/stability-20261227` starts at `376a800` on macOS arm64, Node 2
 ## Progress
 
 - The initial typecheck passed. Three tests expected the installed Antigravity IDE to have a profile even in an empty home. Creating an empty temporary `Library/Application Support/Antigravity IDE/User` directory satisfied that fixture. No test or assertion was changed. A full rerun passed typecheck, 3,511 tests with three existing skips (45.60 s), CLI build and Core build. The build reproduced tracked dist exactly.
-- All five audits and seven isolated fixes are integrated. No workers are editing files. The next group addresses truncated replies and pool streams. Performance experiments follow the stability work.
+- All five audits and seven isolated fixes are integrated. No workers are editing files. Six groups passed full verification. Group seven covers incomplete streams, tool calls and summaries. Next are Codex transport lifetimes, Gemini and Antigravity, then timed experiments and cleanup.
 
 ## Measurement protocol
 
@@ -157,3 +157,4 @@ Rejected so far. Ordinary Claude lock reads are at launch, debug trace writes ar
 - Eight red tests. The installed SDK synthesizes other without a raw reason at premature EOF. Claude, Chat Completions, Codex and the two collectors now distinguish that from a provider-specific reason. Codex no longer releases tool completions on an interrupted response or discards earlier text blocks. Removed one duplicate streaming collector. 210 adapter tests and typecheck passed.
 - The SDK returned invalid:true with a parsed object for an undeclared tool. Cloud Code also accepted missing names, arrays and truncated strings with STOP. Three regressions reproduced and 201 focused tests plus typecheck passed. Omitted arguments still map to an empty object for Cloud Code calls with no inputs.
 - Eight failures demonstrated duplicate starts, orphan and late deltas corrupting arguments, malformed calls released after a valid sibling, missing names, an invalid unary tool and output order mismatches. Codex uses the complete input when available, still accepts valid delta-only calls, validates the batch, and orders output by streamed index. 307 tests passed.
+- The recovered DSML test failed on namespaced and custom calls. Reused the structured call path, preserving the original parser and leading prose while removing separate completion code. All 221 related tests passed.

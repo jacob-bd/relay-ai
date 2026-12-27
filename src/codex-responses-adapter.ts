@@ -1463,86 +1463,35 @@ export async function writeResponsesStream(
 
   // Codex can execute the first output_item.done immediately. Validate the
   // whole batch before emitting any completion, even for delta-only providers.
-  if (!incompleteReason && (invalidTool || !toolStates.every(hasCompleteInput))) {
+  const dsml = loopDetected || incompleteReason || toolStates.length ? null : parseDsmlToolCalls(textFull);
+  if (!incompleteReason && (invalidTool || !toolStates.every(hasCompleteInput) || dsml?.calls.some(call => !call.name.trim()))) {
     return fail(new Error('Invalid or incomplete tool call'));
   }
-  const dsml = loopDetected || incompleteReason || toolStates.length ? null : parseDsmlToolCalls(textFull);
 
-  if (dsml) {
-    // The client already streamed the raw DSML markup live as ordinary text-delta events
-    // (we don't know it's a tool-call block until the closing tag arrives) - but the
-    // *final* output is what Codex actually acts on, so replace the garbled text item
-    // with the real function calls the model intended, matching a normal tool-call turn.
-    if (dsml.leadingText && textItemId) {
-      emit('response.output_text.done', {
-        type: 'response.output_text.done',
-        item_id: textItemId,
-        output_index: textOutputIndex,
-        content_index: 0,
-        text: dsml.leadingText,
-      });
-      emit('response.content_part.done', {
-        type: 'response.content_part.done',
-        item_id: textItemId,
-        output_index: textOutputIndex,
-        content_index: 0,
-        part: { type: 'output_text', text: dsml.leadingText },
-      });
-      const textItem = {
-        id: textItemId,
-        type: 'message',
-        role: 'assistant',
-        status: 'completed',
-        content: [{ type: 'output_text', text: dsml.leadingText }],
-      };
-      emit('response.output_item.done', {
-        type: 'response.output_item.done',
-        output_index: textOutputIndex,
-        item: textItem,
-      });
-      outputItems[textOutputIndex] = textItem;
-    }
-    for (const call of dsml.calls) {
-      const itemId = newItemId('fc');
-      const callId = encodeToolUseId(itemId, undefined, false);
-      const idx = outputIndex++;
-      const args = JSON.stringify(call.args);
-      emit('response.output_item.added', {
-        type: 'response.output_item.added',
-        output_index: idx,
-        item: { type: 'function_call', id: itemId, call_id: callId, name: call.name, arguments: '', status: 'in_progress' },
-      });
-      emit('response.function_call_arguments.done', {
-        type: 'response.function_call_arguments.done',
-        item_id: itemId,
-        output_index: idx,
-        arguments: args,
-      });
-      const fcItem = { type: 'function_call', id: itemId, call_id: callId, name: call.name, arguments: args, status: 'completed' };
-      emit('response.output_item.done', { type: 'response.output_item.done', output_index: idx, item: fcItem });
-      outputItems[idx] = fcItem;
-    }
-  } else if (textItemId) {
+  // DSML markup can only be recognized after its closing tag. Retain any
+  // prose before it and finalize recovered calls just like structured calls.
+  const finalText = dsml?.leadingText ?? textFull;
+  if (textItemId && (!dsml || finalText)) {
     emit('response.output_text.done', {
       type: 'response.output_text.done',
       item_id: textItemId,
       output_index: textOutputIndex,
       content_index: 0,
-      text: textFull,
+      text: finalText,
     });
     emit('response.content_part.done', {
       type: 'response.content_part.done',
       item_id: textItemId,
       output_index: textOutputIndex,
       content_index: 0,
-      part: { type: 'output_text', text: textFull },
+      part: { type: 'output_text', text: finalText },
     });
     const textItem = {
       id: textItemId,
       type: 'message',
       role: 'assistant',
       status: incompleteReason ? 'incomplete' : 'completed',
-      content: [{ type: 'output_text', text: textFull }],
+      content: [{ type: 'output_text', text: finalText }],
     };
     emit('response.output_item.done', {
       type: 'response.output_item.done',
@@ -1553,6 +1502,11 @@ export async function writeResponsesStream(
   }
 
   closeReasoningBlock();
+
+  for (const call of dsml?.calls ?? []) {
+    const tool = createToolState(newItemId('fc'), call.name, undefined);
+    tool.args = JSON.stringify(call.args);
+  }
 
   // Codex executes output_item.done calls before the terminal response event.
   // Never commit a tool batch from an incomplete generation: partial custom
