@@ -753,6 +753,66 @@ describe('cloud-code-gateway', () => {
     });
   });
 
+  function cloudRoute(): AntigravityRoute {
+    return {
+      ...testRoutes[0]!, catalogId: 'relay-ai__antigravity__cloud', providerId: 'antigravity',
+      apiKey: 'old-token', authType: 'oauth', providerData: { projectId: 'project' },
+      baseURL: 'https://cloud.invalid', modelFormat: 'cloud-code',
+      refreshToken: vi.fn().mockResolvedValue('new-token'),
+    };
+  }
+
+  it.each(['generateContent', 'streamGenerateContent'])('refreshes an expired Cloud Code token once for %s', async endpoint => {
+    const route = cloudRoute();
+    const handle = await start([route]);
+    const original = globalThis.fetch;
+    const discarded = vi.fn();
+    const auth: string[] = [];
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).startsWith(handle.url)) return original(url, init);
+      auth.push(new Headers(init?.headers).get('authorization')!);
+      return auth.length === 1
+        ? new Response(new ReadableStream({ start(c) { c.enqueue(Buffer.from('expired')); c.close(); }, cancel: discarded }), { status: 401 })
+        : new Response('ok');
+    });
+    try {
+      for (let i = 0; i < 2; i++) {
+        const res = await postJson(handle, `/v1internal:${endpoint}`, { model: route.catalogId, request: {} });
+        expect(res.status, await res.text()).toBe(200);
+      }
+      expect(route.refreshToken).toHaveBeenCalledOnce();
+      expect(discarded).toHaveBeenCalledOnce();
+      expect(auth).toEqual(['Bearer old-token', 'Bearer new-token', 'Bearer new-token']);
+    } finally { mock.mockRestore(); }
+  });
+
+  it('cancels the raw Cloud Code stream when the client leaves', async () => {
+    const route = cloudRoute();
+    const handle = await start([route]);
+    const original = globalThis.fetch;
+    let signal: AbortSignal | null | undefined;
+    const cancelled = vi.fn();
+    const upstream = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(Buffer.from('data: first\n\n')); },
+      cancel: cancelled,
+    });
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).startsWith(handle.url)) return original(url, init);
+      signal = init?.signal;
+      return new Response(upstream);
+    });
+    try {
+      const res = await postJson(handle, '/v1internal:streamGenerateContent', { model: route.catalogId, request: {} });
+      const reader = res.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: first\n\n');
+      await reader.cancel();
+      await vi.waitFor(() => {
+        expect(signal?.aborted).toBe(true);
+        expect(cancelled).toHaveBeenCalledOnce();
+      });
+    } finally { mock.mockRestore(); }
+  });
+
   it('forwards Cloud Code Assist Cloud Code routes without the OpenAI-compatible SDK', async () => {
     vi.mocked(createLanguageModel).mockClear();
     const originalFetch = globalThis.fetch;

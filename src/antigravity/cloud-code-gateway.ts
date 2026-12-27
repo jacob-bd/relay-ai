@@ -20,7 +20,8 @@ import {
 } from '../provider-factory.js';
 import { silenceSdkWarnings } from '../sdk-adapter.js';
 import { formatUpstreamError, formatUpstreamErrorTrace } from '../codex/upstream-error.js';
-import { readBody, responseAbortSignal } from '../http-utils.js';
+import { pipeResponseBody, readBody, responseAbortSignal } from '../http-utils.js';
+import { fetchWithOAuthRetry } from '../upstream-forward.js';
 import {
   sanitizeUnsupportedInlineData,
   summarizeSdkRequestForTrace,
@@ -312,11 +313,12 @@ export async function startCloudCodeGateway(
           }
           if (isCloudCodeOAuthRoute(route)) {
             handleCloudCodeForwardRequest(res, route, parsed as Record<string, unknown>, lowerUrl, log).catch(err => {
+              if (res.destroyed || res.writableEnded) return;
               log(`[gateway] cloud-code forward error: ${err instanceof Error ? err.stack || err.message : String(err)}`);
               if (!res.headersSent) {
                 respondJson(res, 500, { error: { code: 500, message: formatUpstreamError(err) } });
-              } else if (!res.writableEnded) {
-                res.end();
+              } else {
+                res.destroy();
               }
             });
             return;
@@ -613,15 +615,20 @@ async function handleCloudCodeForwardRequest(
     ? `${baseUrl}/v1internal:streamGenerateContent?alt=sse`
     : `${baseUrl}/v1internal:generateContent`;
 
-  const upstream = await fetch(endpoint, {
+  const signal = responseAbortSignal(res);
+  const bodyJson = JSON.stringify(upstreamBody);
+  const token = route.apiKey;
+  const { response: upstream, apiKey } = await fetchWithOAuthRetry(token, key => fetch(endpoint, {
     method: 'POST',
+    signal,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${route.apiKey}`,
+      Authorization: `Bearer ${key}`,
       'User-Agent': ANTIGRAVITY_USER_AGENT,
     },
-    body: JSON.stringify(upstreamBody),
-  });
+    body: bodyJson,
+  }), route.refreshToken, signal);
+  if (route.apiKey === token) route.apiKey = apiKey;
 
   if (!upstream.ok) {
     const errBody = await upstream.text();
@@ -642,11 +649,7 @@ async function handleCloudCodeForwardRequest(
       res.end();
       return;
     }
-    for await (const chunk of upstream.body as any) {
-      res.write(chunk);
-    }
-    res.end();
-    return;
+    return pipeResponseBody(res, upstream.body.getReader(), signal);
   }
 
   const body = await upstream.text();
