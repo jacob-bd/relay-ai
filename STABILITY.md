@@ -5,7 +5,7 @@ The branch `codex/stability-20261227` starts at `376a800` on macOS arm64, Node 2
 ## Progress
 
 - The initial typecheck passed. Three tests expected the installed Antigravity IDE to have a profile even in an empty home. Creating an empty temporary `Library/Application Support/Antigravity IDE/User` directory satisfied that fixture. No test or assertion was changed. A full rerun passed typecheck, 3,511 tests with three existing skips (45.60 s), CLI build and Core build. The build reproduced tracked dist exactly.
-- All five audits and seven isolated fixes are integrated. No workers are editing files. Nine groups passed full verification. Group ten addresses review findings and measures performance. The reference worktree on `codex/stability-measure-20261227` has its own install at `c902e10`. Cleanup and final reviews follow.
+- The five initial audits and seven independent fixes are integrated. Ten groups passed full verification. Current work covers callback cleanup, catalog and frame costs. The reference worktree on `codex/stability-measure-20261227` has its own install at `c902e10`. Cleanup and final reviews follow.
 
 ## Measurement protocol
 
@@ -188,3 +188,8 @@ Rejected so far. Ordinary Claude lock reads are at launch, debug trace writes ar
 - Nine failing reproductions used an SDK error with no EOF. Abort just the attempt when adapters stop reading, including probes and manual validation, and when the forced collector sees an error. Verified all seven client paths release the provider, a second turn works on the original WebSocket, and the collector preserves the first 429 and caller signal. Typecheck and 848 focused tests passed.
 - The stress run logged every Codex disconnect as a provider abort. The installed SDK also printed raw response data on Chat and Cloud Code errors. Three failing cases now pass. A genuine idle timeout still logs exactly once, error events reach clients and the shared SDK setup removes seven duplicate handlers. Typecheck and 226 focused checks passed.
 - Confirmed the final group-nine report with five red order cases and a sixth test for calls after finish. Keep streaming the prefix, hold subsequent text and thoughts behind completed calls until validation and release just the prose on interruption. Collected pool replies preserve order too. All 412 gateway and disconnect tests passed.
+
+### Catalog and transport performance
+
+- Group ten through `c646e84` passed typecheck, 3,901 tests with three unchanged skips and both builds. No external test connections or Core declaration changes. Both group and planning reviews returned 429 twice (no response, reset due around 00:55 UTC). Fresh Codex reviewers `group10_review` and `challenge_frames` are read-only on the task branch. `callback_fix` has its own install and branch `codex/stability-callback-20261227` to reproduce the retained OAuth timer. Measurements wait for all three to finish.
+- Integrated callback worker 65deaf4. Reproduced five failures including a thrown URL parse error and four timers left pending after a result. Each waiter now cleans up its own timer. Bad requests do not consume a callback. All 33 related tests passed. This does not prove a five-minute CLI stall given the CLI’s own 500 ms exit fallback. Both reviewers of group ten and frames finished. Gemini rejected two unary plan attempts (429), so challenge_unary is reviewing read-only here.

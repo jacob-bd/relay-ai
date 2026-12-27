@@ -31,7 +31,12 @@ export function startCallbackServer(): Promise<CallbackServer> {
     let codeReject: ((e: Error) => void) | undefined;
 
     const server = http.createServer((req, res) => {
-      const u = new URL(req.url ?? '/', 'http://localhost');
+      let u: URL;
+      try {
+        u = new URL(req.url ?? '/', 'http://localhost');
+      } catch {
+        res.writeHead(400); res.end(); return;
+      }
       if (u.pathname !== '/callback' && u.pathname !== '/oauth/callback') {
         res.writeHead(404); res.end(); return;
       }
@@ -50,13 +55,22 @@ export function startCallbackServer(): Promise<CallbackServer> {
         port,
         redirectUri: `http://127.0.0.1:${port}/callback`,
         waitForCallback(timeoutMs = 300_000) {
-          return new Promise<CallbackParams>((res, rej) => {
+          let timer: ReturnType<typeof setTimeout>;
+          const callback = new Promise<CallbackParams>((res, rej) => {
             codeResolve = res;
             codeReject = rej;
-            setTimeout(
+            timer = setTimeout(
               () => rej(new Error('OAuth timeout — browser closed without completing sign-in')),
               timeoutMs,
             );
+          });
+          const currentResolve = codeResolve;
+          return callback.finally(() => {
+            clearTimeout(timer);
+            if (codeResolve === currentResolve) {
+              codeResolve = undefined;
+              codeReject = undefined;
+            }
           });
         },
         close() { server.close(); codeReject?.(new Error('Server closed')); },
