@@ -416,8 +416,12 @@ export async function startHttpProxy(options: HttpProxyOptions): Promise<HttpPro
               }
               const responseBuffer = Buffer.from(JSON.stringify(parsed));
               const headers = { ...upstreamResult.headers };
-              delete headers['content-length'];
+              // The merged JSON has its own length and no longer matches the origin's validators.
+              delete headers['transfer-encoding'];
+              delete headers.trailer;
               delete headers['content-encoding'];
+              delete headers.etag;
+              delete headers['last-modified'];
               headers['content-type'] = 'application/json';
               headers['content-length'] = String(responseBuffer.length);
               res.writeHead(200, headers);
