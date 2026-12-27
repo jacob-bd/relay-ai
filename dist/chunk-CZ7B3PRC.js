@@ -3,7 +3,7 @@ import {
   extractApiKey,
   readBody,
   sendJson
-} from "./chunk-DSNDLGWM.js";
+} from "./chunk-KG363GHW.js";
 import {
   COMMANDCODE_BASE_URL,
   addOpencodeCloudFromApiKey,
@@ -14,7 +14,7 @@ import {
   filterVertexModelsByAccess,
   refreshProviderModels,
   validateClinePassApiKey
-} from "./chunk-AQ7NJGBY.js";
+} from "./chunk-MJEFYQZ3.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -30,15 +30,13 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-XLFSAO4P.js";
+} from "./chunk-HAUFVTYN.js";
 import {
   PoolHealthStore,
   describePoolFailure,
-  extractConversationId,
   fetchProviderCatalog,
   localProvidersToServerModels,
   oauthAuthRef,
-  openCodeGoHeaders,
   poolAccountScope,
   poolEndpointScope,
   poolErrorDetail,
@@ -51,7 +49,7 @@ import {
   resolveLocalProviderApiKey,
   retryPoolFailure,
   toOAuthRegistryId
-} from "./chunk-2773YY5W.js";
+} from "./chunk-KVDSCTKW.js";
 import {
   SubagentRouteRegistry,
   anthropicEffortFromRequest,
@@ -61,7 +59,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-HUMWWCMQ.js";
+} from "./chunk-4M3NTTNW.js";
 import {
   UpstreamUnreachableError,
   anthropicErrorType,
@@ -72,6 +70,7 @@ import {
   encodeToolUseId,
   enrichModelsForProviderPricing,
   enrichPricingAsync,
+  extractConversationId,
   fetchWithOAuthRetry,
   formatUpstreamError,
   generateTextStreamingIfRequired,
@@ -98,6 +97,7 @@ import {
   localTimestamp,
   mapCodexEffortToGeminiHydrogenLevel,
   maxToolsForNpm,
+  openCodeGoHeaders,
   parseFreePool,
   parseToolArguments,
   poolEndpointRevision,
@@ -121,7 +121,7 @@ import {
   vertexAnthropicCachedModels,
   vertexAnthropicSetupError,
   writeSecureLogLine
-} from "./chunk-RLNE6L55.js";
+} from "./chunk-XV6UMAJN.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -164,12 +164,12 @@ import {
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth,
   tokensToStoredCredential
-} from "./chunk-CTUUWUB7.js";
+} from "./chunk-FOIUB3EQ.js";
 import {
   getTemplateById,
   init_provider_templates,
   supportsAdditionalApiAccounts
-} from "./chunk-AOLK5SND.js";
+} from "./chunk-YXIZAIDM.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
@@ -4541,8 +4541,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-XIK3JBWQ.js"),
-      import("./pool-model-K7236VK4.js")
+      import("./model-WCI7M6ZL.js"),
+      import("./pool-model-H6W7OQ35.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     const params = translateOpenAiRequest(body);
@@ -7604,4 +7604,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-O3PYNSYQ.js.map
+//# sourceMappingURL=chunk-CZ7B3PRC.js.map

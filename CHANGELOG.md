@@ -1,10 +1,20 @@
 # Changelog
 
-## [Unreleased]
+## [0.22.24] - 2026-12-27
 
 ### Fixed
 
-- **Cut-off answers are no longer reported as finished.** Non-streaming Anthropic Messages responses now return `stop_reason: "max_tokens"` when the model hits its output limit, as streaming responses already do.
+- **Cut-off answers are no longer reported as finished.** Non-streaming Anthropic Messages responses now return `stop_reason: "max_tokens"` when the model hits its output limit, as streaming responses already do. Thanks to [@pcaarvalho](https://github.com/pcaarvalho) for [PR #109](https://github.com/jacob-bd/relay-ai/pull/109).
+
+### Changed
+
+- **Perplexity requests identify Relay.** New and existing accounts send `X-Pplx-Integration: relay-ai` when listing models and chatting with Perplexity. A saved custom value takes precedence. Thanks to [@qirh](https://github.com/qirh) for [PR #111](https://github.com/jacob-bd/relay-ai/pull/111).
+- **Updated model catalog.** Refreshed the bundled models.dev data for pricing, context windows, and reasoning levels.
+
+### Documentation and tests
+
+- The [MartLLM guide](https://github.com/jacob-bd/relay-ai/blob/v0.22.24/docs/PROVIDERS.md#martllm) now links to the live catalog and shows current model IDs. Thanks to [@al-global-tech](https://github.com/al-global-tech) for [PR #108](https://github.com/jacob-bd/relay-ai/pull/108).
+- The bf16.ai pricing tests now cover both the standard and Fast variants of DeepSeek V4.1 Flash 1214. Relay continues to read prices from the live catalog. Thanks to [@FiendSaws](https://github.com/FiendSaws) for [PR #110](https://github.com/jacob-bd/relay-ai/pull/110).
 
 ## [0.22.23] - 2026-12-25
 

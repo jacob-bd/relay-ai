@@ -320,6 +320,7 @@ var init_provider_templates = __esm({
         defaultBaseUrl: "https://api.perplexity.ai",
         signupUrl: "https://www.perplexity.ai/settings/api",
         modelSource: "api-list",
+        headers: { "X-Pplx-Integration": "relay-ai" },
         supported: true
       },
       {
@@ -605,4 +606,4 @@ export {
   provider_templates_exports,
   init_provider_templates
 };
-//# sourceMappingURL=chunk-AOLK5SND.js.map
+//# sourceMappingURL=chunk-YXIZAIDM.js.map

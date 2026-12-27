@@ -77,13 +77,13 @@ import {
   supportsClaudeTransparentMode,
   upstreamModelId,
   waitForCodexAppQuit
-} from "./chunk-O3PYNSYQ.js";
+} from "./chunk-CZ7B3PRC.js";
 import {
   extractApiKey,
   readBody,
   sendJson,
   warnDisabledPoolMembers
-} from "./chunk-DSNDLGWM.js";
+} from "./chunk-KG363GHW.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
@@ -114,7 +114,7 @@ import {
   toggleProviderEnabled,
   updateCustomEndpointProvider,
   zenRegistryStub
-} from "./chunk-AQ7NJGBY.js";
+} from "./chunk-MJEFYQZ3.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -175,9 +175,8 @@ import {
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-XLFSAO4P.js";
+} from "./chunk-HAUFVTYN.js";
 import {
-  OPENCODE_SESSION_HEADER,
   PoolHealthStore,
   buildAntigravityRoutes,
   buildImportProviderList,
@@ -187,7 +186,6 @@ import {
   describePoolFailure,
   effortLabel,
   evaluateAgySwitchCompatibility,
-  extractConversationId,
   favoriteEffortLevels,
   fetchProviderCatalog,
   formatRegistryAuthLabel,
@@ -197,7 +195,6 @@ import {
   listCredentialSkippedProviders,
   meetsContextFloor,
   oauthAuthRef,
-  openCodeGoHeaders,
   poolAccountScope,
   poolEndpointScope,
   poolErrorDetail,
@@ -214,19 +211,19 @@ import {
   retryPoolFailure,
   routableModelsForTarget,
   toOAuthRegistryId
-} from "./chunk-2773YY5W.js";
+} from "./chunk-KVDSCTKW.js";
 import {
   effectiveProviderBaseUrl,
   isLikelyPlaceholderKey,
   resolveProviderTemplate,
   resolveRefreshCredential,
   syntheticTemplate
-} from "./chunk-I6FP6WWN.js";
+} from "./chunk-XJRXQSP2.js";
 import {
   addManualModel,
   removeManualModel
-} from "./chunk-GWJKOYN4.js";
-import "./chunk-HUMWWCMQ.js";
+} from "./chunk-NEGDDOQX.js";
+import "./chunk-4M3NTTNW.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -236,6 +233,7 @@ import {
 import {
   EFFORT_RANK,
   MODEL_DISPLAY_NAME_MAX_LENGTH,
+  OPENCODE_SESSION_HEADER,
   VERTEX_ANTHROPIC_PROVIDER_ID,
   addVertexModelEntry,
   appendCodexBodyDump,
@@ -245,6 +243,7 @@ import {
   currentPoolReceipt,
   deepMergeProviderOptions,
   effortProviderOptions,
+  extractConversationId,
   formatUpstreamError,
   formatUpstreamErrorTrace,
   generateTextStreamingIfRequired,
@@ -274,6 +273,7 @@ import {
   migrateLegacyCloudProviders,
   modelIdError,
   normalizeModelDisplayName,
+  openCodeGoHeaders,
   parseFreePool,
   poolEndpointRevision,
   poolFreeStatus,
@@ -303,7 +303,7 @@ import {
   vertexModelDisplayName,
   withAnthropicThinkingDisplay,
   writeSecureLogLine
-} from "./chunk-RLNE6L55.js";
+} from "./chunk-XV6UMAJN.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -341,7 +341,7 @@ import {
   saveToCredentialStore,
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth
-} from "./chunk-CTUUWUB7.js";
+} from "./chunk-FOIUB3EQ.js";
 import {
   filterTemplates,
   getTemplateById,
@@ -351,7 +351,7 @@ import {
   listSupportedTemplates,
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
-} from "./chunk-AOLK5SND.js";
+} from "./chunk-YXIZAIDM.js";
 import {
   DEFAULT_VERTEX_MODELS,
   hasApplicationDefaultCredentials,
@@ -3550,7 +3550,7 @@ async function runModelContextMenu(providerId, model) {
     if (choice === "test") {
       const spinner11 = p8.spinner();
       spinner11.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-V6GEYWR6.js");
+      const { testModel } = await import("./test-model-TSQKDFTW.js");
       const result = await testModel(providerId, current.id);
       spinner11.stop("");
       if (!result.ok) {
@@ -19380,7 +19380,7 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-57G2IUFM.js");
+      const { stopUiServer } = await import("./ui-command-BONMZ2ZT.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
@@ -19393,11 +19393,11 @@ Options:
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-57G2IUFM.js");
+    const { runUiCommand } = await import("./ui-command-BONMZ2ZT.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-PCSXV5CB.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-53TY46US.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;

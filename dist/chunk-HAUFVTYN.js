@@ -4,7 +4,6 @@ import {
   describePoolFailure,
   forcedFailures,
   materializeRegistry,
-  mergeHeaders,
   poolAccountScope,
   poolEndpointScope,
   poolErrorDetail,
@@ -16,12 +15,12 @@ import {
   recordPoolActivity,
   resolveLocalProviderApiKey,
   retryPoolFailure
-} from "./chunk-2773YY5W.js";
+} from "./chunk-KVDSCTKW.js";
 import {
   copilotPlanTier,
   filterCachedCopilotModels,
   stripGoogleModelPrefix
-} from "./chunk-I6FP6WWN.js";
+} from "./chunk-XJRXQSP2.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -42,6 +41,7 @@ import {
   loadPreferences,
   loadRegistry,
   localTimestamp,
+  mergeHeaders,
   modelsDevCrossVendorOutputLimit,
   parseDsmlToolCalls,
   parseFreePool,
@@ -56,11 +56,11 @@ import {
   sseChunk,
   streamActivity,
   thinkingProviderOptions
-} from "./chunk-RLNE6L55.js";
+} from "./chunk-XV6UMAJN.js";
 import {
   isProviderKind,
   resolveProviderOAuthProviderData
-} from "./chunk-CTUUWUB7.js";
+} from "./chunk-FOIUB3EQ.js";
 
 // src/core/pool-model.ts
 import { randomUUID as randomUUID2 } from "crypto";
@@ -3057,7 +3057,7 @@ function wrapPoolError(error) {
 }
 var sessions = new PoolSessionRoutes();
 async function memberModel(routeId, context) {
-  const { createRelayModel } = await import("./model-XIK3JBWQ.js");
+  const { createRelayModel } = await import("./model-WCI7M6ZL.js");
   return createRelayModel(routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
@@ -3427,4 +3427,4 @@ export {
   parseRelayRouteId,
   loadCoreRegistry
 };
-//# sourceMappingURL=chunk-XLFSAO4P.js.map
+//# sourceMappingURL=chunk-HAUFVTYN.js.map

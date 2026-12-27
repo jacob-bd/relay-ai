@@ -2,29 +2,29 @@
 import {
   setContextWindowOverride,
   setModelNotChat
-} from "./chunk-AQ7NJGBY.js";
+} from "./chunk-MJEFYQZ3.js";
 import {
   createRelayModel
-} from "./chunk-N3W4MH76.js";
-import "./chunk-XLFSAO4P.js";
+} from "./chunk-PUE3UK4E.js";
+import "./chunk-HAUFVTYN.js";
 import {
   TEST_MAX_OUTPUT_TOKENS,
   cachedModelToLocal,
   poolFailure
-} from "./chunk-2773YY5W.js";
-import "./chunk-I6FP6WWN.js";
+} from "./chunk-KVDSCTKW.js";
+import "./chunk-XJRXQSP2.js";
 import "./chunk-5HGLQHX6.js";
 import "./chunk-UR4QFFSQ.js";
 import {
   getProviderModels,
   loadRegistry,
   upstreamHttpStatus
-} from "./chunk-RLNE6L55.js";
+} from "./chunk-XV6UMAJN.js";
 import {
   providerKind,
   resolveProviderCredential
-} from "./chunk-CTUUWUB7.js";
-import "./chunk-AOLK5SND.js";
+} from "./chunk-FOIUB3EQ.js";
+import "./chunk-YXIZAIDM.js";
 import "./chunk-W32XKRNU.js";
 import "./chunk-XEH2JMTL.js";
 import "./chunk-JIDIH7DS.js";
@@ -245,4 +245,4 @@ export {
   probeModel,
   testModel
 };
-//# sourceMappingURL=test-model-V6GEYWR6.js.map
+//# sourceMappingURL=test-model-TSQKDFTW.js.map

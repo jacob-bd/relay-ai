@@ -13,7 +13,7 @@ import {
   resolveRefreshCredential,
   skipWithCachedModels,
   syntheticTemplate
-} from "./chunk-I6FP6WWN.js";
+} from "./chunk-XJRXQSP2.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -48,6 +48,7 @@ import {
   localIsoTimestamp,
   localTimestamp,
   makeTraceLogger,
+  mergeHeaders,
   modelIdError,
   modelPrefersResponsesApi,
   normalizeModelDisplayName,
@@ -63,7 +64,7 @@ import {
   vertexAnthropicSetupError,
   wireApiKey,
   writeSecureLogLine
-} from "./chunk-RLNE6L55.js";
+} from "./chunk-XV6UMAJN.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -86,11 +87,11 @@ import {
   resolveProviderOAuthProviderData,
   saveProviderCredential,
   saveToCredentialStore
-} from "./chunk-CTUUWUB7.js";
+} from "./chunk-FOIUB3EQ.js";
 import {
   getTemplateById,
   init_provider_templates
-} from "./chunk-AOLK5SND.js";
+} from "./chunk-YXIZAIDM.js";
 import {
   DEFAULT_VERTEX_MODELS,
   loadVertexModelEntries,
@@ -502,8 +503,7 @@ async function fetchTemplateModels(template, apiKey, baseUrlOverride, extraHeade
   } else if (trimmedApiKey) {
     headers["Authorization"] = `Bearer ${trimmedApiKey}`;
   }
-  if (template.headers) Object.assign(headers, template.headers);
-  if (extraHeaders) Object.assign(headers, extraHeaders);
+  Object.assign(headers, mergeHeaders(template.headers, extraHeaders));
   try {
     const response = await fetch(url, {
       method: "GET",
@@ -2491,4 +2491,4 @@ export {
   toggleProviderEnabled,
   setProviderServerUrl
 };
-//# sourceMappingURL=chunk-AQ7NJGBY.js.map
+//# sourceMappingURL=chunk-MJEFYQZ3.js.map

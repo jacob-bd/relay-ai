@@ -13,10 +13,10 @@ import {
   sseChunk,
   thinkingProviderOptions,
   upstreamHttpStatus
-} from "./chunk-RLNE6L55.js";
+} from "./chunk-XV6UMAJN.js";
 import {
   MAX_MODEL_CATALOG
-} from "./chunk-CTUUWUB7.js";
+} from "./chunk-FOIUB3EQ.js";
 
 // src/subagent-route-registry.ts
 import { randomUUID } from "crypto";
@@ -759,7 +759,7 @@ async function generateAnthropicResponse(model, params, modelId, options) {
         };
       })
     ],
-    stop_reason: finishReason === "tool-calls" ? "tool_use" : "end_turn",
+    stop_reason: finishReason === "tool-calls" ? "tool_use" : finishReason === "length" ? "max_tokens" : "end_turn",
     usage: toAnthropicUsage(usage)
   };
 }
@@ -774,4 +774,4 @@ export {
   streamAnthropicResponse,
   generateAnthropicResponse
 };
-//# sourceMappingURL=chunk-HUMWWCMQ.js.map
+//# sourceMappingURL=chunk-4M3NTTNW.js.map

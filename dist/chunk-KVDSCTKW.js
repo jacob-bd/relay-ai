@@ -6,7 +6,7 @@ import {
   isLikelyPlaceholderKey,
   normalizeGoogleDisplayName,
   normalizeGoogleModelId
-} from "./chunk-I6FP6WWN.js";
+} from "./chunk-XJRXQSP2.js";
 import {
   EFFORT_RANK,
   NO_RECEIPT_EXPIRY,
@@ -27,18 +27,18 @@ import {
   loadPricingCache,
   loadRegistry,
   modelsDevCrossVendorContextWindow,
+  openCodeGoHeaders,
   poolEndpointRevision,
   poolFreeStatus,
   resolveModelReasoningMetadata,
   shouldHideModel,
   upstreamHttpStatus
-} from "./chunk-RLNE6L55.js";
+} from "./chunk-XV6UMAJN.js";
 import {
   BACKENDS,
   CLINE_PASS_LEGACY_DEFAULT_CONTEXT_WINDOW,
   MAX_MODEL_CATALOG,
   MIN_CONTEXT_WINDOW,
-  VERSION,
   classifyModelFormat,
   forceRefreshProviderCredential,
   isOpencodeApi,
@@ -49,11 +49,11 @@ import {
   resolveProviderCredential,
   resolveProviderOAuthAccountId,
   resolveProviderOAuthProviderData
-} from "./chunk-CTUUWUB7.js";
+} from "./chunk-FOIUB3EQ.js";
 import {
   getTemplateById,
   init_provider_templates
-} from "./chunk-AOLK5SND.js";
+} from "./chunk-YXIZAIDM.js";
 import {
   getAppHome,
   getLogsPath
@@ -580,122 +580,13 @@ function retryPoolFailure(error) {
   return poolFailure(error).kind !== "canceled";
 }
 
-// src/opencode-session.ts
-import { randomUUID } from "crypto";
-var OPENCODE_SESSION_HEADER = "x-opencode-session";
-var MAX_OPENCODE_SESSION_LENGTH = 256;
-var RELAY_USER_AGENT = `relay-ai/${VERSION}`;
-var NATIVE_CONVERSATION_HEADERS = [
-  "x-claude-code-session-id",
-  "session_id",
-  "session-id",
-  "x-session-id",
-  "thread_id",
-  "thread-id",
-  "x-thread-id",
-  "conversation_id",
-  "conversation-id",
-  "x-conversation-id"
-];
-function sanitizeSessionId(value) {
-  if (typeof value !== "string") return void 0;
-  const normalized = value.trim();
-  if (!normalized || normalized.length > MAX_OPENCODE_SESSION_LENGTH) return void 0;
-  if (/[\u0000-\u001f\u007f\r\n]/.test(normalized)) return void 0;
-  return normalized;
-}
-function headerValue(headers, name) {
-  if (!headers) return void 0;
-  if (headers instanceof Headers) {
-    return sanitizeSessionId(headers.get(name));
-  }
-  const lowerName = name.toLowerCase();
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() !== lowerName) continue;
-    const first = Array.isArray(value) ? value[0] : value;
-    return sanitizeSessionId(first);
-  }
-  return void 0;
-}
-function metadataSessionId(body) {
-  if (!body || typeof body !== "object") return void 0;
-  const record = body;
-  const metadata = record.metadata;
-  if (metadata && typeof metadata === "object") {
-    const metadataRecord = metadata;
-    const direct = sanitizeSessionId(metadataRecord.session_id ?? metadataRecord.sessionId);
-    if (direct) return direct;
-    const userId = metadataRecord.user_id;
-    if (typeof userId === "string") {
-      try {
-        const parsed = JSON.parse(userId);
-        const parsedId = sanitizeSessionId(parsed.session_id ?? parsed.sessionId);
-        if (parsedId) return parsedId;
-      } catch {
-      }
-    }
-  }
-  const clientMetadata = record.client_metadata;
-  if (clientMetadata && typeof clientMetadata === "object") {
-    const client = clientMetadata;
-    const id = sanitizeSessionId(client.session_id ?? client.sessionId ?? client.thread_id ?? client.threadId);
-    if (id) return id;
-  }
-  return sanitizeSessionId(record.session_id ?? record.sessionId ?? record.thread_id ?? record.threadId);
-}
-function extractConversationId(headers, body) {
-  const explicit = headerValue(headers, OPENCODE_SESSION_HEADER);
-  if (explicit) return explicit;
-  for (const name of NATIVE_CONVERSATION_HEADERS) {
-    const native = headerValue(headers, name);
-    if (native) return native;
-  }
-  return metadataSessionId(body);
-}
-function isOpenCodeGoEndpoint(providerId, endpoint) {
-  const id = providerId?.trim().toLowerCase();
-  if (id !== void 0 && (isProviderKind(id, "go") || id === "opencode-go")) return true;
-  if (!endpoint) return false;
-  try {
-    const url = new URL(endpoint);
-    if (url.hostname.toLowerCase() !== "opencode.ai") return false;
-    return url.pathname.split("/").some((segment) => segment.toLowerCase() === "go");
-  } catch {
-    return false;
-  }
-}
-function mergeHeaders(base, overrides) {
-  const result = {};
-  for (const [key, value] of Object.entries(base ?? {})) {
-    if (typeof value === "string") result[key] = value;
-  }
-  for (const [key, value] of Object.entries(overrides ?? {})) {
-    for (const existing of Object.keys(result)) {
-      if (existing.toLowerCase() === key.toLowerCase()) delete result[existing];
-    }
-    result[key] = value;
-  }
-  return result;
-}
-function openCodeGoHeaders(providerId, endpoint, sessionId, baseHeaders, options) {
-  if (!isOpenCodeGoEndpoint(providerId, endpoint)) return void 0;
-  let normalizedSessionId = sanitizeSessionId(sessionId);
-  if (!normalizedSessionId && (options?.generateFallbackSession ?? true)) {
-    normalizedSessionId = `relay-${randomUUID()}`;
-  }
-  return mergeHeaders(baseHeaders, {
-    "User-Agent": RELAY_USER_AGENT,
-    ...normalizedSessionId ? { [OPENCODE_SESSION_HEADER]: normalizedSessionId } : {}
-  });
-}
-
 // src/pool/session-id.ts
 function poolProviderHeaders(provider, model, sessionId) {
   return openCodeGoHeaders(provider.id, model.apiBaseUrl, sessionId, provider.headers) ?? provider.headers;
 }
 
 // src/pool/health.ts
-import { createHash, randomUUID as randomUUID2 } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { mkdir, open, readFile, rename, unlink, writeFile } from "fs/promises";
 import { join } from "path";
 
@@ -858,7 +749,7 @@ async function removeOwnerIfContentMatches(lockPath, expected) {
   }
 }
 async function acquireLock(lockPath, timeoutMs) {
-  const token = randomUUID2();
+  const token = randomUUID();
   const payload = JSON.stringify({ token, pid: process.pid, createdAt: Date.now() });
   await mkdir(join(lockPath, ".."), { recursive: true, mode: 448 });
   const deadline = Date.now() + Math.max(1, timeoutMs);
@@ -930,7 +821,7 @@ var PoolHealthStore = class {
   }
   async writeState(state) {
     await mkdir(this.root, { recursive: true, mode: 448 });
-    const temp = this.statePath + ".tmp-" + randomUUID2();
+    const temp = this.statePath + ".tmp-" + randomUUID();
     await writeFile(temp, JSON.stringify(state), { mode: 384 });
     await rename(temp, this.statePath);
   }
@@ -1118,7 +1009,7 @@ var PoolHealthStore = class {
       const stale = relevant.filter(([, entry]) => entry.recovery);
       const expiredCooldown = relevant.filter(([, entry]) => entry.until <= now);
       if (!stale.length && !expiredCooldown.length) return {};
-      const token2 = randomUUID2();
+      const token2 = randomUUID();
       for (const [scope] of relevant) {
         const entry = state.entries[hashScope(scope)];
         if (!entry) continue;
@@ -2544,7 +2435,7 @@ async function probePoolEffort(model, providerOptions, signal, timeoutMs = 2e4, 
 }
 
 // src/pool/verify.ts
-import { randomUUID as randomUUID3 } from "crypto";
+import { randomUUID as randomUUID2 } from "crypto";
 function poolMembershipProblem(provider, model) {
   if (poolFreeStatus({ model, providerId: provider.id }) !== "verified_free") return "Requires verified zero pricing";
   if (!model.npm || model.modelFormat === "cloud-code") return "Unsupported pool transport";
@@ -2588,8 +2479,8 @@ async function verifyConfiguredPoolMember(member, providers, signal, options = {
         oauthAccountId: provider2.oauthAccountId,
         providerData: provider2.providerData,
         // Some gateways (OpenCode Go) reject requests that carry no session id header.
-        sessionId: `relay-pool-verify-${randomUUID3()}`,
-        headers: poolProviderHeaders(provider2, model2, `relay-pool-verify-${randomUUID3()}`),
+        sessionId: `relay-pool-verify-${randomUUID2()}`,
+        headers: poolProviderHeaders(provider2, model2, `relay-pool-verify-${randomUUID2()}`),
         refreshToken: providerRefreshToken(provider2.id, provider2.authType, provider2.authRef)
       }),
       probe: options.evidence ? async () => options.evidence : probePoolModel,
@@ -2633,10 +2524,6 @@ export {
   providerRefreshToken,
   poolFailure,
   retryPoolFailure,
-  OPENCODE_SESSION_HEADER,
-  extractConversationId,
-  mergeHeaders,
-  openCodeGoHeaders,
   poolProviderHeaders,
   processAlive,
   poolAccountScope,
@@ -2682,4 +2569,4 @@ export {
   poolDiagnostic,
   verifyConfiguredPoolMember
 };
-//# sourceMappingURL=chunk-2773YY5W.js.map
+//# sourceMappingURL=chunk-KVDSCTKW.js.map
