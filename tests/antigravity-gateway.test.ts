@@ -1129,7 +1129,7 @@ describe('cloud-code-gateway', () => {
       { role: 'model', parts: [{ functionCall: { name: 'Read', args: {} } }] },
       { role: 'user', parts: [{ functionResponse: { name: 'Read', response: { content: 'ok' } } }] },
     ];
-    async function turn(session?: string, thought?: string, requestId?: string) {
+    async function turn(session?: string, thought?: string, requestId?: string, client?: string) {
       if (thought) vi.mocked(streamText).mockImplementationOnce(() => ({
         stream: (async function* () {
           yield { type: 'reasoning-delta', id: 'r', text: thought };
@@ -1138,7 +1138,7 @@ describe('cloud-code-gateway', () => {
         })(),
       }) as any);
       const res = await postJson(handle, '/v1internal:streamGenerateContent?alt=sse', {
-        model: testRoutes[0]!.catalogId, requestId, session_id: requestId ? 'shared-client' : undefined,
+        model: testRoutes[0]!.catalogId, requestId, session_id: client,
         request: { session_id: session, contents: thought ? [{ role: 'user', parts: [{ text: 'go' }] }] : replay },
       });
       expect(res.status, await res.text()).toBe(200);
@@ -1149,8 +1149,13 @@ describe('cloud-code-gateway', () => {
     expect(await turn('other')).not.toContain('private plan');
     await turn(undefined, 'unscoped plan');
     expect(await turn()).not.toContain('unscoped plan');
-    await turn(undefined, 'local only', 'agent/thread-one/turn-1');
-    expect(await turn(undefined, undefined, 'agent/thread-two/turn-2')).not.toContain('local only');
+    await turn(undefined, 'local only', 'agent/thread-one/turn-1', 'shared');
+    expect(await turn(undefined, undefined, 'agent/thread-two/turn-2', 'shared')).not.toContain('local only');
+    await turn('one', 'private to one', undefined, 'shared');
+    expect(await turn('one', undefined, undefined, 'shared')).toContain('private to one');
+    expect(await turn('two', undefined, undefined, 'shared')).not.toContain('private to one');
+    expect(await turn(undefined, undefined, undefined, 'agent/thread-one')).not.toContain('local only');
+    expect(await turn('one', undefined, undefined, 'different')).not.toContain('private to one');
     for (let i = 0; i < 64; i++) await turn(`session-${i}`, `plan ${i}`);
     expect(await turn('first')).not.toContain('private plan');
     expect(await turn('session-63')).toContain('plan 63');

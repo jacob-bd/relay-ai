@@ -328,10 +328,12 @@ export async function startCloudCodeGateway(
           if (trace) log(`[gateway]   provider options: ${JSON.stringify(baseProviderOptions ?? {})}`);
           const isStream = lowerUrl.includes('stream');
           const thread = conversationKeyFromRequest(parsed);
-          const conversationSessionId = extractConversationId(req.headers, parsed) ?? thread;
+          const client = extractConversationId(req.headers, parsed);
+          const conversationSessionId = client ?? thread;
           // Tool loops can omit thought parts. Only replay from an identified
           // conversation, never from another client's last anonymous request.
-          const conversationKey = thread ?? conversationSessionId ?? extractConversationId(undefined, parsed?.request);
+          const nested = extractConversationId(undefined, parsed?.request);
+          const conversationKey = thread || client || nested ? JSON.stringify([thread, client, nested]) : undefined;
           const optionsFor = (target: AntigravityRoute): TranslateRequestOptions => {
             const requestHeaders = openCodeGoHeaders(
               target.providerId,
