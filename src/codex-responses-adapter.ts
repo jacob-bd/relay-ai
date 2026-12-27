@@ -221,6 +221,8 @@ export interface CodexNamespaceInfo {
 export interface CodexToolContext {
   namespaceByFlatName: Map<string, CodexNamespaceInfo>;
   customToolNames: Set<string>;
+  /** Fallback markup must obey the same tool list and limits as the SDK. */
+  allowsDsml?: (name: string) => boolean;
 }
 
 export function createCodexToolContext(): CodexToolContext {
@@ -775,6 +777,9 @@ export function translateResponsesRequest(
     effortProviderOptions(npm, effort, metadata?.upstreamModelId ?? body.model, metadata),
   );
   const tools = translateResponsesTools([...effectiveTools, ...deferredTools], { ...options, npm });
+  const choice = translateResponsesToolChoice(body.tool_choice);
+  toolContext.allowsDsml = name => !!tools && Object.hasOwn(tools, name)
+    && choice !== 'none' && (typeof choice !== 'object' || choice.toolName === name);
   // The Cloud Code backend uses an Anthropic SDK hop. Its unknown-model default
   // is only 4096 tokens (including Gemini's hidden thoughts), so Codex turns that
   // omit a cap regularly end before the worker can produce code or a tool call.
@@ -784,7 +789,7 @@ export function translateResponsesRequest(
     instructions: system,
     messages,
     tools,
-    ...(options.forwardToolChoice ? { toolChoice: translateResponsesToolChoice(body.tool_choice) } : {}),
+    ...(options.forwardToolChoice ? { toolChoice: choice } : {}),
     toolContext,
     maxOutputTokens: omitsMaxOutputTokens(metadata) ? undefined : body.max_output_tokens ?? (bridgedGemini ? 65536 : undefined),
     temperature: body.temperature,
@@ -1057,6 +1062,8 @@ export interface WriteResponsesStreamOptions {
   onForceStop?: (reason: string) => void;
   /** From translateResponsesRequest — resolves namespace/custom/tool_search tool calls back to Codex's shapes. */
   toolContext?: CodexToolContext;
+  /** Compaction can remove tools after translation. */
+  disableDsml?: boolean;
   /** Names the real route in terminal error lines; defaults to the requested model id. */
   logLabel?: string;
   /** Caller-owned response id, so a retried attempt keeps the id Codex already saw. */
@@ -1190,6 +1197,38 @@ export async function writeResponsesStream(
     return textItemId;
   };
 
+  // A leaked tool block has no message item. Defer only a possible marker
+  // and its suffix, so no provisional text index displaces a real tool call.
+  let prefix = '';
+  let markupAt = -1;
+  const emitText = (delta: string) => {
+    ensureTextItem();
+    emit('response.output_text.delta', {
+      type: 'response.output_text.delta', item_id: textItemId,
+      output_index: textOutputIndex, content_index: 0, delta,
+    });
+  };
+  const appendText = (delta: string) => {
+    textFull += delta;
+    if (options?.disableDsml) return emitText(delta);
+    if (markupAt !== -1) return;
+    const chunk = prefix + delta;
+    prefix = '';
+    if (!textItemId && chunk.length < 64 && !chunk.trim()) { prefix = chunk; return; }
+    for (let i = chunk.indexOf('<'); i >= 0; i = chunk.indexOf('<', i + 1)) {
+      const head = chunk.slice(i, i + 64).replace(/[|｜\s]/g, '').toLowerCase();
+      const marker = '<dsmltool_calls>';
+      const recognized = head.startsWith(marker);
+      if (!recognized && (chunk.length - i >= 64 || !marker.startsWith(head))) continue;
+      const prose = chunk.slice(0, i).trimEnd();
+      if (prose) emitText(prose);
+      if (recognized) markupAt = textFull.length - chunk.length + prose.length;
+      else prefix = chunk.slice(prose.length);
+      return;
+    }
+    if (chunk) emitText(chunk);
+  };
+
   const rememberToolState = (state: StreamingToolState): StreamingToolState => {
     toolStates.push(state);
     toolStatesById.set(state.itemId, state);
@@ -1309,21 +1348,8 @@ export async function writeResponsesStream(
         closeReasoningBlock();
         break;
 
-      case 'text-start':
-        // All prose deltas share one Responses item, including after a new SDK block.
-        ensureTextItem();
-        break;
-
       case 'text-delta':
-        ensureTextItem();
-        textFull += part.text ?? '';
-        emit('response.output_text.delta', {
-          type: 'response.output_text.delta',
-          item_id: textItemId,
-          output_index: textOutputIndex,
-          content_index: 0,
-          delta: part.text ?? '',
-        });
+        appendText(part.text ?? '');
         break;
 
       case 'tool-input-start': {
@@ -1449,23 +1475,21 @@ export async function writeResponsesStream(
 
   if (!finished && !loopDetected) return fail(new Error('Upstream stream ended without a finish event'));
   const incompleteReason = incompleteReasonForFinish(finishReason);
+  const commitTools = !loopDetected && !incompleteReason;
+  let dsml = commitTools && !toolStates.length && !options?.disableDsml && markupAt !== -1
+    ? parseDsmlToolCalls(textFull) : null;
+  if (dsml?.calls.some(call => options?.toolContext?.allowsDsml?.(call.name) === false)) dsml = null;
+  if (!dsml && markupAt !== -1) emitText(textFull.slice(markupAt));
+  else if (prefix) emitText(prefix);
+
   if (loopDetected) {
-    ensureTextItem();
     textFull += LOOP_NOTICE;
-    emit('response.output_text.delta', {
-      type: 'response.output_text.delta',
-      item_id: textItemId,
-      output_index: textOutputIndex,
-      content_index: 0,
-      delta: LOOP_NOTICE,
-    });
+    emitText(LOOP_NOTICE);
   }
 
   // Codex can execute the first output_item.done immediately. Validate the
   // whole batch before emitting any completion, even for delta-only providers.
-  const commitTools = !loopDetected && !incompleteReason;
-  const dsml = commitTools && !toolStates.length ? parseDsmlToolCalls(textFull) : null;
-  if (commitTools && (invalidTool || !toolStates.every(hasCompleteInput) || dsml?.calls.some(call => !call.name.trim()))) {
+  if (commitTools && (invalidTool || !toolStates.every(hasCompleteInput))) {
     return fail(new Error('Invalid or incomplete tool call'));
   }
 
@@ -1643,6 +1667,7 @@ export async function streamResponsesResponse(
       await writeResponsesStream(watchedStream, modelId, write, onDone, onProgress, {
         onForceStop: reason => abort.abort(new Error(reason)),
         toolContext,
+        disableDsml: !sdkParams.tools || sdkParams.toolChoice === 'none',
         logLabel: options?.logLabel,
         responseId: options?.responseId,
         skipCreated: options?.skipCreated,

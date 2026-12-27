@@ -28,6 +28,7 @@ export async function writeCodexPoolResponse(
       if (selected) {
         context.namespaceByFlatName = selected.namespaceByFlatName;
         context.customToolNames = selected.customToolNames;
+        context.allowsDsml = selected.allowsDsml;
       }
       if (part.type === 'finish') finalizing = true;
       yield part;

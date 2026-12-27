@@ -1028,9 +1028,7 @@ describe('writeResponsesStream', () => {
 
     expect(summaries[0]?.dsmlToolCallsRecovered).toBe(1);
 
-    // The client still saw the raw markup stream live (we can't know it's a tool call
-    // until the closing tag arrives) - but the final completed response, which is what
-    // Codex actually acts on, must carry a real function_call, not the garbled text.
+    // A markup-only answer has one real function call and no provisional text item.
     const events = parseSseEvents(chunks.join(''));
     const completed = events.find(e => e.event === 'response.completed')!.data.response;
     expect(completed.output).toEqual([
@@ -1041,6 +1039,48 @@ describe('writeResponsesStream', () => {
       }),
     ]);
     expect(completed.output.some((item: { type: string }) => item.type === 'message')).toBe(false);
+    expect(events.filter(e => e.event === 'response.output_item.added')).toHaveLength(1);
+    expect(events.find(e => e.event === 'response.output_item.done')?.data.output_index).toBe(0);
+  });
+
+  it.each(['ok', 'none', 'capped', 'quoted', 'unfinished'] as const)('handles a divided DSML marker with the active tool list (%s)', async mode => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    const params = translateResponsesRequest({
+      model: 'm', input: 'hi', tools: [{ type: 'function', name: 'read' }],
+      tool_choice: mode === 'none' ? 'none' : 'auto',
+    }, '@ai-sdk/anthropic', undefined, { maxTools: mode === 'capped' ? 0 : 20 });
+    const markup = '< | DSML | tool_calls>< | DSML | invoke name="read"></ | DSML | invoke>'
+      + (mode === 'unfinished' ? '' : '</ | DSML | tool_calls>');
+    const text = mode === 'quoted' ? '```xml\n' + markup + '\n```' : markup;
+    async function* stream() {
+      yield { type: 'text-start' };
+      for (const delta of text) yield { type: 'text-delta', text: delta };
+      yield { type: 'finish', finishReason: 'stop' };
+    }
+    await writeResponsesStream(stream(), 'm', c => chunks.push(c), undefined, undefined, { toolContext: params.toolContext });
+    const events = parseSseEvents(chunks.join(''));
+    const output = events.at(-1)!.data.response.output;
+    const deltas = events.filter(e => e.event === 'response.output_text.delta').map(e => e.data.delta).join('');
+    if (mode === 'ok') {
+      expect(output).toMatchObject([{ type: 'function_call', name: 'read' }]);
+      expect(deltas).toBe('');
+    } else {
+      expect(output).toMatchObject([{ type: 'message', content: [{ text }] }]);
+      expect(deltas).toBe(text);
+    }
+  });
+
+  it('streams ordinary less-than signs and prose before the terminal event', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() {
+      for (const text of ['Start ', '<', 'div> and 1 < 2']) yield { type: 'text-delta', text };
+      const deltas = parseSseEvents(chunks.join('')).filter(e => e.event === 'response.output_text.delta');
+      expect(deltas.map(e => e.data.delta).join('')).toBe('Start <div> and 1 < 2');
+      yield { type: 'finish', finishReason: 'stop' };
+    }
+    await writeResponsesStream(stream(), 'm', c => chunks.push(c));
   });
 
   it('routes recovered DSML through the same namespace and custom tool mapping as structured calls', async () => {
@@ -1058,6 +1098,7 @@ describe('writeResponsesStream', () => {
       customToolNames: new Set(['exec']),
     } });
     const events = parseSseEvents(chunks.join(''));
+    expect(events.filter(e => e.event === 'response.output_text.delta').map(e => e.data.delta).join('')).toBe('plan');
     expect(events.at(-1)?.data.response.output).toMatchObject([
       { type: 'message', content: [{ text: 'plan' }] },
       { type: 'function_call', id: expect.stringMatching(/^fc_/), namespace: 'mcp__server', name: 'read' },
