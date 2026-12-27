@@ -31,6 +31,23 @@ vi.mock('../src/registry/refresh-models.js', () => ({
 describe('provider credential API overrides', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('still allows a manual-only provider to save a key with the discovery warning', async () => {
+    const { refreshProviderModels } = await import('../src/registry/refresh-models.js');
+    const provider = { ...state.registry.providers[0]!, id: 'azure', templateId: 'azure' };
+    state.registry.providers.push(provider);
+    try {
+      vi.mocked(refreshProviderModels).mockResolvedValueOnce({
+        id: 'azure', name: 'Azure', ok: true, skipped: true, reason: 'Manual-only provider',
+      });
+      const response = createMockResponse();
+      handleUiApiRequest(createMockRequest('POST', '/api/providers/refresh', JSON.stringify({
+        providerId: 'azure', key: 'typed-key',
+      })), response.res);
+      await vi.waitFor(() => expect(response.result.data).not.toBe(''));
+      expect(JSON.parse(response.result.data)).toMatchObject({ ok: true, warning: 'Manual-only provider' });
+    } finally { state.registry.providers.pop(); }
+  });
+
   it('does not offer to save a rejected key when cached models are still available', async () => {
     const { refreshProviderModels } = await import('../src/registry/refresh-models.js');
     vi.mocked(refreshProviderModels).mockResolvedValueOnce({

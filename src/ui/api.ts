@@ -31,6 +31,7 @@ import {
 import { readBody, sendJson } from '../http-utils.js';
 import { loadRegistry } from '../registry/io.js';
 import { sameProviderTarget } from '../registry/validate.js';
+import { resolveModelSource } from '../registry/model-source.js';
 import { getAgentProviderModels, getModelDisplayNameOverride, getProviderModels, supportsManualModels } from '../registry/provider-models.js';
 import type { ManualModel } from '../registry/types.js';
 import {
@@ -1172,7 +1173,8 @@ async function handleProviderRefresh(req: IncomingMessage, res: ServerResponse):
     // Use the same refresh path as `relay-ai providers refresh-models` so counts match CLI
     const result = await refreshProviderModels(providerId, apiKey, registry);
     // A cached fallback cannot validate the key the user is about to save.
-    if (result.ok && !(explicitKey && result.skipped)) {
+    const unverified = explicitKey && result.skipped && resolveModelSource(registryProvider) !== 'manual-only';
+    if (result.ok && !unverified) {
       sendJson(res, 200, {
         ok: true,
         count: result.modelCount ?? result.previousModelCount ?? 0,
