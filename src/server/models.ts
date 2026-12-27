@@ -1,6 +1,6 @@
 // src/server/models.ts
 import { resolveContextWindow } from '../context-window.js';
-import { stripOneMContextSuffix } from '../context-model-id.js';
+import { hasOneMContextSuffix, stripOneMContextSuffix } from '../context-model-id.js';
 import { aliasModelId } from '../proxy.js';
 import { maskGatewayModelId } from './vendor-mask.js';
 import type { FreeStatus } from '../free-models.js';
@@ -148,12 +148,26 @@ export function gatewayAliasId(model: ServerModelInfo): string {
 }
 
 /** Build once per catalog snapshot, not once per row on every request. */
-function indexModelIds(models: ServerModelInfo[]) {
+function indexModelIds(models: ServerModelInfo[], opts?: GatewayModelOptions) {
   const first = new Map<string, ServerModelInfo>();
   const collisions = new Set<string>();
   for (const model of models) {
     if (first.has(model.id)) collisions.add(model.id);
     else first.set(model.id, model);
+  }
+  // Reserve exact ids first. A bare 1M compatibility alias belongs to the
+  // first eligible entry only when no account actually registered that id.
+  if (opts?.longContextDisplay === 'single-1m') {
+    for (const model of models) {
+      if (!model.id.startsWith('claude-') && !hasOneMContextSuffix(model.id)) continue;
+      if (!usesSingleOneMEntry(model, opts)) continue;
+      const bare = stripOneMContextSuffix(model.id);
+      if (!first.has(bare)) first.set(bare, model);
+      const tagged = bare + '[1m]';
+      if (bare.startsWith('claude-') && !first.has(tagged) && gatewayAliasId({ ...model, id: bare }) === bare) {
+        first.set(tagged, model);
+      }
+    }
   }
   return { first, collisions };
 }
@@ -197,7 +211,7 @@ export function gatewayModelIdentity(
   models: ServerModelInfo[],
   opts?: GatewayModelOptions,
 ): GatewayModelIdentity {
-  return indexedIdentity(model, indexModelIds(models), opts, !models.includes(model));
+  return indexedIdentity(model, indexModelIds(models, opts), opts, !models.includes(model));
 }
 
 function indexedIdentity(
@@ -214,14 +228,15 @@ function indexedIdentity(
   if (publicId !== model.id) ids.push(publicId);
 
   const singleOneM = usesSingleOneMEntry(model, opts);
+  const bare = singleOneM ? stripOneMContextSuffix(model.id) : model.id;
   if (singleOneM) {
-    const bareModel = { ...model, id: stripOneMContextSuffix(model.id) };
+    const bareModel = { ...model, id: bare };
     const rawBareAlias = gatewayAliasId(bareModel);
     const exposedBareAlias = opts?.maskGatewayIds
       ? maskGatewayModelId(rawBareAlias)
       : rawBareAlias;
     ids.push(
-      stripOneMContextSuffix(model.id),
+      bare,
       rawBareAlias,
       `${rawBareAlias}[1m]`,
       exposedBareAlias,
@@ -231,15 +246,18 @@ function indexedIdentity(
 
   if (opts?.maskGatewayIds) {
     const rawAlias = gatewayAliasId(singleOneM
-      ? { ...model, id: stripOneMContextSuffix(model.id) }
+      ? { ...model, id: bare }
       : model);
     if (rawAlias !== publicId) ids.push(rawAlias);
   }
 
-  return {
-    publicId,
-    compatibilityIds: [...new Set(ids)],
-  };
+  const compatible = new Set(ids);
+  if (singleOneM && !standalone) {
+    // For an unscoped Claude route the raw and exposed aliases can also be bare.
+    if (first.get(bare) !== model) compatible.delete(bare);
+    if (bare.startsWith('claude-') && first.get(bare + '[1m]') !== model) compatible.delete(bare + '[1m]');
+  }
+  return { publicId, compatibilityIds: [...compatible] };
 }
 
 export function buildServerSubagentModelRouting(
@@ -247,7 +265,7 @@ export function buildServerSubagentModelRouting(
   parentModel: ServerModelInfo,
   opts?: GatewayModelOptions,
 ): SubagentModelRouting {
-  const index = indexModelIds(models);
+  const index = indexModelIds(models, opts);
 
   return {
     parentModelId: exposedGatewayAliasId(parentModel, opts),
@@ -294,7 +312,7 @@ function usesSingleOneMEntry(model: ServerModelInfo, opts?: GatewayModelOptions)
 /** Catalog with alias → model lookup for gateway clients (Claude Desktop, Claude Code). */
 export function createGatewayModelCatalog(models: ServerModelInfo[], opts?: GatewayModelOptions): ModelCatalog {
   const byId = new Map<string, ServerModelInfo>();
-  const index = indexModelIds(models);
+  const index = indexModelIds(models, opts);
   for (const model of models) {
     const identity = indexedIdentity(model, index, opts);
     for (const compatibleId of identity.compatibilityIds) {
