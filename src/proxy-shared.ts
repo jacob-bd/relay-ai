@@ -122,15 +122,26 @@ export interface DsmlParseResult {
  *  guess at incomplete arguments). */
 export function parseDsmlToolCalls(text: string): DsmlParseResult | null {
   const outer = DSML_BLOCK_RE.exec(text);
-  if (!outer) return null;
+  if (!outer || text.slice(outer.index + outer[0].length).trim()) return null;
+  // Recover one terminal batch. Quoted examples and broken siblings stay prose.
+  const prefix = text.slice(0, outer.index);
+  if (/^[ \t]*>/.test(prefix.slice(prefix.lastIndexOf('\n') + 1))
+    || (prefix.match(/^[ \t]*(?:`{3,}|~{3,})/gm)?.length ?? 0) % 2) return null;
 
   const calls: DsmlToolCall[] = [];
+  let end = 0;
   for (const invokeMatch of outer[1]!.matchAll(DSML_INVOKE_RE)) {
+    if (outer[1]!.slice(end, invokeMatch.index).trim()) return null;
+    end = invokeMatch.index! + invokeMatch[0].length;
     const name = invokeMatch[1]!;
     const body = invokeMatch[2]!;
-    const args: Record<string, unknown> = {};
+    const args: Record<string, unknown> = Object.create(null);
+    let paramEnd = 0;
     for (const paramMatch of body.matchAll(DSML_PARAM_RE)) {
+      if (body.slice(paramEnd, paramMatch.index).trim()) return null;
+      paramEnd = paramMatch.index! + paramMatch[0].length;
       const paramName = paramMatch[1]!;
+      if (Object.hasOwn(args, paramName)) return null;
       const isJson = paramMatch[2] === 'false';
       const rawValue = paramMatch[3] ?? '';
       if (isJson) {
@@ -143,11 +154,12 @@ export function parseDsmlToolCalls(text: string): DsmlParseResult | null {
         args[paramName] = rawValue;
       }
     }
+    if (body.slice(paramEnd).trim() || !name.trim()) return null;
     calls.push({ name, args });
   }
-  if (!calls.length) return null;
+  if (!calls.length || outer[1]!.slice(end).trim()) return null;
 
-  return { leadingText: text.slice(0, outer.index).trim(), calls };
+  return { leadingText: prefix.trim(), calls };
 }
 
 /** Parse one SSE line into a JSON payload string, or null if not a data line. */
