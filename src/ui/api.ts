@@ -1177,7 +1177,7 @@ async function handleProviderRefresh(req: IncomingMessage, res: ServerResponse):
     if (result.ok && !unverified) {
       sendJson(res, 200, {
         ok: true,
-        count: result.modelCount ?? result.previousModelCount ?? 0,
+        count: result.modelCount ?? result.previousModelCount ?? getAgentProviderModels(registryProvider).length,
         ...(result.notice ? { notice: result.notice } : {}),
         ...(result.reason ? { warning: result.reason } : {}),
       });

@@ -33,7 +33,10 @@ describe('provider credential API overrides', () => {
 
   it('still allows a manual-only provider to save a key with the discovery warning', async () => {
     const { refreshProviderModels } = await import('../src/registry/refresh-models.js');
-    const provider = { ...state.registry.providers[0]!, id: 'azure', templateId: 'azure' };
+    const provider = {
+      ...state.registry.providers[0]!, id: 'azure', templateId: 'azure',
+      modelsCache: { models: [{ id: 'gpt-4o', name: 'GPT-4o', modelFormat: 'openai' }] },
+    };
     state.registry.providers.push(provider);
     try {
       vi.mocked(refreshProviderModels).mockResolvedValueOnce({
@@ -44,7 +47,7 @@ describe('provider credential API overrides', () => {
         providerId: 'azure', key: 'typed-key',
       })), response.res);
       await vi.waitFor(() => expect(response.result.data).not.toBe(''));
-      expect(JSON.parse(response.result.data)).toMatchObject({ ok: true, warning: 'Manual-only provider' });
+      expect(JSON.parse(response.result.data)).toMatchObject({ ok: true, count: 1, warning: 'Manual-only provider' });
     } finally { state.registry.providers.pop(); }
   });
 
