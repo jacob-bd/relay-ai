@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Cut-off answers are no longer reported as finished.** Non-streaming Anthropic Messages responses now return `stop_reason: "max_tokens"` when the model hits its output limit, as streaming responses already do.
+
 ## [0.22.23] - 2026-12-25
 
 ### Added

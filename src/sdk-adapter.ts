@@ -632,7 +632,7 @@ export async function generateAnthropicResponse(
         };
       }),
     ],
-    stop_reason: finishReason === 'tool-calls' ? 'tool_use' : 'end_turn',
+    stop_reason: finishReason === 'tool-calls' ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
     usage: toAnthropicUsage(usage),
   };
 }

@@ -94,6 +94,29 @@ describe('generateAnthropicResponse with the real SDK stream collector', () => {
         usage: { input_tokens: 3, output_tokens: 4 },
       });
   });
+
+  it('reports max_tokens when the collected stream hits the output limit', async () => {
+    const model = streamingModel([
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: 'text-1' },
+      { type: 'text-delta', id: 'text-1', delta: 'cut off' },
+      { type: 'text-end', id: 'text-1' },
+      {
+        type: 'finish',
+        finishReason: { unified: 'length', raw: 'length' },
+        usage: {
+          inputTokens: { total: 3, noCache: 3, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 4, text: 4, reasoning: 0 },
+        },
+      },
+    ]);
+
+    await expect(generateAnthropicResponse(model, params, 'gpt-6-astra', { forceStream: true }))
+      .resolves.toMatchObject({
+        content: [{ type: 'text', text: 'cut off' }],
+        stop_reason: 'max_tokens',
+      });
+  });
 });
 
 describe('SDK retries for transient provider errors', () => {
