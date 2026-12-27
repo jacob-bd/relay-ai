@@ -36,7 +36,13 @@ const catalog = {
       id: 'deepseek/deepseek-v4.1-flash-uncensored',
       name: 'DeepSeek V4.1 Flash 1214 (Uncensored)',
       context_length: 1048576,
-      pricing: { prompt: '0.00000014', completion: '0.00000055', input_cache_read: '0.000000045' },
+      pricing: { prompt: '0.0000000765', completion: '0.000000342', input_cache_read: '0.00000003' },
+    },
+    {
+      id: 'deepseek/deepseek-v4.1-flash-uncensored-fast',
+      name: 'DeepSeek V4.1 Flash 1214 Fast (Uncensored)',
+      context_length: 1048576,
+      pricing: { prompt: '0.000000108', completion: '0.000000405', input_cache_read: '0.00000005' },
     },
     {
       id: 'qwen/qwen4-35b-a3b-uncensored',
@@ -88,7 +94,7 @@ describe('bf16.ai provider', () => {
 
   it('adds through the registry flow and parses vendor-prefixed IDs, context windows, and pricing', async () => {
     const template = getTemplateById('bf16')!;
-    expect(await addProviderFromTemplate(template, 'test-key')).toMatchObject({ added: true, modelCount: 4 });
+    expect(await addProviderFromTemplate(template, 'test-key')).toMatchObject({ added: true, modelCount: 5 });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toBe(`${baseURL}/models`);
     expect(new Headers((init as RequestInit | undefined)?.headers).get('authorization')).toBe('Bearer test-key');
@@ -97,12 +103,14 @@ describe('bf16.ai provider', () => {
     expect(provider!.models.map(m => [m.id, m.modelFormat, m.completionsUrl, m.contextWindow])).toEqual([
       ['bf16/auto', 'openai', `${baseURL}/chat/completions`, 1048576],
       ['deepseek/deepseek-v4.1-flash-uncensored', 'openai', `${baseURL}/chat/completions`, 1048576],
+      ['deepseek/deepseek-v4.1-flash-uncensored-fast', 'openai', `${baseURL}/chat/completions`, 1048576],
       ['qwen/qwen4-35b-a3b-uncensored', 'openai', `${baseURL}/chat/completions`, 1048576],
       ['zai-org/glm-5.4-uncensored', 'openai', `${baseURL}/chat/completions`, 1048576],
     ]);
-    expect(provider!.models[1]?.cost).toEqual({ input: 0.14, output: 0.55, cache_read: 0.045 });
-    expect(provider!.models[2]?.cost).toEqual({ input: 0.058, output: 0.34, cache_read: 0.02 });
-    expect(provider!.models[3]?.cost).toEqual({ input: 2, output: 4.4, cache_read: 0.28 });
+    expect(provider!.models[1]?.cost).toEqual({ input: 0.0765, output: 0.342, cache_read: 0.03 });
+    expect(provider!.models[2]?.cost).toEqual({ input: 0.108, output: 0.405, cache_read: 0.05 });
+    expect(provider!.models[3]?.cost).toEqual({ input: 0.058, output: 0.34, cache_read: 0.02 });
+    expect(provider!.models[4]?.cost).toEqual({ input: 2, output: 4.4, cache_read: 0.28 });
   });
 
   it('scopes vendor-prefixed model IDs under the bf16 provider alias', () => {
