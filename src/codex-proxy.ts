@@ -380,6 +380,12 @@ export interface CodexProxyHandle {
 const PROXY_PLACEHOLDER_KEY = 'proxy-local';
 export const MAX_CODEX_REQUEST_BYTES = 32 * 1024 * 1024;
 
+function parseResponseRequest(raw: string): Record<string, unknown> {
+  const body = JSON.parse(raw);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Expected a JSON object');
+  return body;
+}
+
 function codexRouteLookupIds(requestedModel: string): string[] {
   const ids = routeLookupIds(requestedModel);
   const bare = parseCodexAppModelSlug(requestedModel);
@@ -839,7 +845,7 @@ export async function startCodexProxy(
     };
     process.on('unhandledRejection', onRejection);
 
-    const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const url = req.url ?? '/';
       const parsedUrl = new URL(url, 'http://127.0.0.1');
       const mixedPath = mixedNative ? parseMixedProxyPath(parsedUrl.pathname, mixedNative.capability) : null;
@@ -996,7 +1002,7 @@ export async function startCodexProxy(
 
         let body: Record<string, unknown>;
         try {
-          body = JSON.parse(rawBody);
+          body = parseResponseRequest(rawBody);
         } catch (err) {
           if (debug) {
             const headers = JSON.stringify(req.headers);
@@ -1389,6 +1395,17 @@ export async function startCodexProxy(
       }
 
       sendJson(res, 404, { error: { message: 'Not found', type: 'invalid_request_error' } });
+    };
+
+    const server = createServer((req, res) => {
+      // Session-specific model creation can reject before the SDK request begins.
+      void handleRequest(req, res).catch(err => {
+        if (res.destroyed || res.writableEnded) return;
+        if (res.headersSent) return res.destroy();
+        const message = formatUpstreamError(err);
+        log(`request failed: ${message}`);
+        sendJson(res, 500, { error: { message, type: 'api_error' } });
+      });
     });
 
 
@@ -1677,7 +1694,7 @@ export async function startCodexProxy(
 
           void (async () => {
           let body: Record<string, unknown>;
-          try { body = JSON.parse(frameText); } catch {
+          try { body = parseResponseRequest(frameText); } catch {
             if (debug) log(`WS Error: Invalid JSON body: rawBody=${JSON.stringify(frameText.slice(0, 2000))}`);
             sendWsEvent(`event: error\ndata: ${JSON.stringify({ error: { message: 'Invalid JSON', type: 'invalid_request_error' } })}\n\n`);
             closeSocket(); return;
@@ -2081,7 +2098,12 @@ export async function startCodexProxy(
             writeResponsesErrorStream(modelId, msg, sendWsEvent, status);
           }
           externalActive = false;
-          })();
+          })().catch(err => {
+            if (socketClosing || socket.destroyed) return;
+            if (!externalActive) return closeSocket(1011);
+            externalActive = false;
+            writeResponsesErrorStream(currentRequestModel, formatUpstreamError(err), sendWsEvent, 500);
+          });
         }
       };
 

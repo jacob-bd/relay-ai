@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { once } from 'node:events';
+import { WebSocket } from 'ws';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createLanguageModel } from '../src/provider-factory.js';
 import { translateResponsesRequest } from '../src/codex-responses-adapter.js';
 import { startCodexProxy, type CodexProxyHandle } from '../src/codex-proxy.js';
 
@@ -25,4 +28,56 @@ describe('stream path errors after headers (review fix)', () => {
     expect(text).toContain('event: response.failed');
     expect(text).toContain('translate exploded');
   }, 10_000);
+});
+
+const routes = [{ modelId: 'm', npm: '@ai-sdk/anthropic', apiKey: 'x', upstreamModelId: 'claude-opus-5-5', providerId: 'anthropic' }];
+const request = { model: 'm', input: 'hi', stream: true };
+
+describe('Codex request failures', () => {
+  let handle: CodexProxyHandle;
+  let client: WebSocket | undefined;
+  beforeEach(async () => { handle = await startCodexProxy(routes, { requireAuth: false }); });
+  afterEach(() => { client?.terminate(); client = undefined; handle.close(); });
+
+  const post = (body: unknown) => fetch(`http://127.0.0.1:${handle.port}/v1/responses`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', session_id: 'http' },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(2_000),
+  });
+
+  async function connect() {
+    client = new WebSocket(`ws://127.0.0.1:${handle.port}/v1/responses`, { headers: { session_id: 'ws' } });
+    await once(client, 'open');
+    return client;
+  }
+
+  it.each([{ body: null }, { body: [] }, { body: 'bad' }])('rejects non-object HTTP body $body', async ({ body }) => {
+    expect((await post(body)).status).toBe(400);
+  });
+
+  it('rejects JSON null on a WebSocket', async () => {
+    const ws = await connect();
+    ws.send('null');
+    const [data] = await once(ws, 'message', { signal: AbortSignal.timeout(2_000) });
+    expect(JSON.parse(data.toString()).error.type).toBe('invalid_request_error');
+  });
+
+  it('reports HTTP session model failures before sending stream headers and recovers', async () => {
+    vi.mocked(createLanguageModel).mockRejectedValueOnce(new Error('session model unavailable'));
+    const res = await post(request);
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.message).toContain('session model unavailable');
+    expect(await (await post(request)).text()).toContain('translate exploded');
+  });
+
+  it('clears the busy flag on session failure and reuses the socket', async () => {
+    const ws = await connect();
+    vi.mocked(createLanguageModel).mockRejectedValueOnce(new Error('session model unavailable'));
+    const events: { type: string; response?: { error?: { message: string } } }[] = [];
+    ws.on('message', data => events.push(JSON.parse(data.toString())));
+    ws.send(JSON.stringify(request));
+    await vi.waitFor(() => expect(events[0]?.response?.error?.message).toContain('session model unavailable'));
+    ws.send(JSON.stringify(request));
+    await vi.waitFor(() => expect(events.at(-1)?.response?.error?.message).toContain('translate exploded'));
+    expect(events.map(e => e.type)).toEqual(['response.failed', 'response.created', 'response.failed']);
+  });
 });
