@@ -1,4 +1,5 @@
 // src/env.ts
+import { isDeepStrictEqual } from 'node:util';
 import { CONFLICTING_ENV_VARS, PARENT_SESSION_ENV_VARS } from './constants.js';
 import { claudeCodeClientModelId, stripOneMContextSuffix } from './context-model-id.js';
 import { resolveContextWindow } from './context-window.js';
@@ -568,7 +569,13 @@ async function refreshOAuthKeyringAccount(
       // A plan lookup can update metadata without replacing this sign-in.
       // The old refresh token may already be spent, so retain the rotation.
       if (!('error' in result) && replacement.providerData) {
-        result.providerData = { ...replacement.providerData, ...result.providerData };
+        // The refresh result also copies old metadata. Prefer only the fields
+        // changed by the concurrent writer, keeping new exchange data elsewhere.
+        for (const [key, value] of Object.entries(replacement.providerData)) {
+          if (!isDeepStrictEqual(value, cred.providerData?.[key])) {
+            result.providerData = { ...result.providerData, [key]: value };
+          }
+        }
       }
     }
 

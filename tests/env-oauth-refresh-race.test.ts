@@ -37,11 +37,12 @@ vi.mock('@napi-rs/keyring', () => ({
 
 vi.mock('../src/oauth/refresh.js', async importOriginal => ({
   ...(await importOriginal<typeof import('../src/oauth/refresh.js')>()),
-  refreshStoredOAuthCredential: vi.fn(async (providerId: string, cred: { refresh: string }) => {
+  refreshStoredOAuthCredential: vi.fn(async (providerId: string, cred: { refresh: string; providerData?: Record<string, unknown> }) => {
     state.refreshCalls.push({ providerId, refresh: cred.refresh });
     await state.duringRefresh?.();
     if (state.refreshError) throw state.refreshError;
-    return { type: 'oauth', access: 'REFRESHED', refresh: 'R-NEXT', expires: Date.now() + 3_600_000 };
+    const { tokensToStoredCredential } = await import('../src/oauth/types.js');
+    return tokensToStoredCredential({ access_token: 'REFRESHED', refresh_token: 'R-NEXT' }, cred.refresh, undefined, cred.providerData);
   }),
 }));
 
@@ -129,6 +130,16 @@ describe('OAuth refresh across processes', () => {
     };
     expect(await resolveProviderCredential('openai-oauth', AUTH_REF)).toBe('REFRESHED');
     expect(JSON.parse(state.store.get(ACCOUNT)!)).toMatchObject({ refresh: 'R-NEXT', providerData: { plan: 'new' } });
+  });
+
+  it('keeps a newly discovered Copilot plan when rotation carries a stale plan', async () => {
+    const account = 'oauth:provider:github-copilot';
+    const expired = { ...JSON.parse(cred('A1', 'R1', -1000)), providerData: { copilot: { lookup_status: 'unknown' } } };
+    const paid = { copilot: { is_free_plan: false, lookup_status: 'ok' } };
+    state.store.set(account, JSON.stringify(expired));
+    state.duringRefresh = () => { state.store.set(account, JSON.stringify({ ...expired, providerData: paid })); };
+    expect(await resolveProviderCredential('github-copilot', `keyring:${account}`)).toBe('REFRESHED');
+    expect(JSON.parse(state.store.get(account)!)).toMatchObject({ refresh: 'R-NEXT', providerData: paid });
   });
 
   it.each(refreshOutcomes)('keeps a new sign-in during a %s for the previous one', async (_case, error) => {
