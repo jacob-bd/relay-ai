@@ -5,6 +5,7 @@
 // unwrap `{response: ...}` so the Google SDK sees native Gemini payloads.
 
 import { randomUUID } from 'node:crypto';
+import { routeTokenRefresh } from '../upstream-forward.js';
 import type { LanguageModel } from 'ai';
 import {
   applyGoogleThinkingLevelToBody,
@@ -121,7 +122,8 @@ export function createCloudCodeFetch(
   options: AntigravityCloudCodeModelOptions,
   fetchImpl?: typeof globalThis.fetch,
 ): typeof globalThis.fetch {
-  let accessToken = options.accessToken;
+  const state = { apiKey: options.accessToken };
+  const refresh = routeTokenRefresh(state, options.refreshToken);
   return async (input, init) => {
     const startedAt = options.onDebug ? performance.now() : 0;
     const diagnosticId = options.onDebug ? randomUUID() : '';
@@ -217,16 +219,15 @@ export function createCloudCodeFetch(
     };
 
     // The token *this* request actually sent. Comparing the refresh result
-    // against the shared `accessToken` instead would let whichever concurrent
+    // against the shared `state.apiKey` instead would let whichever concurrent
     // request refreshed first suppress every other in-flight request's retry.
-    const tokenUsed = accessToken;
+    const tokenUsed = state.apiKey;
     let { response, index: servedByIndex } = await sendWithFailover(tokenUsed);
 
-    if (response.status === 401 && options.refreshToken && !signal?.aborted) {
+    if (response.status === 401 && refresh && !signal?.aborted) {
       debug('status=401 — refreshing credential');
-      const refreshed = await options.refreshToken().catch(() => null);
+      const refreshed = await refresh(tokenUsed).catch(() => null);
       if (refreshed && refreshed !== tokenUsed && !signal?.aborted) {
-        accessToken = refreshed;
         discardResponse(response);
         // One refresh, one retry — resuming the ordered fallback *at* the
         // endpoint that issued the 401. Earlier endpoints already failed for

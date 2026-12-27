@@ -281,6 +281,30 @@ describe('cloud-code handler 401 retry', () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it('keeps the new Cloud Code token even if the retry fails before headers', async () => {
+    const route: ProxyRoute = {
+      aliasId: 'claude-cloud', realModelId: 'cloud', displayName: 'Cloud', apiKey: 'old',
+      upstreamUrl: 'https://cloud.invalid', modelFormat: 'cloud-code', providerId: 'antigravity',
+      authType: 'oauth', providerData: { projectId: 'project' }, refreshToken: async () => 'new',
+    };
+    const auth: string[] = [];
+    vi.stubGlobal('fetch', async (_: unknown, opts: RequestInit) => {
+      auth.push(new Headers(opts.headers).get('authorization')!);
+      if (auth.length === 1) return new Response('expired', { status: 401 });
+      if (auth.length === 2) throw new Error('reset');
+      return new Response('data: {"response":{"candidates":[{"finishReason":"STOP"}]}}\n\n');
+    });
+    const proxy = await startProxyCatalog([route], route.aliasId, false);
+    const send = () => postToProxy(proxy.port, proxy.token, {
+      model: route.aliasId, max_tokens: 100, messages: [{ role: 'user', content: 'hi' }], stream: false,
+    });
+    try {
+      expect((await send()).status).toBe(502);
+      expect((await send()).status).toBe(200);
+      expect(auth).toEqual(['Bearer old', 'Bearer new', 'Bearer new']);
+    } finally { proxy.close(); }
+  });
+
   it('retries with refreshed token on upstream 401 and succeeds', async () => {
     const refreshToken = vi.fn().mockResolvedValue('refreshed-token');
     const route: ProxyRoute = {

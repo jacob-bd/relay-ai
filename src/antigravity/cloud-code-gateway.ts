@@ -21,7 +21,7 @@ import {
 import { silenceSdkWarnings } from '../sdk-adapter.js';
 import { formatUpstreamError, formatUpstreamErrorTrace } from '../codex/upstream-error.js';
 import { pipeResponseBody, readBody, responseAbortSignal } from '../http-utils.js';
-import { fetchWithOAuthRetry } from '../upstream-forward.js';
+import { fetchWithOAuthRetry, routeTokenRefresh } from '../upstream-forward.js';
 import { RecentSessions } from '../session-cache.js';
 import {
   sanitizeUnsupportedInlineData,
@@ -610,9 +610,7 @@ async function handleCloudCodeForwardRequest(
 
   const signal = responseAbortSignal(res);
   const bodyJson = JSON.stringify(upstreamBody);
-  const token = route.apiKey;
-  const refresh = route.refreshToken;
-  const { response: upstream, apiKey } = await fetchWithOAuthRetry(token, key => fetch(endpoint, {
+  const { response: upstream } = await fetchWithOAuthRetry(route.apiKey, key => fetch(endpoint, {
     method: 'POST',
     signal,
     headers: {
@@ -621,8 +619,7 @@ async function handleCloudCodeForwardRequest(
       'User-Agent': ANTIGRAVITY_USER_AGENT,
     },
     body: bodyJson,
-  }), refresh && (async () => route.apiKey === token ? refresh() : route.apiKey), signal);
-  if (route.apiKey === token) route.apiKey = apiKey;
+  }), routeTokenRefresh(route, route.refreshToken), signal);
 
   if (!upstream.ok) {
     const errBody = await upstream.text();

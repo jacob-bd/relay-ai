@@ -22,9 +22,7 @@ import {
 } from '../openai-adapter.js';
 import { sendJson, readBody, responseAbortSignal } from '../http-utils.js';
 import { ANTHROPIC_SSE_PING, GENERIC_SSE_KEEPALIVE, startPoolSseKeepalive } from '../pool/keepalive.js';
-import { relayAnthropicMessages } from '../upstream-forward.js';
-import { resolveProviderCredential } from '../env.js';
-import { oauthAuthRef } from '../registry/import-build.js';
+import { relayAnthropicMessages, routeTokenRefresh } from '../upstream-forward.js';
 import { providerRefreshToken } from '../provider-runtime.js';
 import {
   injectClaudeCodeBillingSystemLine,
@@ -278,9 +276,7 @@ async function handleAnthropicMessages(
       effectiveBeta = selectBetaFlags(forwardBody, upstreamModelId(model), inboundBeta);
     }
 
-    const refreshToken = isOAuth && model.providerId
-      ? () => resolveProviderCredential(model.providerId!, oauthAuthRef(model.providerId!))
-      : undefined;
+    const refreshToken = providerRefreshToken(model.providerId, model.authType);
 
     plog(() => `anthropic-passthrough → ${messagesUrl} oauth=${isOAuth} stream=${clientWantsStream}`);
     await relayAnthropicMessages(
@@ -289,8 +285,7 @@ async function handleAnthropicMessages(
       message => plog(message),
       claudeCodeSessionId,
       upstreamHeaders,
-      refreshToken,
-      refreshed => { model.apiKey = refreshed; },
+      routeTokenRefresh(model, refreshToken),
     );
     return;
   }

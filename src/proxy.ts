@@ -10,7 +10,7 @@ import { formatAnthropicModelEntry, formatAnthropicModelList } from './server/mo
 import { anthropicMessagesEndpoint, anthropicModelsEndpoint, estimateAnthropicInputTokens } from './anthropic-endpoints.js';
 import { claudeCodeClientModelId, routeLookupIds, stripOneMContextSuffix } from './context-model-id.js';
 import {getProxyDebugLogPath, redactTraceLine, resetTraceLog, localTimestamp } from './trace-log.js';
-import { fetchWithOAuthRetry, relayAnthropicMessages, UpstreamUnreachableError } from './upstream-forward.js';
+import { fetchWithOAuthRetry, relayAnthropicMessages, routeTokenRefresh, UpstreamUnreachableError } from './upstream-forward.js';
 import {
   CLAUDE_CODE_CLI_VERSION,
   injectClaudeCodeBillingSystemLine,
@@ -110,7 +110,7 @@ export interface ProxyRoute {
   oauthAccountId?: string;
   providerData?: Record<string, unknown>;
   /** Called once on upstream HTTP 401 to get a refreshed OAuth token. Retry happens only if token differs from current apiKey. */
-  refreshToken?: () => Promise<string | null>;
+  refreshToken?: (rejectedToken?: string) => Promise<string | null>;
   supportedParameters?: string[];
   reasoning?: boolean;
   interleavedReasoningField?: string;
@@ -388,8 +388,8 @@ export function startProxyCatalog(
             message => plog(message),
             claudeCodeSessionId,
             upstreamHeaders,
-            route.refreshToken,
-            refreshed => { route.apiKey = refreshed; },
+            routeTokenRefresh(route, route.refreshToken),
+            undefined,
             true,
           );
         } catch (err) {
@@ -531,9 +531,9 @@ export function startProxyCatalog(
           });
 
         try {
-          const retryResult = await fetchWithOAuthRetry(apiKey, fetchCloudCode, route.refreshToken, signal);
-          const upstream = retryResult.response;
-          if (retryResult.refreshed) route.apiKey = retryResult.apiKey;
+          const { response: upstream } = await fetchWithOAuthRetry(
+            apiKey, fetchCloudCode, routeTokenRefresh(route, route.refreshToken), signal,
+          );
 
           if (!upstream.ok) {
             const errBody = await upstream.text();

@@ -937,6 +937,28 @@ describe('Cloud Code concurrent 401 refresh', () => {
     return { responses, authHeaders, fetchImpl, refreshCalls };
   }
 
+  it('reuses a completed rotation for a delayed 401 on an older request', async () => {
+    const { createCloudCodeFetch } = await import('../src/core/antigravity-model.js');
+    const refreshToken = vi.fn().mockResolvedValue(NEW_TOKEN);
+    const delayed = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const auth: string[] = [];
+    const request = createCloudCodeFetch({ modelId: UPSTREAM_MODEL, projectId: PROJECT_ID, accessToken: OLD_TOKEN, refreshToken },
+      async (_, init) => {
+        auth.push(new Headers(init?.headers).get('authorization')!);
+        if (auth.length === 1) { started.resolve(); return delayed.promise; }
+        return auth.length === 2 ? jsonResponse({}, 401) : jsonResponse({ response: geminiTextPayload('ok') });
+      });
+    const send = () => request(unaryUrl(), { method: 'POST', body: JSON.stringify({ contents: [] }) });
+    const first = send();
+    await started.promise;
+    expect((await send()).status).toBe(200);
+    delayed.resolve(jsonResponse({}, 401));
+    expect((await first).status).toBe(200);
+    expect(auth).toEqual([OLD_TOKEN, OLD_TOKEN, NEW_TOKEN, NEW_TOKEN].map(token => 'Bearer ' + token));
+    expect(refreshToken).toHaveBeenCalledOnce();
+  });
+
   it('lets both concurrent 401s retry with the refreshed token (unary)', async () => {
     const { responses, authHeaders, fetchImpl } = await runConcurrentPair();
     expect(responses.map(r => r.status)).toEqual([200, 200]);

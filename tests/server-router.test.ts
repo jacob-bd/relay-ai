@@ -58,7 +58,7 @@ async function readRequestBody(req: Parameters<typeof createServer>[0] extends (
   return raw ? JSON.parse(raw) : null;
 }
 
-async function startUpstream(responseBody: any): Promise<{ baseUrl: string; requests: UpstreamRequest[]; close: () => Promise<void> }> {
+async function startUpstream(responseBody: any, rejectToken?: string): Promise<{ baseUrl: string; requests: UpstreamRequest[]; close: () => Promise<void> }> {
   const requests: UpstreamRequest[] = [];
   const server = createServer(async (req, res) => {
     requests.push({
@@ -70,6 +70,10 @@ async function startUpstream(responseBody: any): Promise<{ baseUrl: string; requ
       body: await readRequestBody(req),
     });
 
+    if (rejectToken && req.headers.authorization === 'Bearer ' + rejectToken) {
+      res.writeHead(401).end('expired');
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(responseBody));
   });
@@ -145,6 +149,30 @@ afterEach(async () => {
 });
 
 describe('server router', () => {
+  it('recovers from an early Claude OAuth rejection and reuses the rotation', async () => {
+    const env = await import('../src/env.js');
+    const normal = vi.spyOn(env, 'resolveProviderCredential').mockResolvedValue('old');
+    const force = vi.spyOn(env, 'forceRefreshProviderCredential').mockResolvedValue('new');
+    const upstream = await startUpstream({ id: 'ok' }, 'old');
+    handles.push(upstream);
+    const entry: ServerModelInfo = {
+      ...model('claude-test', 'anthropic', 'claude-code-2'), providerId: 'claude-code-2',
+      authType: 'oauth', apiKey: 'old', baseUrl: upstream.baseUrl,
+    };
+    const server = await startTestServer({ catalog: createGatewayModelCatalog([entry]) });
+    try {
+      for (let i = 0; i < 2; i++) {
+        const response = await fetch(server.url + '/anthropic/v1/messages', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model: entry.id, messages: [{ role: 'user', content: 'hello' }] }),
+        });
+        expect(response.status, await response.text()).toBe(200);
+      }
+      expect(force).toHaveBeenCalledWith('claude-code-2', 'keyring:oauth:provider:claude-code-2', undefined, 'old');
+      expect(upstream.requests.map(r => r.authorization)).toEqual(['Bearer old', 'Bearer new', 'Bearer new']);
+    } finally { normal.mockRestore(); force.mockRestore(); }
+  });
+
   it('serves health and model list endpoints', async () => {
     const server = await startTestServer();
 

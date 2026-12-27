@@ -1,7 +1,7 @@
 import { startProxyCatalog, aliasModelId, type ProxyHandle, type ProxyRoute } from './proxy.js';
 import { claudeCodeClientModelId } from './context-model-id.js';
 import { ANTIGRAVITY_BASE_URLS } from './oauth/antigravity-oauth.js';
-import { resolveProviderCredential } from './env.js';
+import { forceRefreshProviderCredential, resolveProviderCredential } from './env.js';
 import { oauthAuthRef } from './registry/import-build.js';
 import type { LocalProviderModel } from './types.js';
 
@@ -9,6 +9,13 @@ export interface CloudCodeBackend {
   port: number;
   token: string;
   handle: ProxyHandle;
+}
+
+function backendTokenResolver(providerId: string) {
+  const authRef = oauthAuthRef(providerId);
+  return (rejected?: string) => rejected === undefined
+    ? resolveProviderCredential(providerId, authRef)
+    : forceRefreshProviderCredential(providerId, authRef, undefined, rejected);
 }
 
 export function needsCloudCodeBackend(
@@ -53,7 +60,7 @@ export function buildCloudCodeProxyRoute(
     providerId,
     authType: 'oauth',
     providerData,
-    refreshToken: () => resolveProviderCredential(providerId, oauthAuthRef(providerId)),
+    refreshToken: backendTokenResolver(providerId),
   };
 }
 
@@ -83,7 +90,7 @@ export function buildOAuthAnthropicProxyRoute(
     providerId,
     authType: 'oauth',
     providerData,
-    refreshToken: () => resolveProviderCredential(providerId, oauthAuthRef(providerId)),
+    refreshToken: backendTokenResolver(providerId),
   };
 }
 

@@ -10,6 +10,7 @@ vi.mock('../src/proxy.js', async (importOriginal) => {
 
 vi.mock('../src/env.js', () => ({
   resolveProviderCredential: vi.fn().mockResolvedValue('fresh-token'),
+  forceRefreshProviderCredential: vi.fn().mockResolvedValue('rotated'),
 }));
 
 vi.mock('../src/registry/import-build.js', () => ({
@@ -164,6 +165,15 @@ describe('startCloudCodeCatalogBackend', () => {
 });
 
 describe('numbered accounts in the Cloud Code / OAuth routes', () => {
+  it.each(['antigravity-2', 'claude-code-2'])('refreshes the rejected session on %s even if expiry is in the future', async id => {
+    const { forceRefreshProviderCredential } = await import('../src/env.js');
+    const { buildOAuthAnthropicProxyRoute } = await import('../src/cloud-code-backend.js');
+    const route = id === 'antigravity-2' ? buildCloudCodeProxyRoute(model, 'old', {}, id)
+      : buildOAuthAnthropicProxyRoute(anthropicOAuthModel, 'old', id, {});
+    expect(await route.refreshToken?.('old')).toBe('rotated');
+    expect(forceRefreshProviderCredential).toHaveBeenCalledWith(id, 'keyring:oauth:provider:' + id, undefined, 'old');
+  });
+
   it('a second Antigravity account gets its own alias, provider id and token refresh', async () => {
     const { resolveProviderCredential } = await import('../src/env.js');
     const first = buildCloudCodeProxyRoute(model, 'tok1', {});
