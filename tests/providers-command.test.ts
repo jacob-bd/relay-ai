@@ -15,6 +15,7 @@ import { PROVIDER_TEMPLATES } from '../src/provider-templates.js';
 import * as env from '../src/env.js';
 import * as addTemplate from '../src/registry/add-template.js';
 import * as providerAuth from '../src/registry/provider-auth.js';
+import * as refresh from '../src/registry/refresh-models.js';
 import { runProvidersAuth } from '../src/providers-command.js';
 
 const selectMock = vi.hoisted(() => vi.fn());
@@ -258,6 +259,46 @@ describe('providers add menu', () => {
 
     const options = selectMock.mock.calls[0]?.[0].options.map(option => option.value);
     expect(options).toEqual(['templates', 'custom', 'import']);
+  });
+
+  it.each([true, false])('replaces a key only when the new key was accepted (skipped=%s)', async skipped => {
+    saveRegistry({ schemaVersion: 1, providers: [{
+      id: 'groq', name: 'Groq', templateId: 'groq', enabled: true, authType: 'api',
+      authRef: 'keyring:provider:groq', api: {}, addedAt: '2026-11-03T00:00:00Z',
+    }] });
+    selectMock.mockResolvedValueOnce('provider:groq').mockResolvedValueOnce('change-key').mockResolvedValue('done');
+    passwordMock.mockResolvedValue('new-key');
+    confirmMock.mockResolvedValueOnce(true);
+    vi.spyOn(env, 'readStoredProviderCredential').mockResolvedValue('old-key');
+    const save = vi.spyOn(env, 'saveProviderCredential').mockResolvedValue(true);
+    const lookup = vi.spyOn(refresh, 'refreshProviderModels').mockResolvedValue({
+      id: 'groq', name: 'Groq', ok: true, modelCount: 1,
+      ...(skipped ? { skipped, reason: '401. Kept 1 cached model from import.' } : {}),
+    });
+    const result = await runProvidersHub();
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledTimes(skipped ? 0 : 1);
+    expect(result).toBe(skipped ? 1 : 0);
+  });
+
+  it('does not submit a replacement key if the endpoint changed during the prompt', async () => {
+    saveRegistry({ schemaVersion: 1, providers: [{
+      id: 'groq', name: 'Groq', templateId: 'groq', enabled: true, authType: 'api',
+      authRef: 'keyring:provider:groq', api: {}, addedAt: '2026-11-03T00:00:00Z',
+    }] });
+    selectMock.mockResolvedValueOnce('provider:groq').mockResolvedValueOnce('change-key').mockResolvedValue('done');
+    passwordMock.mockImplementationOnce(async () => {
+      const latest = loadRegistry();
+      latest.providers[0]!.api.url = 'https://new.invalid';
+      saveRegistry(latest);
+      return 'new-key';
+    });
+    vi.spyOn(env, 'readStoredProviderCredential').mockResolvedValue(null);
+    const save = vi.spyOn(env, 'saveProviderCredential').mockResolvedValue(true);
+    const lookup = vi.spyOn(refresh, 'refreshProviderModels').mockResolvedValue({ id: 'groq', name: 'Groq', ok: true });
+    expect(await runProvidersHub()).toBe(1);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('offers OAuth after selecting ClinePass and does not use the API-key path', async () => {
