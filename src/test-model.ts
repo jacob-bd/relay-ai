@@ -209,14 +209,17 @@ export async function testModel(
     let text = '';
     let finished = false;
     let hitLimit = false;
-    let toolsPassed = false;
+    let toolsPassed: boolean | undefined;
     for await (const part of stream) {
       if (part.type === 'error') throw part.error;
       if (part.type === 'text-delta') text += part.text;
-      if (part.type === 'tool-call') toolsPassed = isValidProbeCall(part);
+      if (part.type === 'tool-call') toolsPassed = toolsPassed !== false && isValidProbeCall(part);
       if (part.type === 'finish') {
         hitLimit = part.finishReason === 'length';
-        finished = !hitLimit && !streamFinishError(part.finishReason, part.rawFinishReason);
+        if (streamFinishError(part.finishReason, part.rawFinishReason)) throw new Error('invalid-finish');
+        finished = !hitLimit && part.finishReason !== 'content-filter';
+        // A vendor-specific completion may prove chat works. The pool cannot use it.
+        if (part.finishReason === 'other') toolsPassed = false;
       }
     }
     abortSignal.throwIfAborted();
@@ -228,7 +231,7 @@ export async function testModel(
     }
     const latencyMs = Date.now() - started;
     rememberChatResult(providerId, modelId, true);
-    return { ok: true, latencyMs, notChat: false, toolsPassed };
+    return { ok: true, latencyMs, notChat: false, toolsPassed: toolsPassed === true };
   } catch (error) {
     const errTxt = errorText(error);
     // Some OpenAI-compatible servers (e.g. vLLM / NIM) reject tool_choice="required" while still supporting tools in auto mode.

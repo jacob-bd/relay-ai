@@ -37,14 +37,60 @@ describe('context probe early stop', () => {
  });
 });
 describe('model reachability test', () => {
- it.each(['error', 'other'])('rejects partial text with an unconfirmed %s finish', async finishReason => {
+ it.each(['error', 'other', 'content-filter'])('rejects partial text with an unconfirmed %s finish', async finishReason => {
   mocks.stream.mockReturnValue(parts({ type: 'text-delta', text: 'partial' }, { type: 'finish', finishReason }));
   expect((await testModel('groq-2', 'test')).ok).toBe(false);
+ });
+ it('does not accept a filtered tool call as a successful test', async () => {
+  mocks.stream.mockReturnValue(parts({ type: 'tool-call', toolName: 'relay_pool_probe', input: { value: 'ok' } },
+   { type: 'finish', finishReason: 'content-filter' }));
+  expect((await testModel('groq-2', 'test')).ok).toBe(false);
+ });
+ it.each(['first', 'last', 'extra'])('rejects probe batches with invalid input (%s)', async position => {
+  const good = { type: 'tool-call', toolName: 'relay_pool_probe', input: { value: 'ok' } };
+  const bad = { ...good, input: { value: 'wrong' } };
+  const calls = position === 'extra' ? [{ ...good, input: { value: 'ok', extra: true } }]
+   : position === 'first' ? [bad, good] : [good, bad];
+  mocks.stream.mockImplementation(() => parts(...calls, { type: 'finish', finishReason: 'tool-calls' }));
+  expect(await probePoolModel({} as never, new AbortController().signal)).toMatchObject({ tools: 'failed' });
+  expect((await testModel('groq-2', 'test')).ok).toBe(false);
+ });
+ it('keeps timeouts transient when the SDK emits abort and closes normally', async () => {
+  mocks.stream.mockImplementation(({ abortSignal }: { abortSignal: AbortSignal }) => ({
+   stream: (async function* () {
+    if (!abortSignal.aborted) await new Promise(resolve => abortSignal.addEventListener('abort', resolve, { once: true }));
+    yield { type: 'abort' };
+   })(),
+  }));
+  const controller = new AbortController();
+  expect(await probePoolModel({} as never, controller.signal, 5))
+   .toMatchObject({ failure: 'timeout', poolFailure: { kind: 'transient' } });
+ });
+ it('propagates caller cancellation when the SDK closes after abort', async () => {
+  const controller = new AbortController();
+  const reason = new Error('cancelled verification');
+  mocks.stream.mockReturnValue({ stream: (async function* () {
+   controller.abort(reason);
+   yield { type: 'abort' };
+  })() });
+  await expect(probePoolModel({} as never, controller.signal)).rejects.toBe(reason);
  });
  it('keeps a confirmed provider-specific finish', async () => {
   mocks.stream.mockReturnValue(parts({ type: 'text-delta', text: 'OK' },
    { type: 'finish', finishReason: 'other', rawFinishReason: 'vendor_done' }));
   expect((await testModel('groq-2', 'test')).ok).toBe(true);
+ });
+ it('does not reuse a provider-specific finish as pool tool evidence', async () => {
+  mocks.stream.mockReturnValue(parts({ type: 'text-delta', text: 'OK' },
+   { type: 'tool-call', toolName: 'relay_pool_probe', input: { value: 'ok' } },
+   { type: 'finish', finishReason: 'other', rawFinishReason: 'vendor_done' }));
+  expect(await testModel('groq-2', 'test')).toMatchObject({ ok: true, toolsPassed: false });
+ });
+ it('treats EOF before the provider finish as a transient failure', async () => {
+  mocks.stream.mockImplementation(() => parts({ type: 'text-delta', text: 'partial' }, { type: 'finish', finishReason: 'other' }));
+  expect(await testModel('groq-2', 'test')).toMatchObject({ ok: false, transient: true });
+  expect(await probePoolModel({} as never, new AbortController().signal))
+   .toMatchObject({ tools: 'failed', poolFailure: { kind: 'transient' } });
  });
  it.each(['invalid', 'providerExecuted'])('does not mark %s tool calls as capability evidence', async flag => {
   mocks.stream.mockReturnValue(parts({ type: 'tool-call', toolName: 'relay_pool_probe', input: { value: 'ok' }, [flag]: true },
