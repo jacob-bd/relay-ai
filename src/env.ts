@@ -509,20 +509,19 @@ export async function enrichGithubCopilotOAuthProviderData(
   }
 }
 
-function decodeProviderSecret(raw: string | null): string | null {
+function decodeProviderSecret(raw: string | null, oauthAccount = false): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed.startsWith('{')) return trimmed;
-  const oauth = parseStoredOAuthCredential(trimmed);
-  if (oauth) return oauth.access;
   try {
     const parsed = JSON.parse(trimmed) as { type?: string; access?: string; token?: string };
-    if (parsed.type === 'oauth' && typeof parsed.access === 'string') return parsed.access;
+    if (parsed.type === 'oauth') return typeof parsed.access === 'string' && parsed.access.trim() ? parsed.access : null;
     if (parsed.type === 'wellknown' && typeof parsed.token === 'string') return parsed.token;
   } catch {
     // fall through
   }
-  return trimmed;
+  // A damaged OAuth record may still contain a refresh token. Never send the JSON as a bearer.
+  return oauthAccount ? null : trimmed;
 }
 
 async function refreshOAuthKeyringAccount(
@@ -538,7 +537,7 @@ async function refreshOAuthKeyringAccount(
   const work = (async (): Promise<string | null> => {
     const seen = parseStoredOAuthCredential(raw);
     if (!seen || (!force && !oauthCredentialShouldRefresh(seen, providerId))) {
-      return decodeProviderSecret(raw);
+      return decodeProviderSecret(raw, true);
     }
     // Refresh tokens rotate and can be spent once. Hold the cross-process lock, then
     // re-read: another process (the UI, a second terminal) may have refreshed while we

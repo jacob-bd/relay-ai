@@ -1,4 +1,4 @@
-import type { OAuthTokenResponse } from './types.js';
+import { assertOAuthTokenResponse, type OAuthTokenResponse } from './types.js';
 
 /** Codes a provider returns when a refresh token can never work again (spent, expired, revoked). */
 const REVOKED_REFRESH_CODES = new Set([
@@ -63,5 +63,7 @@ export async function postOAuthRefresh(
     throw new Error(`${options.errorPrefix}${status}${detail ? `: ${detail}` : ''}`);
   }
 
-  return response.json() as Promise<OAuthTokenResponse>;
+  const tokens: unknown = await response.json().catch(() => null);
+  assertOAuthTokenResponse(tokens, options.errorPrefix);
+  return tokens;
 }

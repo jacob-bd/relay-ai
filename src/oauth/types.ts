@@ -14,12 +14,25 @@ export interface OAuthTokenResponse {
   providerData?: Record<string, unknown>;
 }
 
+/** Check both standard refresh responses and tokens from provider-specific exchanges. */
+export function assertOAuthTokenResponse(value: unknown, errorPrefix: string): asserts value is OAuthTokenResponse {
+  const tokens = value as Partial<OAuthTokenResponse> | null;
+  const seconds = tokens?.expires_in;
+  if (typeof tokens?.access_token !== 'string' || !tokens.access_token.trim()
+    || (tokens.refresh_token !== undefined && typeof tokens.refresh_token !== 'string')
+    || (seconds !== undefined && (!Number.isInteger(seconds) || seconds <= 0
+      || !Number.isSafeInteger(Date.now() + seconds * 1000)))) {
+    throw new Error(`${errorPrefix}: invalid token response`);
+  }
+}
+
 export function tokensToStoredCredential(
   tokens: OAuthTokenResponse,
   existingRefresh?: string,
   accountId?: string,
   providerData?: Record<string, unknown>,
 ): StoredOAuthCredential {
+  assertOAuthTokenResponse(tokens, 'OAuth token exchange failed');
   const identity = mergeIdentity(storedIdentity(providerData), identityFromJwt(tokens.id_token));
   const baseProviderData = providerData || tokens.providerData
     ? { ...providerData, ...tokens.providerData }
@@ -28,7 +41,7 @@ export function tokensToStoredCredential(
   return {
     type: 'oauth',
     access: tokens.access_token,
-    refresh: tokens.refresh_token ?? existingRefresh ?? '',
+    refresh: tokens.refresh_token?.trim() ? tokens.refresh_token : existingRefresh ?? '',
     expires: Date.now() + (tokens.expires_in ?? 3600) * 1000,
     ...(accountId ? { accountId } : {}),
     ...(mergedProviderData ? { providerData: mergedProviderData } : {}),
