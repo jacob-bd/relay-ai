@@ -16,13 +16,20 @@ const account = (id: string, npm = '@ai-sdk/google'): LocalProvider => ({ id, na
 }] });
 const revision = (p: LocalProvider) => poolEndpointRevision({ providerId: p.id, npm: p.models[0].npm!, baseURL: p.models[0].apiBaseUrl, upstreamModelId: 'm' });
 const member = (p: LocalProvider) => ({ providerId: p.id, modelId: 'm' });
-async function emit(p: LocalProvider, sig: string, thinking = false, stream = true) {
+async function emit(p: LocalProvider, sig: string, thinking = false, stream = true, signedAt?: 'start' | 'call') {
   const chunks: string[] = [];
   const events: PoolEvent[] = thinking ? [
     { type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', text: 'thought' },
     { type: 'reasoning-end', id: 'r', providerMetadata: { anthropic: { signature: sig } } },
     { type: 'text-delta', text: 'OK' },
   ] : [{ type: 'tool-call', toolCallId: 'upstream_call', toolName: 'read', input: {}, providerMetadata: { google: { thoughtSignature: sig } } }];
+  if (signedAt) {
+    if (signedAt === 'start') delete events[0]!.providerMetadata;
+    events.unshift({
+      type: 'tool-input-start', id: 'upstream_call', toolName: 'read',
+      ...(signedAt === 'start' ? { providerMetadata: { google: { thoughtSignature: sig } } } : {}),
+    });
+  }
   const result = await serveClaudePool({ pool: { members: [member(p)], effort: 'auto' }, routes: [{
     member: member(p), revision: revision(p), freeStatus: 'verified_free', catalogVerified: true,
     accessVerified: true, billingSafe: true, targets: ['claude'], toolsVerified: true, defaultEffortVerified: true,
@@ -51,6 +58,15 @@ async function prepare(p: LocalProvider, blocks: Array<Record<string, unknown>>)
   } finally { spy.mockRestore(); }
 }
 describe('Claude pool signature provenance', () => {
+  it.each(['start', 'call'] as const)('pairs start and final ids when the signature arrives at %s', async signedAt => {
+    for (const stream of [true, false]) {
+      const owner = account('paired');
+      const call = await emit(owner, 'SIGNED', false, stream, signedAt);
+      expect(call.id).toMatch(/^call_[a-f0-9]+$/);
+      expect(await prepare(owner, [call])).toContain('SIGNED');
+      expect(await prepare(account('other-paired'), [call])).not.toContain('SIGNED');
+    }
+  });
   it('keeps the same Gemini member signature across consecutive real prepared tool turns', async () => {
     const a = account('same'); const first = await emit(a, 'SIG_FIRST');
     expect(String(first.id)).toMatch(/^call_[a-f0-9]{32}$/);

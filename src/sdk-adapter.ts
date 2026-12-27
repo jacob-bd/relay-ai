@@ -495,8 +495,9 @@ export async function writeAnthropicStream(
         if (part.invalid || !part.toolName?.trim() || !isToolInput(part.input)) return fail('Invalid tool call');
         finishReason = 'tool_use';
         const toolCallId = part.toolCallId ?? '';
-        const pendingStart = pendingToolStarts.get(toolCallId);
-        pendingToolStarts.delete(toolCallId);
+        const inputId = part.toolInputId ?? toolCallId;
+        const pendingStart = pendingToolStarts.get(inputId);
+        pendingToolStarts.delete(inputId);
         closeOpen();
         let input = part.input;
         if (subagentRouting && part.toolName === 'Agent') {

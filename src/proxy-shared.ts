@@ -7,6 +7,8 @@ export type FullStreamPart = {
   delta?: string;
   toolName?: string;
   toolCallId?: string;
+  /** Pool calls retain the upstream id for pairing when the public id is opaque. */
+  toolInputId?: string;
   input?: unknown;
   invalid?: boolean;
   finishReason?: string;

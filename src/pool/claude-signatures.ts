@@ -59,7 +59,10 @@ export async function* trackClaudePoolSignatures(
     } else if (part.type === 'tool-call' && owner) {
       const sig = signature ?? starts.get(part.toolCallId ?? '');
       starts.delete(part.toolCallId ?? '');
-      yield { ...event, toolCallId: sig ? claudePoolSignatures.tool(owner, sig) : part.toolCallId, providerMetadata: undefined };
+      yield {
+        ...event, providerMetadata: undefined,
+        ...(sig ? { toolInputId: part.toolCallId, toolCallId: claudePoolSignatures.tool(owner, sig) } : {}),
+      };
     } else if (part.type === 'reasoning-end' && owner && signature) {
       claudePoolSignatures.thinking(owner, signature);
       // The shared formatter understands Google/OpenAI round-trip signatures.
