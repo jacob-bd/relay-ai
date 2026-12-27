@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { connect } from 'node:net';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { startCodexProxy, type CodexProxyHandle } from '../src/codex-proxy.js';
@@ -40,6 +41,34 @@ async function startTurn(): Promise<WebSocket> {
   await once(socket, 'message', timeout());
   return socket;
 }
+
+it('rejects a malformed mixed upgrade target without throwing', async () => {
+  const raw = connect(proxy.port, '127.0.0.1');
+  try {
+    raw.write('GET // HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+    const [data] = await once(raw, 'data', timeout());
+    expect(data.toString()).toMatch(/^HTTP\/1\.1 4\d\d /);
+  } finally { raw.destroy(); }
+});
+
+it('echoes opaque bytes in a WebSocket ping', async () => {
+  const payload = Buffer.from([0xff, 0x00, 0xc2]);
+  client.ping(payload);
+  const [pong] = await once(client, 'pong', timeout());
+  expect(pong).toEqual(payload);
+});
+
+it('forwards a native error once and allows a later turn on the same bridge', async () => {
+  const socket = await startTurn();
+  socket.send(JSON.stringify({ type: 'error', error: { message: 'slow down' } }));
+  const [error] = await once(client, 'message', timeout());
+  expect(JSON.parse(error.toString()).error.message).toBe('slow down');
+  client.send(turn);
+  await once(socket, 'message', timeout());
+  socket.send(completed);
+  const [response] = await once(client, 'message', timeout());
+  expect(response.toString()).toBe(completed);
+});
 
 it('closes normally on a completed native turn even when the provider omits a close code', async () => {
   const socket = await startTurn();

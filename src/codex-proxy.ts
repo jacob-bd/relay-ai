@@ -386,6 +386,13 @@ function parseResponseRequest(raw: string): Record<string, unknown> {
   return body;
 }
 
+function mixedRequestPath(url: string, capability: string) {
+  let pathname: string;
+  try { pathname = new URL(url, 'http://127.0.0.1').pathname; }
+  catch { return null; }
+  return parseMixedProxyPath(pathname, capability);
+}
+
 function codexRouteLookupIds(requestedModel: string): string[] {
   const ids = routeLookupIds(requestedModel);
   const bare = parseCodexAppModelSlug(requestedModel);
@@ -850,8 +857,7 @@ export async function startCodexProxy(
 
     const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const url = req.url ?? '/';
-      const parsedUrl = new URL(url, 'http://127.0.0.1');
-      const mixedPath = mixedNative ? parseMixedProxyPath(parsedUrl.pathname, mixedNative.capability) : null;
+      const mixedPath = mixedNative ? mixedRequestPath(url, mixedNative.capability) : null;
       if (mixedNative && !mixedPath) {
         sendJson(res, 404, { error: { message: 'Not found', type: 'invalid_request_error' } });
         return;
@@ -1494,18 +1500,12 @@ export async function startCodexProxy(
       return Buffer.from([0x89, 0x00]); // ping, no payload
     }
 
-    function wsPongFrame(payload = ''): Buffer {
-      const bytes = Buffer.from(payload, 'utf8');
-      if (bytes.length > 125) return Buffer.from([0x8a, 0x00]);
-      return Buffer.concat([Buffer.from([0x8a, bytes.length]), bytes]);
-    }
-
     // Node's HTTP server no longer owns a socket after the upgrade.
     const upgraded = new Set<Socket>();
     server.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
+      socket.on('error', () => socket.destroy());
       if (mixedNative) {
-        const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
-        const mixedPath = parseMixedProxyPath(pathname, mixedNative.capability);
+        const mixedPath = mixedRequestPath(req.url ?? '/', mixedNative.capability);
         if (!mixedPath || mixedPath.suffix !== '/v1/responses') {
           socket.write('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
           socket.destroy();
@@ -1643,7 +1643,7 @@ export async function startCodexProxy(
               closeSocket(1002);
               return;
             }
-            socket.write(wsPongFrame(frame.payload.toString('utf8')));
+            socket.write(Buffer.concat([Buffer.from([0x8a, frame.payload.length]), frame.payload]));
             continue;
           }
           if (frame.opcode === 0xa) continue;
@@ -2109,7 +2109,6 @@ export async function startCodexProxy(
         }
       };
 
-      socket.on('error', () => socket.destroy());
       // Upgraded HTTP sockets are half-open. A peer can disappear without a WS close frame.
       socket.once('end', () => socket.destroy());
       socket.once('close', () => {
