@@ -1,6 +1,7 @@
 // Anthropic /v1/messages ↔ Vercel AI SDK. One turn per request; Claude Code owns the tool loop.
 import { streamText, generateText, tool, jsonSchema } from 'ai';
 import type { LanguageModel, ModelMessage, ToolResultPart } from 'ai';
+import { generateTextStreamingIfRequired } from './stream-only-model.js';
 import {
   sseChunk,
   encodeToolUseId,
@@ -9,6 +10,7 @@ import {
   silenceSdkWarnings,
   type FullStreamPart,
   grabRoundTripSignature,
+  streamFinishError,
 } from './proxy-shared.js';
 import {
   deepMergeProviderOptions,
@@ -532,8 +534,9 @@ export async function writeAnthropicStream(
 
       case 'abort':
         return fail(part.reason || 'Upstream stream aborted');
-      case 'finish':
-        if (part.finishReason === 'error') return fail('Upstream stream failed');
+      case 'finish': {
+        const failure = streamFinishError(part.finishReason, part.rawFinishReason);
+        if (failure) return fail(failure);
         if (pendingToolStarts.size && part.finishReason !== 'length' && part.finishReason !== 'content-filter') {
           return fail('Upstream stream ended with incomplete tool arguments');
         }
@@ -545,6 +548,7 @@ export async function writeAnthropicStream(
         else if (part.finishReason === 'length') finishReason = 'max_tokens';
         else if (part.finishReason === 'stop' && finishReason !== 'tool_use') finishReason = 'end_turn';
         break;
+      }
 
       case 'error': {
         const e = part.error as { data?: unknown; message?: string } | undefined;
@@ -601,35 +605,9 @@ export async function generateAnthropicResponse(
   options?: { forceStream?: boolean; log?: LogFn },
 ): Promise<Record<string, unknown>> {
   const { subagentRouting, ...providerParams } = params;
-  let text: string;
-  let toolCalls: Array<{ toolCallId: string; toolName: string; input: unknown }>;
-  let finishReason: string;
-  let usage: SdkUsage | undefined;
-
-  if (options?.forceStream) {
-    // Some upstreams (e.g. ChatGPT's Codex backend) reject non-streaming requests
-    // outright. Request a real stream from the SDK and collect it into one
-    // response instead of forwarding the client's non-streaming request upstream.
-    let firstStreamError: { error: unknown } | undefined;
-    const r = streamText({
-      model,
-      ...providerParams,
-      onError: (event) => { firstStreamError ??= event; },
-    } as Parameters<typeof streamText>[0]);
-    Promise.resolve(r.toolResults).catch(() => {});
-    try {
-      [text, toolCalls, finishReason, usage] = await Promise.all([r.text, r.toolCalls, r.finishReason, r.usage]);
-    } catch (error) {
-      // The SDK can replace an upstream failure with NoOutputGeneratedError
-      // when its result promises reject. Keep the original status and details.
-      throw firstStreamError ? firstStreamError.error : error;
-    }
-    if (firstStreamError) throw firstStreamError.error;
-  } else {
-    const r = await generateText({ model, ...providerParams } as Parameters<typeof generateText>[0]);
-    ({ text, toolCalls, finishReason, usage } = r);
-  }
-
+  const { text, toolCalls, finishReason, usage } = await generateTextStreamingIfRequired(
+    { model, ...providerParams } as Parameters<typeof generateText>[0], options?.forceStream,
+  );
   if (finishReason === 'error') throw new Error('Upstream generation failed');
   return {
     id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: modelId,

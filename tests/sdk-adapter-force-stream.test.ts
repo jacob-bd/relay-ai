@@ -6,6 +6,9 @@ import { generateAnthropicResponse, streamAnthropicResponse } from '../src/sdk-a
 import { CODEX_RESPONSES_LITE_VERSION } from '../src/constants.js';
 import { createLanguageModel } from '../src/provider-factory.js';
 import { upstreamHttpStatus } from '../src/codex/upstream-error.js';
+import { streamResponsesResponse } from '../src/codex-responses-adapter.js';
+import { streamOpenAiResponse } from '../src/openai-adapter.js';
+import { markStreamOnlyModel, generateTextStreamingIfRequired } from '../src/stream-only-model.js';
 
 const params = { messages: [{ role: 'user' as const, content: 'Hello' }] };
 
@@ -18,6 +21,52 @@ function streamingModel(chunks: LanguageModelV4StreamPart[]) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('SDK finish evidence', () => {
+  const partial: LanguageModelV4StreamPart[] = [
+    { type: 'stream-start', warnings: [] },
+    { type: 'text-start', id: 't' },
+    { type: 'text-delta', id: 't', delta: 'partial' },
+    { type: 'text-end', id: 't' },
+  ];
+
+  it.each([streamAnthropicResponse, streamResponsesResponse])('reports synthetic finish at EOF (#%#)', async stream => {
+    let raw = '';
+    await stream(streamingModel(partial), params, 'm', c => { raw += c; });
+    expect(raw).toContain('partial');
+    expect(raw.match(/^event: (error|response\.failed)$/gm)).toHaveLength(1);
+    expect(raw).not.toMatch(/message_stop|response\.completed/);
+  });
+
+  it('reports a cleanly closed incomplete Chat Completions stream before DONE', async () => {
+    let raw = '';
+    await streamOpenAiResponse(streamingModel(partial), params, 'm', c => { raw += c; });
+    expect(raw).toContain('[relay-ai upstream error:');
+    expect(raw.match(/\[DONE\]/g)).toHaveLength(1);
+  });
+
+  it('rejects unconfirmed EOF in the Claude forced stream collector', async () => {
+    await expect(generateAnthropicResponse(streamingModel(partial), params, 'm', { forceStream: true }))
+      .rejects.toThrow(/finish/);
+  });
+
+  it('rejects unconfirmed EOF in the shared SDK stream collector', async () => {
+    await expect(generateTextStreamingIfRequired({ model: markStreamOnlyModel(streamingModel(partial)), ...params }))
+      .rejects.toThrow(/finish/);
+  });
+
+  it('preserves other with an explicit provider-specific finish reason', async () => {
+    const chunks: LanguageModelV4StreamPart[] = [...partial, {
+      type: 'finish', finishReason: { unified: 'other', raw: 'vendor_done' },
+      usage: { inputTokens: { total: 3, noCache: 3, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+    }];
+    let raw = '';
+    await streamAnthropicResponse(streamingModel(chunks), params, 'm', c => { raw += c; });
+    expect(raw).toContain('event: message_stop');
+    expect(await generateAnthropicResponse(streamingModel(chunks), params, 'm', { forceStream: true }))
+      .toMatchObject({ content: [{ text: 'partial' }] });
+  });
+});
 
 describe('generateAnthropicResponse with the real SDK stream collector', () => {
   it('rejects partial text when the SDK resolves its result promises after an error', async () => {

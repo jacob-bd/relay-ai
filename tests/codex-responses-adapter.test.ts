@@ -1213,6 +1213,39 @@ describe('streamResponsesResponse idle timeout', () => {
 });
 
 describe('Responses incomplete finishes', () => {
+  it.each(['error', 'unterminated'])('fails an %s turn without releasing a tool', async ending => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() {
+      yield { type: 'tool-input-start', id: 'call', toolName: 'write' };
+      yield { type: 'tool-input-delta', id: 'call', delta: '{"name":' };
+      if (ending === 'error') yield { type: 'finish', finishReason: 'error' };
+    }
+    await writeResponsesStream(stream(), 'm', chunk => chunks.push(chunk));
+    const events = parseSseEvents(chunks.join(''));
+    expect(events.filter(e => e.event === 'response.failed')).toHaveLength(1);
+    expect(events.some(e => /\.done$|response\.completed/.test(e.event))).toBe(false);
+  });
+
+  it('keeps earlier text in the terminal response after another text-start', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() {
+      for (const text of ['first ', 'second']) {
+        yield { type: 'text-start', id: text };
+        yield { type: 'text-delta', id: text, text };
+        yield { type: 'text-end', id: text };
+      }
+      yield { type: 'finish', finishReason: 'stop' };
+    }
+    const done = vi.fn();
+    await writeResponsesStream(stream(), 'm', chunk => chunks.push(chunk), done);
+    const events = parseSseEvents(chunks.join(''));
+    expect(events.find(e => e.event === 'response.output_text.done')!.data.text).toBe('first second');
+    expect(events.at(-1)!.data.response.output[0].content[0].text).toBe('first second');
+    expect(done.mock.calls[0][0].textChars).toBe(12);
+  });
+
   it.each(['function', 'custom'] as const)('does not execute a truncated %s tool call', async kind => {
     const { writeResponsesStream, translateResponsesRequest } = await import('../src/codex-responses-adapter.js');
     const params = translateResponsesRequest({

@@ -15,6 +15,7 @@ import {
   silenceSdkWarnings,
   grabRoundTripSignature,
   parseDsmlToolCalls,
+  streamFinishError,
   type FullStreamPart,
 } from './proxy-shared.js';
 import {
@@ -1093,6 +1094,7 @@ export async function writeResponsesStream(
   let textItemId: string | null = null;
   let textOutputIndex = 0;
   let textFull = '';
+  let finished = false;
   const toolStates: StreamingToolState[] = [];
   const toolStatesById = new Map<string, StreamingToolState>();
   let currentToolState: StreamingToolState | null = null;
@@ -1235,6 +1237,39 @@ export async function writeResponsesStream(
     });
   };
 
+  const fail = (error: unknown) => {
+    const msg = formatUpstreamError(error);
+    const overflow = parseContextOverflow(msg);
+    const is429 = msg.includes('429') ||
+      (error && typeof error === 'object' &&
+        ((error as { statusCode?: number }).statusCode === 429 ||
+         (error as { lastError?: { statusCode?: number } }).lastError?.statusCode === 429));
+    process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}\n`);
+    onDone?.({
+      reasoningChars: reasoningText.length,
+      reasoningPreview: reasoningText.slice(0, 200),
+      textChars: textFull.length,
+      toolCallCount: toolStates.length,
+      toolNames: toolStates.map(t => t.name),
+      loopDetected,
+      errorMessage: msg,
+      errorStatus: (error as { statusCode?: number } | undefined)?.statusCode,
+      ...(overflow ? { contextOverflow: overflow } : {}),
+    });
+    emit('response.failed', {
+      type: 'response.failed',
+      response: {
+        id: responseId,
+        object: 'response',
+        model: modelId,
+        created_at: createdAt,
+        status: 'failed',
+        output: [],
+        error: overflowError(msg) ?? { message: msg, type: is429 ? 'rate_limit_error' : 'api_error', ...(is429 ? { code: '429' } : {}) },
+      },
+    });
+  };
+
   for await (const part of fullStream) {
     recentPartCounts.set(part.type, (recentPartCounts.get(part.type) ?? 0) + 1);
     switch (part.type) {
@@ -1265,7 +1300,7 @@ export async function writeResponsesStream(
         break;
 
       case 'text-start':
-        textFull = '';
+        // All prose deltas share one Responses item, including after a new SDK block.
         ensureTextItem();
         break;
 
@@ -1307,13 +1342,17 @@ export async function writeResponsesStream(
       case 'finish-step':
         if (part.finishReason) finishReason = part.finishReason;
         break;
-      case 'finish':
+      case 'finish': {
+        const failure = streamFinishError(part.finishReason, part.rawFinishReason);
+        if (failure) return fail(new Error(failure));
+        finished = true;
         if (part.finishReason) finishReason = part.finishReason;
         if (part.totalUsage) {
           usage = usageFromPart(part);
           relayUsage = relayUsageFrom(part.totalUsage as SdkUsageLike);
         }
         break;
+      }
 
       case 'abort': {
         // The SDK ends the stream cleanly after an abort (no throw), so without
@@ -1345,39 +1384,7 @@ export async function writeResponsesStream(
         return;
       }
 
-      case 'error': {
-        const msg = formatUpstreamError(part.error);
-        const overflow = parseContextOverflow(msg);
-        const is429 = msg.includes('429') ||
-          (part.error && typeof part.error === 'object' &&
-            ((part.error as { statusCode?: number }).statusCode === 429 ||
-             (part.error as { lastError?: { statusCode?: number } }).lastError?.statusCode === 429));
-        process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}\n`);
-        onDone?.({
-          reasoningChars: reasoningText.length,
-          reasoningPreview: reasoningText.slice(0, 200),
-          textChars: textFull.length,
-          toolCallCount: toolStates.length,
-          toolNames: toolStates.map(t => t.name),
-          loopDetected,
-          errorMessage: msg,
-          errorStatus: (part.error as { statusCode?: number } | undefined)?.statusCode,
-          ...(overflow ? { contextOverflow: overflow } : {}),
-        });
-        emit('response.failed', {
-          type: 'response.failed',
-          response: {
-            id: responseId,
-            object: 'response',
-            model: modelId,
-            created_at: createdAt,
-            status: 'failed',
-            output: [],
-            error: overflowError(msg) ?? { message: msg, type: is429 ? 'rate_limit_error' : 'api_error', ...(is429 ? { code: '429' } : {}) },
-          },
-        });
-        return;
-      }
+      case 'error': return fail(part.error);
 
       default:
         break;
@@ -1410,6 +1417,7 @@ export async function writeResponsesStream(
     }
   }
 
+  if (!finished && !loopDetected) return fail(new Error('Upstream stream ended without a finish event'));
   const incompleteReason = incompleteReasonForFinish(finishReason);
   if (loopDetected) {
     ensureTextItem();

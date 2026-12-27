@@ -1,6 +1,6 @@
 import { tool, jsonSchema, streamText } from 'ai';
 import type { LanguageModel, ModelMessage } from 'ai';
-import { parseToolArguments } from './proxy-shared.js';
+import { parseToolArguments, streamFinishError } from './proxy-shared.js';
 import type { SdkCallParams } from './sdk-adapter.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
 import { generateTextStreamingIfRequired } from './stream-only-model.js';
@@ -247,7 +247,8 @@ export async function streamOpenAiResponse(
   let finishUsage: SdkUsage | undefined;
 
   for await (const part of stream) {
-    const p = part as any;
+    const failure = part.type === 'finish' ? streamFinishError(part.finishReason, part.rawFinishReason) : undefined;
+    const p = (failure ? { type: 'error', error: failure } : part) as any;
     seenPartTypes.add(p.type);
     switch (p.type) {
       case 'text-delta':

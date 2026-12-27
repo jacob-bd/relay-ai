@@ -1,4 +1,5 @@
 import { generateText, streamText } from 'ai';
+import { streamFinishError } from './proxy-shared.js';
 
 // Some upstreams reject non-streaming requests outright. ChatGPT login
 // (chatgpt.com/backend-api/codex) answers {"detail":"Stream must be set to true"}
@@ -32,8 +33,8 @@ export type GeneratedText = Pick<
  * generateText, except a stream-only model gets a real streamed request that is
  * collected into the same fields. Other models are unchanged.
  */
-export async function generateTextStreamingIfRequired(args: GenerateTextArgs): Promise<GeneratedText> {
-  if (!isStreamOnlyModel(args.model)) return generateText(args);
+export async function generateTextStreamingIfRequired(args: GenerateTextArgs, forceStream = false): Promise<GeneratedText> {
+  if (!forceStream && !isStreamOnlyModel(args.model)) return generateText(args);
 
   let firstStreamError: { error: unknown } | undefined;
   const result = streamText({
@@ -60,5 +61,7 @@ export async function generateTextStreamingIfRequired(args: GenerateTextArgs): P
   }
   // A failed stream can still resolve its promises with empty values.
   if (firstStreamError) throw firstStreamError.error;
+  const failure = streamFinishError(collected.finishReason, collected.finishReason === 'other' ? await result.rawFinishReason : undefined);
+  if (failure) throw new Error(failure);
   return collected;
 }

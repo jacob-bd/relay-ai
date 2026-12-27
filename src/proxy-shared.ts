@@ -9,6 +9,7 @@ export type FullStreamPart = {
   toolCallId?: string;
   input?: unknown;
   finishReason?: string;
+  rawFinishReason?: string;
   totalUsage?: {
     inputTokens?: number;
     outputTokens?: number;
@@ -25,6 +26,13 @@ export type FullStreamPart = {
   error?: unknown;
   reason?: string;
 };
+
+/** AI SDK emits 'other' without a raw reason when a stream ends before the provider's finish. */
+export function streamFinishError(reason?: string, rawReason?: string): string | undefined {
+  if (reason === 'error') return 'Upstream stream failed';
+  if (reason === 'other' && !rawReason) return 'Upstream stream ended without a provider finish';
+  return undefined;
+}
 
 export function grabRoundTripSignature(part: FullStreamPart): string | undefined {
   const md = part.providerMetadata;
