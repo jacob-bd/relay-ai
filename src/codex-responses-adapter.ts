@@ -1563,6 +1563,12 @@ export async function writeResponsesStream(
 
 /** Byte liveness catches silent Zen drops; content progress bounds connected stalls. */
 const STREAM_IDLE_TIMEOUT_MS = 120_000;
+const STREAM_PROGRESS_TIMEOUT_MS = 600_000;
+
+function configuredTimeout(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
 
 export interface StreamResponsesOptions {
   idleTimeoutMs?: number;
@@ -1581,12 +1587,8 @@ export async function streamResponsesResponse(
   onProgress?: (progress: ResponsesStreamProgress) => void,
   options?: StreamResponsesOptions,
 ): Promise<void> {
-  const configuredTimeout = (name: string, fallback: number): number => {
-    const value = Number(process.env[name]);
-    return Number.isFinite(value) && value > 0 ? value : fallback;
-  };
   const idleTimeoutMs = options?.idleTimeoutMs ?? configuredTimeout('RELAY_AI_STREAM_IDLE_TIMEOUT_MS', STREAM_IDLE_TIMEOUT_MS);
-  const progressTimeoutMs = options?.progressTimeoutMs ?? configuredTimeout('RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS', 600_000);
+  const progressTimeoutMs = options?.progressTimeoutMs ?? configuredTimeout('RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS', STREAM_PROGRESS_TIMEOUT_MS);
   const abort = new AbortController();
   const signal = params.abortSignal ? AbortSignal.any([params.abortSignal, abort.signal]) : abort.signal;
   let idleTimer = setTimeout(
@@ -1777,7 +1779,10 @@ export async function collectSummaryText(model: LanguageModel, params: CodexSdkC
   const { toolContext: _context, abortSignal: caller, ...sdkParams } = params;
   const abortSignal = AbortSignal.any([idle.signal, caller, signal].filter((s): s is AbortSignal => !!s));
   abortSignal.throwIfAborted();
-  const timer = setTimeout(() => idle.abort(new Error('summary: no data from provider for 120s')), STREAM_IDLE_TIMEOUT_MS);
+  const idleMs = configuredTimeout('RELAY_AI_STREAM_IDLE_TIMEOUT_MS', STREAM_IDLE_TIMEOUT_MS);
+  const progressMs = configuredTimeout('RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS', STREAM_PROGRESS_TIMEOUT_MS);
+  const timer = setTimeout(() => idle.abort(new Error(`summary: no data from provider for ${idleMs / 1000}s`)), idleMs);
+  const progress = setTimeout(() => idle.abort(new Error(`summary: no content progress for ${progressMs / 1000}s`)), progressMs);
   const activity = () => timer.refresh();
   return streamActivity.run(activity, async () => {
     let firstError: { error: unknown } | undefined;
@@ -1791,7 +1796,10 @@ export async function collectSummaryText(model: LanguageModel, params: CodexSdkC
       for await (const part of result.stream) {
         abortSignal.throwIfAborted();
         if (part.type === 'error') throw part.error;
-        if (part.type === 'text-delta' || part.type === 'reasoning-delta') activity();
+        if ((part.type === 'text-delta' || part.type === 'reasoning-delta') && part.text) {
+          activity();
+          progress.refresh();
+        }
         if (part.type === 'text-delta') text += part.text;
         if (part.type === 'finish') finished = part.finishReason === 'stop';
       }
@@ -1804,6 +1812,7 @@ export async function collectSummaryText(model: LanguageModel, params: CodexSdkC
       throw firstError?.error ?? abortSignal.reason ?? error;
     } finally {
       clearTimeout(timer);
+      clearTimeout(progress);
       if (!finished) idle.abort();
     }
   });

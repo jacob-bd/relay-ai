@@ -17,7 +17,7 @@ import type { PoolHealthStore } from '../src/pool/health.js';
 import type { LocalProvider } from '../src/types.js';
 
 const member = { providerId: 'account', modelId: 'm' };
-function route(text: string): CodexPoolRoute {
+function route(text: string, finishReason = 'stop'): CodexPoolRoute {
   return {
     member, revision: 'rev', identity: { account: 'account', endpointRevision: 'rev', model: 'm' },
     freeStatus: 'verified_free', catalogVerified: true, accessVerified: true, billingSafe: true,
@@ -25,7 +25,7 @@ function route(text: string): CodexPoolRoute {
     contextFits: true, contextVerified: true,
     async open() { return (async function* () {
       if (text) { yield { type: 'text-start', id: 't' }; yield { type: 'text-delta', id: 't', text }; yield { type: 'text-end', id: 't' }; }
-      yield { type: 'finish', finishReason: 'stop' };
+      yield { type: 'finish', finishReason };
     })(); },
   };
 }
@@ -35,6 +35,15 @@ const trigger = { type: 'compaction_trigger' };
 const history = [{ type: 'message', role: 'user', content: 'first question' }, { type: 'message', role: 'assistant', content: 'first answer' }];
 
 describe('Codex pool remote compaction', () => {
+  it.each(['length', 'tool-calls'])('never replaces the transcript with a %s summary', async reason => {
+    for (const stream of [true, false]) {
+      const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, async () => [route('partial', reason)]);
+      const write = vi.fn();
+      await expect(runtime.respond(headers('a'), { model: FREE_POOL_MODEL_ID, stream, input: [...history, trigger] }, signal(), write))
+        .rejects.toThrow(/incomplete summary/i);
+      expect(write).not.toHaveBeenCalled();
+    }
+  });
   it('streams exactly one compaction item holding the summary', async () => {
     const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, async () => [route('  the summary ')]);
     const chunks: string[] = [];

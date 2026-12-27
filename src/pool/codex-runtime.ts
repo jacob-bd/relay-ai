@@ -45,7 +45,12 @@ export class CodexPoolRuntime {
     markProduced: () => void,
   ): Promise<Record<string, unknown>> {
     let text = '';
-    for await (const part of stream) if (part.type === 'text-delta') text += part.text;
+    let complete = false;
+    for await (const part of stream) {
+      if (part.type === 'text-delta') text += part.text;
+      if (part.type === 'finish') complete = part.finishReason === 'stop';
+    }
+    if (!complete) throw new Error('Pool compaction produced an incomplete summary');
     // An empty summary would replace the thread's history with nothing.
     if (!text.trim()) throw new Error('Pool compaction produced no summary');
     markProduced();
