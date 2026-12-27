@@ -403,7 +403,7 @@ export async function startGeminiProxy(
             ),
           );
         }
-        plog(`Translated SDK params:\n${JSON.stringify(params, null, 2)}`);
+        if (debug) plog(`Translated SDK params:\n${JSON.stringify(params, null, 2)}`);
 
         if (signal.aborted) return;
 
@@ -534,7 +534,7 @@ export async function startGeminiProxy(
             modelVersion: route.aliasId,
           };
 
-          plog(`Response:\n${JSON.stringify(response, null, 2)}`);
+          if (debug) plog(`Response:\n${JSON.stringify(response, null, 2)}`);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(response));
         }

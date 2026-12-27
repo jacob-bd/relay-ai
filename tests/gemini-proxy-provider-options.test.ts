@@ -3,6 +3,7 @@ import { generateText, streamText } from 'ai';
 import { createLanguageModel } from '../src/provider-factory.js';
 import { createRelayPoolModel } from '../src/core/pool-model.js';
 import { startGeminiProxy } from '../src/gemini-proxy.js';
+import * as trace from '../src/trace-log.js';
 import type { ProxyHandle, ProxyRoute } from '../src/proxy.js';
 
 vi.mock('ai', () => ({
@@ -39,11 +40,11 @@ describe('startGeminiProxy provider options', () => {
     handles.length = 0;
   });
 
-  async function request(parts: object[], providerId = 'test', prompt = 'hi', unary?: object) {
+  async function request(parts: object[], providerId = 'test', prompt = 'hi', unary?: object, debug = false) {
     const handle = await startGeminiProxy([{
       aliasId: 'test', realModelId: 'test', displayName: 'Test', apiKey: 'fake', providerId,
       modelFormat: 'openai', npm: '@ai-sdk/openai-compatible', upstreamUrl: 'http://127.0.0.1',
-    }]);
+    }], debug);
     handles.push(handle);
     if (unary) vi.mocked(generateText).mockResolvedValueOnce(unary as never);
     else if (prompt === 'hi') vi.mocked(streamText).mockReturnValueOnce({ stream: (async function* () { yield* parts; })() } as never);
@@ -58,6 +59,23 @@ describe('startGeminiProxy provider options', () => {
     const output = candidates.flatMap(c => c.content?.parts ?? []);
     return { raw, status: res.status, output, text: output.map(p => p.text).join(''), finishes: candidates.flatMap(c => c.finishReason ?? []) };
   }
+
+  it.each([false, true])('only formats request and response trace data when enabled (debug=%s)', async debug => {
+    const log = vi.fn();
+    const logger = vi.spyOn(trace, 'makeTraceLogger').mockReturnValue(log);
+    const stringify = vi.spyOn(JSON, 'stringify');
+    try {
+      const { raw } = await request([], 'test', 'hi', { text: 'reply', finishReason: 'stop' }, debug);
+      expect(JSON.parse(raw).candidates[0].content.parts).toEqual([{ text: 'reply' }]);
+      const formatted = stringify.mock.calls.filter(([v, , spaces]) =>
+        spaces === 2 && v && typeof v === 'object' && ('messages' in v || 'candidates' in v));
+      expect(formatted).toHaveLength(debug ? 2 : 0);
+      if (debug) expect(log).toHaveBeenCalledWith(expect.stringContaining('Translated SDK params'));
+    } finally {
+      stringify.mockRestore();
+      logger.mockRestore();
+    }
+  });
 
   it.each(['tool-calls', 'length', 'error'])('keeps interleaved Gemini parts in order on %s', async ending => {
     const tool = { type: 'tool-call', toolName: 'read', input: {} };
