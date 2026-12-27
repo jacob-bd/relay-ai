@@ -814,6 +814,14 @@ describe('Codex remote compaction v2 against a stream-only upstream (ChatGPT log
     expect(decodeCompactionContent(completed.output[0].encrypted_content)).toBe('the summary');
   });
 
+  it('never replaces history with an empty compaction placeholder in either mode', async () => {
+    const { generateCompactionResponse, streamCompactionResponse } = await import('../src/codex-responses-adapter.js');
+    const write = vi.fn();
+    await expect(streamCompactionResponse(streamOnlyModel('  '), compactionParams, 'm', write)).rejects.toThrow(/empty summary/);
+    expect(write).not.toHaveBeenCalled();
+    await expect(generateCompactionResponse(streamOnlyModel(''), compactionParams, 'm')).rejects.toThrow(/empty summary/);
+  });
+
   it('generateCompactionResponse also streams', async () => {
     const { generateCompactionResponse, decodeCompactionContent } = await import('../src/codex-responses-adapter.js');
     const body = await generateCompactionResponse(streamOnlyModel('summary two'), compactionParams, 'm');
@@ -1499,6 +1507,64 @@ describe('collectSummaryText (#94/#95)', () => {
     const { collectSummaryText } = await import('../src/codex-responses-adapter.js');
     const text = await collectSummaryText(model([{ type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'the summary' }, { type: 'text-end', id: 't' }, done]), params);
     expect(text).toBe('the summary');
+  });
+
+  it('rejects a reply that would replace history with only a truncated summary', async () => {
+    const { generateCompactionResponse } = await import('../src/codex-responses-adapter.js');
+    for (const finishReason of ['length', 'error'] as const) {
+      const partial = model([
+        { type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: 'partial summary' }, { type: 'text-end', id: 't' },
+        { ...done, finishReason: { unified: finishReason, raw: finishReason } } as LanguageModelV4StreamPart,
+      ]);
+      await expect(generateCompactionResponse(partial, params, 'm')).rejects.toThrow(/summary/);
+    }
+  });
+
+  it('observes a caller signal carried by the request even with a separate live signal', async () => {
+    const { collectSummaryText } = await import('../src/codex-responses-adapter.js');
+    const ac = new AbortController();
+    ac.abort(new Error('gone'));
+    const m = model([{ type: 'stream-start', warnings: [] }, done]);
+    await expect(collectSummaryText(m, { messages: [], abortSignal: ac.signal }, new AbortController().signal)).rejects.toThrow('gone');
+    expect(m.doStreamCalls).toHaveLength(0);
+  });
+
+  it('counts incoming reasoning as activity without including it in a summary', async () => {
+    const { collectSummaryText } = await import('../src/codex-responses-adapter.js');
+    vi.useFakeTimers();
+    try {
+      const upstream = new MockLanguageModelV4({ doStream: { stream: simulateReadableStream({
+        chunks: [
+          { type: 'stream-start', warnings: [] }, { type: 'reasoning-start', id: 'r' },
+          { type: 'reasoning-delta', id: 'r', delta: 'private' },
+          { type: 'reasoning-delta', id: 'r', delta: 'still working' }, { type: 'reasoning-end', id: 'r' },
+          { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'summary' },
+          { type: 'text-end', id: 't' }, done,
+        ] as LanguageModelV4StreamPart[],
+        initialDelayInMs: 0, chunkDelayInMs: 35_000,
+      }) } });
+      const reply = collectSummaryText(upstream, params).catch(error => error);
+      await vi.advanceTimersByTimeAsync(360_000);
+      expect(await reply).toBe('summary');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('bounds the wait for a stalled v2 compaction request', async () => {
+    const { generateCompactionResponse } = await import('../src/codex-responses-adapter.js');
+    vi.useFakeTimers();
+    try {
+      const stalled = new MockLanguageModelV4({
+        doStream: async ({ abortSignal }) => new Promise((_, reject) => {
+          abortSignal!.addEventListener('abort', () => reject(abortSignal!.reason), { once: true });
+        }),
+      });
+      const reply = generateCompactionResponse(stalled, params, 'm').catch(error => error);
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect(await reply).toMatchObject({ message: 'summary: no data from provider for 120s' });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
   });
 
   it('throws on an empty summary', async () => {

@@ -1771,71 +1771,44 @@ export function appendCompactionInstruction(params: CodexSdkCallParams): CodexSd
 }
 
 /**
- * Run the summary request and return its text. Always asks the SDK for a real
- * stream: ChatGPT-login (chatgpt.com/backend-api/codex) rejects non-streaming
- * requests with `{"detail":"Stream must be set to true"}`, so a generateText call
- * made every compaction on an OAuth route fail with HTTP 400 and the thread could
- * never shrink. Streaming is accepted by every other provider.
- */
-async function collectCompactionSummary(model: LanguageModel, params: CodexSdkCallParams): Promise<string> {
-  const { toolContext: _toolContext, ...sdkParams } = params;
-  void _toolContext;
-  let firstStreamError: { error: unknown } | undefined;
-  const result = streamText({
-    model,
-    ...sdkParams,
-    maxRetries: 0,
-    onError: event => { firstStreamError ??= event; },
-  } as Parameters<typeof streamText>[0]);
-  Promise.resolve(result.toolResults).catch(() => {});
-  let text: string;
-  try {
-    text = (await result.text) ?? '';
-  } catch (error) {
-    // The SDK can replace the upstream failure with NoOutputGeneratedError;
-    // keep the original so the HTTP status and message survive.
-    throw firstStreamError ? firstStreamError.error : error;
-  }
-  // A failed stream can still resolve `text` to ''. Never turn that into a
-  // placeholder summary: it would replace the thread's history with nothing.
-  if (firstStreamError) throw firstStreamError.error;
-  return text;
-}
-
-/**
- * Relay auto-summary call (#94/#95): streaming (ChatGPT-login rejects non-stream),
- * aborted by the caller's signal or after 120 s without data, and an empty
- * result is an error — an empty summary would silently erase history.
+ * Compaction v2 and automatic summaries both replace conversation history.
+ * ChatGPT login requires streaming. Accept only a complete, nonempty result.
  */
 export async function collectSummaryText(model: LanguageModel, params: CodexSdkCallParams, signal?: AbortSignal): Promise<string> {
   const idle = new AbortController();
-  let timer = setTimeout(() => idle.abort(new Error('summary: no data from provider for 120s')), STREAM_IDLE_TIMEOUT_MS);
-  const abortSignal = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal;
-  const { toolContext: _toolContext, ...sdkParams } = params;
-  void _toolContext;
-  let firstStreamError: unknown;
-  try {
-    const result = streamText({
-      model,
-      ...sdkParams,
-      maxRetries: 0,
-      abortSignal,
-      onError: event => { firstStreamError ??= event.error; },
-    } as Parameters<typeof streamText>[0]);
-    Promise.resolve(result.toolResults).catch(() => {});
-    let text = '';
-    for await (const delta of result.textStream) {
-      text += delta;
+  const { toolContext: _context, abortSignal: caller, ...sdkParams } = params;
+  const abortSignal = AbortSignal.any([idle.signal, caller, signal].filter((s): s is AbortSignal => !!s));
+  abortSignal.throwIfAborted();
+  const timer = setTimeout(() => idle.abort(new Error('summary: no data from provider for 120s')), STREAM_IDLE_TIMEOUT_MS);
+  const activity = () => timer.refresh();
+  return streamActivity.run(activity, async () => {
+    let firstError: { error: unknown } | undefined;
+    let finished = false;
+    try {
+      const result = streamText({
+        model, ...sdkParams, maxRetries: 0, abortSignal,
+        onError: event => { firstError ??= event; },
+      } as Parameters<typeof streamText>[0]);
+      let text = '';
+      for await (const part of result.stream) {
+        abortSignal.throwIfAborted();
+        if (part.type === 'error') throw part.error;
+        if (part.type === 'text-delta' || part.type === 'reasoning-delta') activity();
+        if (part.type === 'text-delta') text += part.text;
+        if (part.type === 'finish') finished = part.finishReason === 'stop';
+      }
+      abortSignal.throwIfAborted();
+      if (firstError) throw firstError.error;
+      if (!finished) throw new Error('summary: provider returned an incomplete summary');
+      if (!text.trim()) throw new Error('summary: provider returned an empty summary');
+      return text;
+    } catch (error) {
+      throw firstError?.error ?? abortSignal.reason ?? error;
+    } finally {
       clearTimeout(timer);
-      timer = setTimeout(() => idle.abort(new Error('summary: no data from provider for 120s')), STREAM_IDLE_TIMEOUT_MS);
+      if (!finished) idle.abort();
     }
-    if (firstStreamError) throw firstStreamError;
-    if (abortSignal.aborted) throw abortSignal.reason;
-    if (!text.trim()) throw new Error('summary: provider returned an empty summary');
-    return text;
-  } finally {
-    clearTimeout(timer);
-  }
+  });
 }
 
 /** The full non-streaming Responses body for a v2 compaction turn: exactly one compaction item. */
@@ -1873,8 +1846,8 @@ export async function generateCompactionResponse(
   params: CodexSdkCallParams,
   modelId: string,
 ): Promise<Record<string, unknown>> {
-  const text = await collectCompactionSummary(model, params);
-  return buildCompactionResponseBody(text.trim() || '(no summary produced)', modelId);
+  const text = await collectSummaryText(model, params);
+  return buildCompactionResponseBody(text.trim(), modelId);
 }
 
 /** Streaming variant: summarize internally (compaction is non-interactive), then emit the SSE. */
@@ -1884,8 +1857,8 @@ export async function streamCompactionResponse(
   modelId: string,
   write: WriteFn,
 ): Promise<void> {
-  const text = await collectCompactionSummary(model, params);
-  writeCompactionSse(text.trim() || '(no summary produced)', modelId, write);
+  const text = await collectSummaryText(model, params);
+  writeCompactionSse(text.trim(), modelId, write);
 }
 
 export function responsesErrorBody(
