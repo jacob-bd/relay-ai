@@ -1,4 +1,8 @@
 import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { getCodexProxyDebugLogPath } from '../src/trace-log.js';
 import { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLanguageModel } from '../src/provider-factory.js';
@@ -35,6 +39,39 @@ describe('stream path errors after headers (review fix)', () => {
 
 const routes = [{ modelId: 'm', npm: '@ai-sdk/anthropic', apiKey: 'x', upstreamModelId: 'claude-opus-5-5', providerId: 'anthropic' }];
 const request = { model: 'm', input: 'hi', stream: true };
+
+it('keeps rejected request contents, headers and mixed capabilities out of Codex diagnostics', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'codex-bad-request-'));
+  vi.stubEnv('RELAY_AI_HOME', home);
+  const capability = 'C'.repeat(43);
+  let handle: CodexProxyHandle | undefined;
+  let ws: WebSocket | undefined;
+  try {
+    handle = await startCodexProxy(routes, {
+      debug: true, requireAuth: false, mixedNative: { nativeModelIds: new Set(['native']), capability },
+    });
+    const url = 'http://127.0.0.1:' + handle.port + '/_relay-codex/' + capability + '/v1/responses';
+    const headers = { cookie: 'marker-cookie', 'chatgpt-account-id': 'marker-account' };
+    for (const body of ['marker-malformed', '["marker-wrong-shape"]']) {
+      const response = await fetch(url, { method: 'POST', headers, body });
+      expect(response.status).toBe(400);
+      await response.text();
+    }
+    ws = new WebSocket(url.replace('http:', 'ws:'), { headers });
+    await once(ws, 'open');
+    ws.send('marker-websocket');
+    await once(ws, 'message', { signal: AbortSignal.timeout(2000) });
+    const trace = readFileSync(getCodexProxyDebugLogPath(), 'utf8');
+    expect(trace.match(/Invalid JSON body/g)).toHaveLength(3);
+    expect(trace).not.toContain('marker-');
+    expect(trace).not.toContain(capability);
+  } finally {
+    ws?.terminate();
+    await handle?.close();
+    vi.unstubAllEnvs();
+    rmSync(home, { force: true, recursive: true });
+  }
+});
 
 describe('Codex request failures', () => {
   let handle: CodexProxyHandle;

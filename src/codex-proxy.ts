@@ -869,9 +869,10 @@ export async function startCodexProxy(
         return;
       }
       const effectivePath = mixedPath?.suffix ?? url;
+      const tracePath = debug ? effectivePath.split('?', 1)[0] : undefined;
 
       if (debug) {
-        log(`-> ${req.method} ${effectivePath} content-type=${req.headers['content-type'] ?? '(none)'} content-encoding=${req.headers['content-encoding'] ?? '(none)'} content-length=${req.headers['content-length'] ?? '(none)'}`);
+        log(`-> ${req.method} ${tracePath} content-type=${req.headers['content-type'] ?? '(none)'} content-encoding=${req.headers['content-encoding'] ?? '(none)'} content-length=${req.headers['content-length'] ?? '(none)'}`);
       }
 
       if (!requireAuth && req.method === 'POST') {
@@ -1005,7 +1006,7 @@ export async function startCodexProxy(
           rawBody = await readBody(req);
         } catch (err) {
           if (debug) {
-            log(`Error: failed to read/decode request body on POST ${url}: ${formatUpstreamError(err)} content-encoding=${req.headers['content-encoding'] ?? '(none)'}`);
+            log(`Error: failed to read/decode request body on POST ${tracePath}: ${formatUpstreamError(err)} content-encoding=${req.headers['content-encoding'] ?? '(none)'}`);
           }
           sendJson(res, 400, { error: { message: 'Invalid request body', type: 'invalid_request_error' } });
           return;
@@ -1014,11 +1015,9 @@ export async function startCodexProxy(
         let body: Record<string, unknown>;
         try {
           body = parseResponseRequest(rawBody);
-        } catch (err) {
-          if (debug) {
-            const headers = JSON.stringify(req.headers);
-            log(`Error: Invalid JSON body on POST ${url}: ${formatUpstreamError(err)} headers=${headers} rawBody=${JSON.stringify(rawBody.slice(0, 2000))}`);
-          }
+        } catch {
+          // JSON.parse errors can include the input too. Only log size and route.
+          if (debug) log(`Error: Invalid JSON body on POST ${tracePath} body_bytes=${Buffer.byteLength(rawBody)}`);
           sendJson(res, 400, { error: { message: 'Invalid JSON body', type: 'invalid_request_error' } });
           return;
         }
@@ -1702,7 +1701,7 @@ export async function startCodexProxy(
           void (async () => {
           let body: Record<string, unknown>;
           try { body = parseResponseRequest(frameText); } catch {
-            if (debug) log(`WS Error: Invalid JSON body: rawBody=${JSON.stringify(frameText.slice(0, 2000))}`);
+            if (debug) log(`WS Error: Invalid JSON body body_bytes=${Buffer.byteLength(frameText)}`);
             sendWsEvent(`event: error\ndata: ${JSON.stringify({ error: { message: 'Invalid JSON', type: 'invalid_request_error' } })}\n\n`);
             closeSocket(); return;
           }
