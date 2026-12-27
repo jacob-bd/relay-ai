@@ -353,6 +353,21 @@ describe('Relay Free Pool in Core: collected replies', () => {
     ]);
   });
 
+  it('retains hosted tool results, approval requests, custom content and reasoning files in order', async () => {
+    const call = { type: 'tool-call', toolCallId: 'c', toolName: 'lookup', input: '{}', providerExecuted: true } as const;
+    const output = { type: 'tool-result', toolCallId: 'c', toolName: 'lookup', result: 'answer' } as const;
+    const custom = { type: 'custom', kind: 'mock.annotation' } as const;
+    const file = { type: 'reasoning-file', mediaType: 'text/plain', data: { type: 'data', data: 'eA==' } } as const;
+    const next = { ...call, toolCallId: 'next' };
+    const approval = { type: 'tool-approval-request', approvalId: 'a', toolCallId: 'next', providerMetadata: { mock: { key: 'value' } } } as const;
+    const { result, origin } = await collect([
+      call, { ...output, preliminary: true, result: 'preview' }, output, custom,
+      { type: 'text-delta', id: 't', delta: 'then' }, file, next, approval,
+    ]);
+    expect(result.content).toEqual([call, output, custom, { type: 'text', text: 'then' }, file, next,
+      { ...approval, providerMetadata: { ...approval.providerMetadata, ...origin } }]);
+  });
+
   it('keeps the latest metadata and member tag per block, plus warnings, usage and finish details', async () => {
     const { result, origin } = await collect([
       { type: 'text-start', id: 't', providerMetadata: { example: { item: 'old' } } },

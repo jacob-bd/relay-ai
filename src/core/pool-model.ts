@@ -445,7 +445,11 @@ async function generateFromStream(parts: AsyncIterable<Part>): Promise<LanguageM
         if (ending) active[type].delete(part.id);
         break;
       }
-      case 'tool-call': case 'file': case 'source':
+      case 'tool-result':
+        if (!part.preliminary) content.push(part);
+        break;
+      case 'tool-call': case 'tool-approval-request': case 'custom':
+      case 'file': case 'reasoning-file': case 'source':
         content.push(part);
         break;
       case 'finish': finish = part; break;
