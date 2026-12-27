@@ -8,6 +8,8 @@ import {
   startProxyCatalog,
   type ProxyRoute,
 } from '../src/proxy.js';
+import { CLAUDE_POOL_MODEL_ID } from '../src/pool/claude-runtime.js';
+import { estimateAnthropicInputTokens } from '../src/anthropic-endpoints.js';
 import { getProxyDebugLogPath } from '../src/trace-log.js';
 import { translateRequest } from '../src/sdk-adapter.js';
 import { appendSubagentRouteMarker } from '../src/subagent-route-registry.js';
@@ -54,6 +56,64 @@ function postToProxy(
     req.end();
   });
 }
+
+describe('Claude request boundaries', () => {
+  const route: ProxyRoute = {
+    aliasId: 'claude-local', realModelId: 'local', displayName: 'Local',
+    apiKey: 'fake', upstreamUrl: '', modelFormat: 'openai', npm: '@ai-sdk/openai-compatible',
+  };
+
+  it('authenticates counts and estimates them without starting generation on a route or the pool', async () => {
+    const client = fetch;
+    const upstream = vi.fn(async () => Response.json({}));
+    const serve = vi.fn(async () => ({ ok: true, message: {} }));
+    const proxy = await startProxyCatalog([{ ...route, modelFormat: 'anthropic' }], route.aliasId, false, {
+      pool: { runtime: { serve } as never, displayName: 'Pool', contextWindow: 128000 },
+    });
+    vi.stubGlobal('fetch', upstream);
+    try {
+      for (const model of [route.aliasId, CLAUDE_POOL_MODEL_ID]) {
+        const body = { model, messages: [{ role: 'user', content: 'Hello' }] };
+        const post = (token: string, suffix = '/count_tokens?beta=true') => client(
+          `http://127.0.0.1:${proxy.port}/v1/messages${suffix}`,
+          { method: 'POST', headers: { 'x-api-key': token }, body: JSON.stringify(body) },
+        );
+        expect((await post('wrong')).status).toBe(401);
+        const count = await post(proxy.token);
+        expect(count.headers.get('x-relay-token-count-source')).toBe('local-estimate');
+        expect(await count.json()).toEqual({ input_tokens: estimateAnthropicInputTokens(body) });
+        expect((await post(proxy.token, '/unknown')).status).toBe(404);
+      }
+      expect(upstream).not.toHaveBeenCalled();
+      expect(serve).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      proxy.close();
+    }
+  });
+
+  it.each([
+    ['bad escape', undefined],
+    ['null body', null],
+    ['missing model', { messages: [] }],
+    ['invalid image URL', { model: route.aliasId, messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'url', url: 'bad-url' } },
+    ] }] }],
+  ])('finishes a malformed request (%s) and remains usable', async (_, body) => {
+    const handle = await startProxyCatalog([route], route.aliasId);
+    const base = `http://127.0.0.1:${handle.port}/v1/`;
+    try {
+      const res = await fetch(base + (body === undefined ? 'models/%ZZ' : 'messages'), {
+        method: body === undefined ? 'GET' : 'POST', headers: { 'x-api-key': handle.token },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(1000),
+      });
+      expect(res.status).toBe(body === undefined ? 404 : 400);
+      expect((await fetch(base + 'models')).status).toBe(200);
+    } finally {
+      handle.close();
+    }
+  });
+});
 
 describe('aliasModelId', () => {
   it('returns claude-* ids unchanged for built-in providers', () => {

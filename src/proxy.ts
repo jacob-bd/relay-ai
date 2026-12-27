@@ -3,11 +3,11 @@ import { ANTHROPIC_SSE_PING, startPoolSseKeepalive } from './pool/keepalive.js';
 // src/proxy.ts — Local Anthropic-to-OpenAI translation proxy
 // Adapted from cucoleadan/opencode-cowork-proxy (MIT)
 import { createServer } from 'node:http';
-import type { ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { appendFileSync, openSync, writeSync, closeSync } from 'node:fs';
 import { readBody, extractApiKey, sendJson } from './http-utils.js';
 import { formatAnthropicModelEntry, formatAnthropicModelList } from './server/models.js';
-import { estimateAnthropicInputTokens } from './anthropic-endpoints.js';
+import { anthropicMessagesEndpoint, anthropicModelsEndpoint, estimateAnthropicInputTokens } from './anthropic-endpoints.js';
 import { claudeCodeClientModelId, routeLookupIds, stripOneMContextSuffix } from './context-model-id.js';
 import {getProxyDebugLogPath, redactTraceLine, resetTraceLog, localTimestamp } from './trace-log.js';
 import { fetchWithOAuthRetry, relayAnthropicMessages, UpstreamUnreachableError } from './upstream-forward.js';
@@ -207,7 +207,7 @@ export function startProxyCatalog(
   });
   const modelsPayload = JSON.stringify(formatAnthropicModelList(catalogEntries));
 
-  const server = createServer(async (req, res) => {
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     plog(() => `${req.method} ${req.url}`);
 
     // HEAD / — health check ping from Claude Code
@@ -218,10 +218,10 @@ export function startProxyCatalog(
     }
 
     // GET /v1/models — Claude Code validates the model on startup and populates /model picker
-    if (req.method === 'GET' && req.url?.startsWith('/v1/models')) {
-      const modelPathMatch = req.url.match(/^\/v1\/models\/([^?]+)/);
-      if (modelPathMatch) {
-        const id = decodeURIComponent(modelPathMatch[1]);
+    const modelsEndpoint = req.method === 'GET' && anthropicModelsEndpoint(req.url);
+    if (modelsEndpoint) {
+      if (modelsEndpoint !== 'list') {
+        const { id } = modelsEndpoint;
         if (options.pool && routeLookupIds(id).includes(CLAUDE_POOL_MODEL_ID)) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(formatAnthropicModelEntry(CLAUDE_POOL_MODEL_ID, options.pool.displayName, options.pool.contextWindow)));
@@ -243,7 +243,8 @@ export function startProxyCatalog(
     }
 
     // POST /v1/messages — the main translation path (Claude Code appends ?beta=true or similar)
-    if (req.method === 'POST' && req.url?.startsWith('/v1/messages')) {
+    const endpoint = req.method === 'POST' && anthropicMessagesEndpoint(req.url);
+    if (endpoint) {
       const inboundKey = extractApiKey(req);
       if (inboundKey !== proxyToken) {
         anthropicError(res, 401, 'Invalid proxy token');
@@ -256,6 +257,17 @@ export function startProxyCatalog(
         anthropicBody = JSON.parse(raw);
       } catch {
         anthropicError(res, 400, 'Invalid JSON body');
+        return;
+      }
+
+      if (!anthropicBody || typeof anthropicBody.model !== 'string') {
+        anthropicError(res, 400, 'Request body must include a model string');
+        return;
+      }
+      // Counting must not consume a pending subagent marker or spend provider quota.
+      if (endpoint === 'count_tokens') {
+        res.setHeader('x-relay-token-count-source', 'local-estimate');
+        sendJson(res, 200, { input_tokens: estimateAnthropicInputTokens(anthropicBody) });
         return;
       }
 
@@ -548,8 +560,17 @@ export function startProxyCatalog(
 
     // Everything else → 404
     anthropicError(res, 404, `Unknown endpoint: ${req.method} ${req.url}`);
-  });
+  };
 
+  const server = createServer((req, res) => {
+    void handleRequest(req, res).catch(error => {
+      plog(() => `Request failed: ${String(error)}`);
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) res.destroy();
+      else if (error instanceof TypeError) anthropicError(res, 400, 'Invalid request body');
+      else anthropicError(res, 500, 'Request failed');
+    });
+  });
   return new Promise((resolve, reject) => {
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
