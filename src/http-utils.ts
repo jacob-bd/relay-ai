@@ -6,7 +6,7 @@ import * as zlib from 'node:zlib';
 /** The request can be fully uploaded long before the client stops reading. */
 export function responseAbortSignal(res: ServerResponse): AbortSignal {
   const controller = new AbortController();
-  if (res.destroyed) controller.abort();
+  if (res.destroyed || res.closed) controller.abort();
   else res.once('close', () => { if (!res.writableFinished) controller.abort(); });
   return controller.signal;
 }
@@ -18,18 +18,24 @@ export async function pipeResponseBody(
   signal: AbortSignal,
   first?: ReadableStreamReadResult<Uint8Array>,
 ): Promise<void> {
+  // A custom fetch implementation may leave read() pending even after abort.
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
   try {
+    signal.throwIfAborted();
     let chunk = first ?? await reader.read();
     while (!chunk.done) {
       signal.throwIfAborted();
       if (!res.write(chunk.value)) await once(res, 'drain', { signal });
       chunk = await reader.read();
     }
+    signal.throwIfAborted();
     res.end();
   } catch {
-    void reader.cancel().catch(() => {});
+    cancel();
     res.destroy();
   } finally {
+    signal.removeEventListener('abort', cancel);
     reader.releaseLock();
   }
 }

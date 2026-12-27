@@ -417,6 +417,61 @@ describe('startCodexProxy', () => {
     } finally { /* proxy cleanup runs in afterEach */ }
   });
 
+  it.each(['complete', 'reset', 'disconnect'])('delivers native SSE before EOF and handles %s once', async end => {
+    const capability = 'S'.repeat(43);
+    const auditDir = mkdtempSync(join(tmpdir(), 'relay-native-stream-'));
+    auditDirs.push(auditDir);
+    const routeAuditPath = join(auditDir, 'audit.jsonl');
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    let upstreamSignal!: AbortSignal;
+    const cancelled = vi.fn();
+    const upstream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        source = controller;
+        controller.enqueue(Buffer.from('data: first\n\n'));
+      },
+      cancel: cancelled,
+    });
+    handle = await startCodexProxy([], {
+      requireAuth: false, routeAuditPath,
+      mixedNative: {
+        nativeModelIds: new Set(['gpt-5.5']), capability,
+        nativeFetchImpl: async (_, init) => {
+          upstreamSignal = init!.signal!;
+          return new Response(upstream, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+        },
+      },
+    });
+    try {
+      const response = await fetch(`http://127.0.0.1:${handle.port}/_relay-codex/${capability}/v1/responses`, {
+        method: 'POST', signal: AbortSignal.timeout(1500),
+        body: JSON.stringify({ model: 'gpt-5.5', stream: true, input: 'hi' }),
+      });
+      const reader = response.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: first\n\n');
+      if (end === 'complete') {
+        source.close();
+        expect((await reader.read()).done).toBe(true);
+        expect(upstreamSignal.aborted).toBe(false);
+      } else if (end === 'reset') {
+        source.error(new Error('reset while reading'));
+        await expect(reader.read()).rejects.toThrow();
+      } else {
+        await reader.cancel();
+        await vi.waitFor(() => {
+          expect(upstreamSignal.aborted).toBe(true);
+          expect(cancelled).toHaveBeenCalledOnce();
+        });
+      }
+      const events = readFileSync(routeAuditPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      expect(events.map(e => [e.phase, e.outcome])).toEqual([
+        ['dispatch', undefined], ['complete', end === 'complete' ? 'ok' : 'error'],
+      ]);
+    } finally {
+      if (source.desiredSize !== null && source.desiredSize !== 0) source.close();
+    }
+  });
+
   it('rejects an unknown model in mixed mode instead of silently using the first Relay route', async () => {
     const capability = 'C'.repeat(43);
     handle = await startCodexProxy([{

@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import { WebSocket } from 'ws';
 import type { LanguageModel } from 'ai';
-import { readBody, extractApiKey, responseAbortSignal, sendJson } from './http-utils.js';
+import { readBody, extractApiKey, pipeResponseBody, responseAbortSignal, sendJson } from './http-utils.js';
 import { routeLookupIds } from './context-model-id.js';
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
@@ -949,15 +949,14 @@ export async function startCodexProxy(
           return;
         }
 
-        const controller = new AbortController();
-        res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+        const signal = responseAbortSignal(res);
         try {
           const nativeResponse = await forwardNativeCodexHttp({
             body,
             inboundHeaders: req.headers,
             path: mixedPath.suffix,
             nativeBaseUrl: mixedNative.nativeBaseUrl,
-            signal: controller.signal,
+            signal,
             fetchImpl: mixedNative.nativeFetchImpl,
           });
           const headers: Record<string, string> = {};
@@ -1085,19 +1084,26 @@ export async function startCodexProxy(
               transport: 'http', requestedModel: modelId, dispatch: 'native', phase: 'dispatch',
               provider: 'openai-native', routeModel: modelId, upstreamModel: modelId,
             });
-            const controller = new AbortController();
-            req.once('aborted', () => controller.abort());
+            const signal = responseAbortSignal(res);
             try {
               const nativeResponse = await forwardNativeCodexHttp({
                 body: rawBody,
                 inboundHeaders: req.headers,
                 nativeBaseUrl: mixedNative.nativeBaseUrl,
-                signal: controller.signal,
+                signal,
                 fetchImpl: mixedNative.nativeFetchImpl,
               });
               const contentType = nativeResponse.headers.get('content-type');
-              res.writeHead(nativeResponse.status, contentType ? { 'content-type': contentType } : undefined);
-              res.end(Buffer.from(await nativeResponse.arrayBuffer()));
+              const headers = contentType ? { 'content-type': contentType } : undefined;
+              if (nativeResponse.body && /^text\/event-stream\b/i.test(contentType ?? '')) {
+                res.writeHead(nativeResponse.status, headers);
+                await pipeResponseBody(res, nativeResponse.body.getReader(), signal);
+                if (!res.writableEnded) throw new Error('Native stream interrupted');
+              } else {
+                const data = Buffer.from(await nativeResponse.arrayBuffer());
+                res.writeHead(nativeResponse.status, headers);
+                res.end(data);
+              }
               audit({
                 transport: 'http', requestedModel: modelId, dispatch: 'native', phase: 'complete',
                 provider: 'openai-native', routeModel: modelId, upstreamModel: modelId,
@@ -1109,7 +1115,9 @@ export async function startCodexProxy(
                 provider: 'openai-native', routeModel: modelId, upstreamModel: modelId,
                 outcome: 'error', status: 'forward-failed',
               });
-              if (!res.writableEnded) sendJson(res, 502, { error: { message: 'Native Codex request failed', type: 'upstream_error' } });
+              if (res.destroyed || res.writableEnded) return;
+              if (res.headersSent) res.destroy();
+              else sendJson(res, 502, { error: { message: 'Native Codex request failed', type: 'upstream_error' } });
             }
             return;
           }
