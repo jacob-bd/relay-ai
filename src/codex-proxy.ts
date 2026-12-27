@@ -380,6 +380,43 @@ export interface CodexProxyHandle {
 const PROXY_PLACEHOLDER_KEY = 'proxy-local';
 export const MAX_CODEX_REQUEST_BYTES = 32 * 1024 * 1024;
 
+// Grow with bytes received, never with a peer's declared length. Shared by
+// partial TCP frames and fragmented messages, including empty continuations.
+class WebSocketBytes {
+  private storage: Buffer = Buffer.alloc(0);
+  length = 0;
+
+  get bytes(): Buffer {
+    return this.length === this.storage.length ? this.storage : this.storage.subarray(0, this.length);
+  }
+
+  append(chunk: Buffer) {
+    if (!chunk.length) return;
+    const needed = this.length + chunk.length;
+    if (!this.length) {
+      this.storage = chunk;
+    } else {
+      if (needed > this.storage.length) {
+        const capacity = Math.max(needed, Math.min(MAX_CODEX_REQUEST_BYTES + 14, this.storage.length * 2));
+        const next = Buffer.allocUnsafe(capacity);
+        this.storage.copy(next, 0, 0, this.length);
+        this.storage = next;
+      }
+      chunk.copy(this.storage, this.length);
+    }
+    this.length = needed;
+  }
+
+  consume(count = this.length) {
+    this.length -= count;
+    // Don't pin a large frame while waiting for the rest of a tiny next header.
+    if (!this.length) this.storage = Buffer.alloc(0);
+    else if (count >= 64 * 1024 && this.length < count) {
+      this.storage = Buffer.from(this.storage.subarray(count, count + this.length));
+    } else this.storage = this.storage.subarray(count);
+  }
+}
+
 function parseResponseRequest(raw: string): Record<string, unknown> {
   const body = JSON.parse(raw);
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Expected a JSON object');
@@ -1459,10 +1496,11 @@ export async function startCodexProxy(
         .digest('base64');
     }
 
-    function wsDecodeFrame(buf: Buffer): { payload: Buffer; complete: boolean; opcode: number; fin: boolean; consumed: number } | null {
+    function wsDecodeFrame(buf: Buffer, fragmentBytes: number): { payload: Buffer; opcode: number; fin: boolean; consumed: number } | null {
       if (buf.length < 2) return null;
       const b0 = buf[0]!;
       const b1 = buf[1]!;
+      const opcode = b0 & 0x0f;
       const fin = (b0 & 0x80) !== 0;
       const masked = (b1 & 0x80) !== 0;
       let payloadLen = b1 & 0x7f;
@@ -1474,11 +1512,13 @@ export async function startCodexProxy(
       } else if (payloadLen === 127) {
         if (buf.length < 10) return null;
         const declaredLength = buf.readBigUInt64BE(2);
-        if (declaredLength > BigInt(MAX_CODEX_REQUEST_BYTES)) return { payload: Buffer.alloc(0), complete: true, opcode: -1, fin, consumed: buf.length };
+        if (declaredLength > BigInt(MAX_CODEX_REQUEST_BYTES)) return { payload: Buffer.alloc(0), opcode: -1, fin, consumed: buf.length };
         payloadLen = Number(declaredLength);
         offset = 10;
       }
-      if (payloadLen > MAX_CODEX_REQUEST_BYTES) return { payload: Buffer.alloc(0), complete: true, opcode: -1, fin, consumed: buf.length };
+      if (opcode === 0 && fragmentBytes + payloadLen > MAX_CODEX_REQUEST_BYTES) {
+        return { payload: Buffer.alloc(0), opcode: -1, fin, consumed: buf.length };
+      }
       const maskLen = masked ? 4 : 0;
       if (buf.length < offset + maskLen + payloadLen) return null;
       const mask = masked ? buf.slice(offset, offset + 4) : null;
@@ -1487,9 +1527,8 @@ export async function startCodexProxy(
       for (let i = 0; i < payloadLen; i++) {
         payload[i] = buf[offset + i]! ^ (mask ? mask[i % 4]! : 0);
       }
-      const opcode = b0 & 0x0f;
-      if (![0x0, 0x1, 0x8, 0x9, 0xa].includes(opcode)) return { payload: Buffer.alloc(0), complete: true, opcode: -1, fin, consumed: offset + payloadLen };
-      return { payload, complete: true, opcode, fin, consumed: offset + payloadLen };
+      if (![0x0, 0x1, 0x8, 0x9, 0xa].includes(opcode)) return { payload: Buffer.alloc(0), opcode: -1, fin, consumed: offset + payloadLen };
+      return { payload, opcode, fin, consumed: offset + payloadLen };
     }
 
     function wsEncodeTextFrame(text: string): Buffer {
@@ -1564,9 +1603,8 @@ export async function startCodexProxy(
       );
 
       upgraded.add(socket);
-      let frameBuf = Buffer.alloc(0);
-      let fragmentedText: Buffer[] | undefined;
-      let fragmentedBytes = 0;
+      const frameBuf = new WebSocketBytes();
+      let fragmentedText: WebSocketBytes | undefined;
       let externalActive = false;
       let poolActive = false;
       // A completed native bridge can stay open while the next turn uses a
@@ -1624,6 +1662,8 @@ export async function startCodexProxy(
       const closeSocket = (code = 1000) => {
         if (socketClosing || socket.destroyed) return;
         socketClosing = true;
+        frameBuf.consume();
+        fragmentedText = undefined;
         socketAbort.abort();
         socket.write(wsCloseFrame(code));
         socket.end();
@@ -1653,11 +1693,12 @@ export async function startCodexProxy(
       };
 
       const onData = (chunk: Buffer) => {
-        frameBuf = Buffer.concat([frameBuf, chunk]);
+        if (socketClosing || socket.destroyed) return;
+        frameBuf.append(chunk);
         while (!socketClosing) {
-          const frame = wsDecodeFrame(frameBuf);
+          const frame = wsDecodeFrame(frameBuf.bytes, fragmentedText?.length ?? 0);
           if (!frame) return;
-          frameBuf = frameBuf.slice(frame.consumed);
+          frameBuf.consume(frame.consumed);
           if (frame.opcode === 0x9) {
             if (!frame.fin || frame.payload.length > 125) {
               closeSocket(1002);
@@ -1681,8 +1722,8 @@ export async function startCodexProxy(
               return;
             }
             if (!frame.fin) {
-              fragmentedText = [frame.payload];
-              fragmentedBytes = frame.payload.length;
+              fragmentedText = new WebSocketBytes();
+              fragmentedText.append(frame.payload);
               continue;
             }
           } else if (frame.opcode === 0x0) {
@@ -1690,24 +1731,15 @@ export async function startCodexProxy(
               closeSocket(1002);
               return;
             }
-            fragmentedBytes += frame.payload.length;
-            if (fragmentedBytes > MAX_CODEX_REQUEST_BYTES) {
-              fragmentedText = undefined;
-              closeSocket(1009);
-              return;
-            }
-            fragmentedText.push(frame.payload);
+            fragmentedText.append(frame.payload);
             if (!frame.fin) continue;
           } else {
             closeSocket(1003);
             return;
           }
 
-          const frameText = frame.opcode === 0x0
-            ? Buffer.concat(fragmentedText ?? []).toString('utf8')
-            : frame.payload.toString('utf8');
+          const frameText = (fragmentedText?.bytes ?? frame.payload).toString('utf8');
           fragmentedText = undefined;
-          fragmentedBytes = 0;
           if (externalActive || poolActive || nativeBusy) {
             // Each transport can only track one turn at a time. Fail closed
             // instead of starting a second provider request that could be
@@ -2136,6 +2168,8 @@ export async function startCodexProxy(
       socket.once('end', () => socket.destroy());
       socket.once('close', () => {
         upgraded.delete(socket);
+        frameBuf.consume();
+        fragmentedText = undefined;
         externalResponseStates.clear();
         socketAbort.abort();
       });
