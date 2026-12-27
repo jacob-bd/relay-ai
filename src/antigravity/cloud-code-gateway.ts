@@ -31,7 +31,10 @@ import {
   type TranslateRequestOptions,
 } from './request-adapter.js';
 import { isToolInput, streamFinishError, type FullStreamPart } from '../proxy-shared.js';
-import { formatCloudCodeChunk, GeminiToolCalls, mapFinishReason, normalizeFunctionCallArgs, type CloudCodeChunkOptions } from './response-adapter.js';
+import {
+  formatCloudCodeChunk, GeminiToolCalls, mapFinishReason, normalizeFunctionCallArgs,
+  type CloudCodeChunkOptions, type GeminiCall, type GeminiPart,
+} from './response-adapter.js';
 import { applyClaudeCodeOAuthIdentity } from '../oauth/claude-code-identity.js';
 import { ANTIGRAVITY_BASE_URLS, ANTIGRAVITY_USER_AGENT } from '../oauth/antigravity-oauth.js';
 import type { AntigravityRoute, CatalogFixture } from './types.js';
@@ -1010,18 +1013,24 @@ async function handlePoolRequest(
   }
 }
 
-type CloudToolCall = { name: string; args: Record<string, unknown> };
-type CloudFinish = { reason: string; calls: CloudToolCall[]; usage?: FullStreamPart['totalUsage'] };
+type CloudFinish = { reason: string; usage?: FullStreamPart['totalUsage'] };
+
+function cloudFunctionCall(call: GeminiCall) {
+  return { name: call.name, args: normalizeFunctionCallArgs(call.args) };
+}
 
 function unaryCloudResponse(
-  route: AntigravityRoute, options: RequestHandlerOptions, text: string, reasoning: string,
-  { reason, calls, usage }: CloudFinish,
+  route: AntigravityRoute, options: RequestHandlerOptions, parts: GeminiPart[], { reason, usage }: CloudFinish,
 ) {
-  const parts: unknown[] = [];
-  if (reasoning) parts.push({ text: reasoning, thought: true });
-  if (text) parts.push({ text });
-  for (const call of calls) parts.push({ functionCall: { name: call.name, args: normalizeFunctionCallArgs(call.args) } });
-  if (reasoning && calls.length) options.onReasoningWithToolCall?.(reasoning);
+  let reasoning = '';
+  let hasCall = false;
+  for (const part of parts) {
+    if ('functionCall' in part) {
+      hasCall = true;
+      part.functionCall = cloudFunctionCall(part.functionCall);
+    } else if (part.thought) reasoning += part.text;
+  }
+  if (reasoning && hasCall) options.onReasoningWithToolCall?.(reasoning);
   if (!parts.length) parts.push({ text: '' });
   const promptTokenCount = usage?.inputTokens ?? 0;
   const candidatesTokenCount = usage?.outputTokens ?? 0;
@@ -1035,52 +1044,62 @@ function unaryCloudResponse(
 
 /** Forward prose immediately. A tool batch becomes executable only on a clean finish. */
 async function readCloudStream(
-  events: AsyncIterable<unknown>, onText: (delta: string) => void, onThought: (delta: string) => void,
-  onErrorPart?: () => void,
+  events: AsyncIterable<unknown>, send: (part: GeminiPart) => void,
+  callbacks?: { beforeTool: () => void; onErrorPart?: () => void },
 ): Promise<CloudFinish> {
-  const tools = new GeminiToolCalls();
+  const tools = new GeminiToolCalls(send);
   const filter = createThinkFilter();
   const append = (chunk: string, final = false) => {
     const { thought, text } = filter(chunk, final);
-    if (thought) onThought(thought);
-    if (text) onText(text);
+    tools.text(thought, true);
+    tools.text(text);
   };
   let finish: FullStreamPart | undefined;
   try {
     for await (const part of events) {
       const p = part as FullStreamPart & Record<string, unknown>;
       if (p.type === 'error') {
-        onErrorPart?.();
+        callbacks?.onErrorPart?.();
         throw p.error ?? new Error('Upstream stream failed');
       }
       if (p.type === 'abort') throw new Error(p.reason || 'Upstream stream aborted');
       if (finish) throw new Error('Upstream sent data after the finish event');
-      if (p.type === 'reasoning-delta' || p.type === 'reasoning') onThought(reasoningDeltaText(p));
+      if (p.type === 'reasoning-delta' || p.type === 'reasoning') tools.text(reasoningDeltaText(p), true);
       else if (p.type === 'text-delta') append(reasoningDeltaText(p));
       else if (p.type === 'tool-input-start') tools.start(p);
       else if (p.type === 'tool-input-delta') tools.append(p);
-      else if (p.type === 'tool-call') tools.complete(p);
-      else if (p.type === 'finish') {
+      else if (p.type === 'tool-call') {
+        append('', true);
+        callbacks?.beforeTool();
+        tools.complete(p);
+      } else if (p.type === 'finish') {
         const failure = streamFinishError(p.finishReason, p.rawFinishReason);
         if (failure) throw new Error(failure);
         finish = p;
       }
     }
-  } finally {
     append('', true);
+    if (!finish) throw new Error('Upstream stream ended without a finish event');
+    const reason = mapFinishReason(finish.finishReason ?? '');
+    tools.finish(reason);
+    return { reason, usage: finish.totalUsage };
+  } catch (error) {
+    append('', true);
+    tools.flush();
+    throw error;
   }
-  if (!finish) throw new Error('Upstream stream ended without a finish event');
-  const reason = mapFinishReason(finish.finishReason ?? '');
-  return { reason, calls: tools.finish(reason), usage: finish.totalUsage };
 }
 
 async function collectCloudCodeResponse(
   events: AsyncIterable<unknown>, route: AntigravityRoute, options: RequestHandlerOptions,
 ) {
-  let text = '';
-  let reasoning = '';
-  const finish = await readCloudStream(events, delta => { text += delta; }, delta => { reasoning += delta; });
-  return unaryCloudResponse(route, options, text, reasoning, finish);
+  const parts: GeminiPart[] = [];
+  const finish = await readCloudStream(events, part => {
+    const last = parts.at(-1);
+    if (last && 'text' in last && 'text' in part && part.thought === last.thought) last.text += part.text;
+    else parts.push(part);
+  });
+  return unaryCloudResponse(route, options, parts, finish);
 }
 
 /** Formats an SDK part stream as Cloud Code SSE. Shared by concrete routes and the free pool. */
@@ -1105,6 +1124,17 @@ async function writeCloudCodeStream(
   let reasoning = '';
   let textBuffer = '';
   let sentProse = false;
+  let hasCall = false;
+  const flushJson = () => {
+    if (textBuffer) emit({ text: textBuffer });
+    textBuffer = '';
+    sentProse = true;
+  };
+  const onCall = (call: GeminiCall) => {
+    hasCall = true;
+    log('[gateway] tool-call: ' + call.name);
+    emit({ functionCall: cloudFunctionCall(call) });
+  };
   const onText = (text: string) => {
     if (options.trace) log('[gateway] text-delta: ' + JSON.stringify(text.slice(0, 500)));
     // A JSON example may span deltas. Only a standalone, complete object can be a call.
@@ -1117,11 +1147,14 @@ async function writeCloudCodeStream(
   };
   let finish: CloudFinish;
   try {
-    finish = await readCloudStream(stream, onText, thought => {
-      if (!thought) return;
-      reasoning += thought;
-      emit({ thought });
-    }, ctx.pool ? undefined : startSse);
+    finish = await readCloudStream(stream, part => {
+      if ('functionCall' in part) onCall(part.functionCall);
+      else if (part.thought) {
+        if (textBuffer) flushJson();
+        reasoning += part.text;
+        emit({ thought: part.text });
+      } else onText(part.text);
+    }, { beforeTool: flushJson, onErrorPart: ctx.pool ? undefined : startSse });
   } catch (error) {
     if (res.destroyed || ctx.cancelled?.()) return false;
     // The IDE expects provider error parts in-band. Thrown setup errors,
@@ -1137,21 +1170,17 @@ async function writeCloudCodeStream(
     return false;
   }
 
-  const { reason, calls, usage } = finish;
+  const { reason, usage } = finish;
   if (textBuffer) {
-    const pseudo = !calls.length && reason === 'STOP' && parsePseudoToolCall(textBuffer, ctx.toolNames);
-    if (pseudo) calls.push(pseudo);
+    const pseudo = reason === 'STOP' && parsePseudoToolCall(textBuffer, ctx.toolNames);
+    if (pseudo) onCall(pseudo);
     else emit({ text: textBuffer });
-  }
-  for (const call of calls) {
-    log('[gateway] tool-call: ' + call.name);
-    emit({ functionCall: { name: call.name, args: normalizeFunctionCallArgs(call.args) } });
   }
   log('[gateway] finish: ' + reason);
   emit({ finishReason: reason, usage: {
     promptTokens: usage?.inputTokens ?? 0, completionTokens: usage?.outputTokens ?? 0,
   } });
-  if (calls.length && reasoning.trim()) options.onReasoningWithToolCall?.(reasoning);
+  if (hasCall && reasoning.trim()) options.onReasoningWithToolCall?.(reasoning);
   res.end();
   return true;
 }
@@ -1203,8 +1232,10 @@ async function handleUnaryRequest(
   const reason = mapFinishReason(result.finishReason ?? '');
   const tools = new GeminiToolCalls();
   if (reason === 'STOP') for (const call of result.toolCalls ?? []) tools.complete(call);
-  const response = unaryCloudResponse(route, options, text, reasoning, {
-    reason, calls: tools.finish(reason), usage: result.usage,
-  });
+  const parts: GeminiPart[] = [];
+  if (reasoning) parts.push({ text: reasoning, thought: true });
+  if (text) parts.push({ text });
+  for (const functionCall of tools.finish(reason)) parts.push({ functionCall });
+  const response = unaryCloudResponse(route, options, parts, { reason, usage: result.usage });
   respondJson(res, 200, { response, traceId: 'relay-trace', metadata: {} });
 }

@@ -291,6 +291,22 @@ describe('Antigravity free pool through the shared coordinator', () => {
     }
   });
 
+  it('keeps interleaved calls in their original positions in collected output', async () => {
+    scripts.set('m-a', async function* () {
+      yield { type: 'text-delta', text: 'begin' };
+      yield { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: 'a' } };
+      yield { type: 'reasoning-delta', text: 'plan' };
+      yield { type: 'text-delta', text: 'end' };
+      yield finish('tool-calls');
+    });
+    const res = await post(await gateway([member('prov-a', 'm-a')]), UNARY, ask({
+      tools: [{ functionDeclarations: [{ name: 'read', parameters: { type: 'object' } }] }],
+    }));
+    expect((await res.json()).response.candidates[0].content.parts).toEqual([
+      { text: 'begin' }, { functionCall: { name: 'read', args: { path: 'a' } } },
+      { text: 'plan', thought: true }, { text: 'end' },
+    ]);
+  });
   it('keeps tool calls from the member that produced them and formats them as Cloud Code functionCall', async () => {
     const a = member('prov-a', 'm-a');
     scripts.set('m-a', async function* () {

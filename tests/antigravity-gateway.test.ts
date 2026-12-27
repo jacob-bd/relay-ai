@@ -1033,6 +1033,25 @@ describe('cloud-code-gateway', () => {
   }
 
   const readTool = { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: { path: 'ok' } };
+  it.each(['tool-calls', 'length', 'error'])('keeps text and thoughts between structured calls on %s', async ending => {
+    const json = '{"name":"read","arguments":{}}';
+    const candidates = await readCandidates((async function* () {
+      yield { type: 'text-delta', text: json };
+      yield readTool;
+      yield { type: 'text-delta', text: 'middle' };
+      yield { type: 'reasoning-delta', text: 'plan' };
+      yield { ...readTool, toolCallId: 'b', toolName: 'write' };
+      yield { type: 'text-delta', text: 'end' };
+      if (ending === 'error') yield { type: 'error', error: new Error('reset') };
+      else yield { type: 'finish', finishReason: ending };
+    })(), { ...requestBody.request, tools: [{ functionDeclarations: [{ name: 'read' }, { name: 'write' }] }] });
+    const parts = candidates.flatMap(c => c.content?.parts ?? []);
+    const call = (name: string) => ending === 'tool-calls' ? [name] : [];
+    expect(parts.map(p => p.functionCall?.name ?? p.text).filter(t => !t.includes('⚠')))
+      .toEqual([json, ...call('read'), 'middle', 'plan', ...call('write'), 'end']);
+    expect(parts.filter(p => p.thought)).toEqual([{ thought: true, text: 'plan' }]);
+    expect(candidates.at(-1).finishReason).toBe(ending === 'tool-calls' ? 'STOP' : ending === 'length' ? 'MAX_TOKENS' : 'OTHER');
+  });
   it('keeps JSON text as prose when the caller disabled function calling', async () => {
     const text = '{"name":"read","arguments":{"path":"sample"}}';
     const candidates = await readCandidates((async function* () {

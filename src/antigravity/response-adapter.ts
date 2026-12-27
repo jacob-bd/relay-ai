@@ -1,9 +1,11 @@
 import { isToolInput, type FullStreamPart } from '../proxy-shared.js';
 
+export type GeminiCall = { name: string; args: Record<string, unknown> };
+
 export interface CloudCodeChunkOptions {
   text?: string;
   thought?: string;
-  functionCall?: { name: string; args: Record<string, unknown> };
+  functionCall?: GeminiCall;
   modelVersion: string;
   responseId: string;
   finishReason?: 'STOP' | 'MAX_TOKENS' | 'OTHER' | string;
@@ -50,14 +52,40 @@ export function mapFinishReason(reason: string): string {
 }
 
 type ToolPart = Pick<FullStreamPart, 'id' | 'toolCallId' | 'toolName' | 'input' | 'invalid' | 'delta'>;
+export type GeminiPart = { text: string; thought?: true } | { functionCall: GeminiCall };
 
 /** Both Gemini surfaces receive SDK v7 input fragments by id and completed
  * calls by toolCallId. Publish a batch only after a successful finish. */
 export class GeminiToolCalls {
   private readonly inputs = new Map<string, { name?: string; json: string }>();
   private readonly seen = new Set<string>();
-  private readonly calls: { name: string; args: Record<string, unknown> }[] = [];
+  private readonly calls: GeminiCall[] = [];
+  private pending: GeminiPart[] = [];
   private invalid?: string;
+
+  constructor(private readonly send?: (part: GeminiPart) => void) {}
+
+  /** Stream the prefix immediately. Hold only prose following a completed
+   * call, so its position survives the final batch validation. */
+  text(text: string, thought = false) {
+    if (!text) return;
+    const last = this.pending.at(-1);
+    if (last && 'text' in last && !!last.thought === thought) {
+      last.text += text;
+      return;
+    }
+    const part: GeminiPart = thought ? { text, thought: true } : { text };
+    if (last) this.pending.push(part);
+    else this.send?.(part);
+  }
+
+  flush(includeCalls = false) {
+    const parts = this.pending;
+    this.pending = [];
+    for (const part of parts) {
+      if (includeCalls || 'text' in part) this.send?.(part);
+    }
+  }
 
   start(part: ToolPart) {
     const id = part.id ?? part.toolCallId ?? '';
@@ -91,15 +119,21 @@ export class GeminiToolCalls {
       catch { this.invalid = 'Invalid tool arguments'; return; }
     }
     if (!isToolInput(args)) { this.invalid = 'Invalid tool arguments'; return; }
-    this.calls.push({ name, args });
+    const call = { name, args };
+    this.calls.push(call);
+    if (this.send) this.pending.push({ functionCall: call });
   }
 
   finish(reason: string) {
     // The SDK flags cut-off JSON as invalid before announcing MAX_TOKENS.
     // Preserve the finish reason and usage but never expose those calls.
-    if (reason !== 'STOP') return [];
+    if (reason !== 'STOP') {
+      this.flush();
+      return [];
+    }
     if (this.invalid) throw new Error(this.invalid);
     if (this.inputs.size) throw new Error('Incomplete tool arguments');
+    this.flush(true);
     return this.calls;
   }
 }

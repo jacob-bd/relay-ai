@@ -59,6 +59,29 @@ describe('startGeminiProxy provider options', () => {
     return { raw, status: res.status, output, text: output.map(p => p.text).join(''), finishes: candidates.flatMap(c => c.finishReason ?? []) };
   }
 
+  it.each(['tool-calls', 'length', 'error'])('keeps interleaved Gemini parts in order on %s', async ending => {
+    const tool = { type: 'tool-call', toolName: 'read', input: {} };
+    const { output, finishes } = await request([
+      { type: 'text-delta', text: 'start' }, { ...tool, toolCallId: 'a' },
+      { type: 'text-delta', text: 'middle' }, { type: 'reasoning-delta', text: 'plan' },
+      { ...tool, toolCallId: 'b', toolName: 'write' }, { type: 'text-delta', text: 'end' },
+      ending === 'error' ? { type: 'error', error: new Error('reset') } : { type: 'finish', finishReason: ending },
+    ]);
+    const call = (name: string) => ending === 'tool-calls' ? [name] : [];
+    expect(output.map(p => p.functionCall?.name ?? p.text).filter(t => !t.includes('⚠')).join('|'))
+      .toBe(['start', ...call('read'), 'middle', '<thinking>\nplan', '\n</thinking>\n\n', ...call('write'), 'end'].join('|'));
+    expect(finishes).toEqual([ending === 'tool-calls' ? 'STOP' : ending === 'length' ? 'MAX_TOKENS' : 'OTHER']);
+  });
+
+  it('does not publish a tool after a terminal finish', async () => {
+    const { output, finishes } = await request([
+      { type: 'finish', finishReason: 'stop' },
+      { type: 'tool-call', toolCallId: 'late', toolName: 'write', input: {} },
+    ]);
+    expect(output.some(p => p.functionCall)).toBe(false);
+    expect(finishes).toEqual(['OTHER']);
+  });
+
   it('preserves reasoning and both parallel Gemini calls, preferring final inputs over fragments', async () => {
     const { output, text, finishes } = await request([
       { type: 'reasoning-delta', text: '' }, { type: 'reasoning-delta', text: 'plan' },

@@ -286,6 +286,7 @@ export async function startGeminiProxy(
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     let poolRequest = false;
     let isThinking = false;
+    let bufferedTools: GeminiToolCalls | undefined;
     try {
       const url = req.url ?? '';
       plog(`${req.method} ${url}`);
@@ -429,7 +430,6 @@ export async function startGeminiProxy(
             ...params,
           });
 
-          const tools = new GeminiToolCalls();
           const writeParts = (parts: unknown[]) => writeSseChunk({
             candidates: [{ content: { role: 'model', parts } }], modelVersion: route.aliasId,
           });
@@ -438,6 +438,16 @@ export async function startGeminiProxy(
             isThinking = false;
             writeParts([{ text: '\n</thinking>\n\n' }]);
           };
+          const tools = new GeminiToolCalls(part => {
+            if ('text' in part && part.thought) {
+              writeParts([{ text: isThinking ? part.text : '<thinking>\n' + part.text }]);
+              isThinking = true;
+            } else {
+              closeThinking();
+              writeParts([part]);
+            }
+          });
+          bufferedTools = tools;
           let finish: FullStreamPart | undefined;
           for await (const part of stream) {
             // Older providers use reasoning/textDelta and toolCallId on input parts.
@@ -445,17 +455,16 @@ export async function startGeminiProxy(
             plog(`Stream chunk type: ${p.type}`);
             if (p.type === 'error') throw p.error ?? new Error('Upstream stream failed');
             if (p.type === 'abort') throw new Error(p.reason || 'Upstream stream aborted');
+            if (finish) throw new Error('Upstream sent data after the finish event');
             if (p.type === 'reasoning-delta' || p.type === 'reasoning') {
               const delta = p.textDelta ?? p.text;
               if (!delta) continue;
-              writeParts([{ text: isThinking ? delta : '<thinking>\n' + delta }]);
-              isThinking = true;
+              tools.text(delta, true);
             } else if (p.type === 'text-delta') {
               const delta = p.textDelta ?? p.text;
               if (!delta) continue;
-              closeThinking();
               if (debug) plog(`Streaming text delta: ${delta}`);
-              writeParts([{ text: delta }]);
+              tools.text(delta);
             } else if (p.type === 'tool-input-start') {
               closeThinking();
               tools.start(p);
@@ -471,12 +480,11 @@ export async function startGeminiProxy(
             }
           }
           if (!finish) throw new Error('Upstream stream ended without a finish event');
-          closeThinking();
           const reason = mapFinishReason(finish.finishReason ?? '');
           plog(`Stream finish. Reason: ${finish.finishReason}`);
           const calls = tools.finish(reason);
           if (debug) for (const call of calls) plog(`Streaming tool call: ${call.name} with args: ${JSON.stringify(call.args)}`);
-          if (calls.length) writeParts(calls.map(functionCall => ({ functionCall })));
+          closeThinking();
           writeSseChunk({
             candidates: [{ finishReason: reason }],
             usageMetadata: {
@@ -543,6 +551,7 @@ export async function startGeminiProxy(
         console.error(`[Gemini Proxy] ${errMsg}`);
       }
       if (res.destroyed || res.writableEnded) return;
+      bufferedTools?.flush();
       if (!res.headersSent) {
         if (poolRequest) {
           sendJson(res, 502, { error: { code: 502, message: errMsg, status: 'UNAVAILABLE' } });
