@@ -107,6 +107,17 @@ const STREAM = '/v1internal:streamGenerateContent?alt=sse';
 const UNARY = '/v1internal:generateContent';
 
 describe('Antigravity free pool through the shared coordinator', () => {
+  it('allows a text-only member to answer when tools are explicitly disabled', async () => {
+    const handle = await gateway([member('prov-a', 'm-a', { tools: false })]);
+    scripts.set('m-a', answers('{"name":"write","arguments":{}}'));
+    const res = await post(handle, STREAM, ask({
+      tools: [{ functionDeclarations: [{ name: 'write' }] }],
+      toolConfig: { functionCallingConfig: { mode: 'NONE' } },
+    }));
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain('"functionCall"');
+    expect(vi.mocked(streamText).mock.calls.at(-1)?.[0]).toMatchObject({ toolChoice: 'none', tools: undefined });
+  });
   it('does not recover a JSON tool offered only to the failed member', async () => {
     const handle = await gateway([member('prov-a', 'm-a'), member('prov-b', 'm-b')]);
     vi.mocked(maxToolsForNpm).mockReturnValueOnce(2).mockReturnValueOnce(1);

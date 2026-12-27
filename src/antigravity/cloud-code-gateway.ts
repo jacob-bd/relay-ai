@@ -881,8 +881,9 @@ async function handlePoolRequest(
   const started = { at: Date.now() };
   let answering: AntigravityRoute | undefined;
   const toolNames = new Set<string>();
-  const requestHasTools = ((parsed?.request?.tools ?? []) as Array<{ functionDeclarations?: unknown[] }>)
-    .some(group => (group.functionDeclarations?.length ?? 0) > 0);
+  const requestHasTools = parsed?.request?.toolConfig?.functionCallingConfig?.mode !== 'NONE'
+    && ((parsed?.request?.tools ?? []) as Array<{ functionDeclarations?: unknown[] }>)
+      .some(group => (group.functionDeclarations?.length ?? 0) > 0);
   const failed = new Set<string>();
   const skips: Array<{ member: AntigravityRoute; reason: string }> = [];
   const requestStart = Date.now();

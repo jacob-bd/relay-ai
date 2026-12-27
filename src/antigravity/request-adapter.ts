@@ -51,7 +51,7 @@ export interface SdkRequest {
   instructions?: string;
   messages: ModelMessage[];
   tools?: Record<string, ReturnType<typeof tool>>;
-  toolChoice?: 'auto' | 'required';
+  toolChoice?: 'auto' | 'required' | 'none';
   providerOptions?: Record<string, Record<string, unknown>>;
   /** Request-scoped transport headers passed to the AI SDK on every upstream attempt. */
   headers?: Record<string, string>;
@@ -124,7 +124,7 @@ export interface SdkRequestTraceSummary {
   systemChars: number;
   messages: Array<{ role: string; parts: SdkRequestTracePart[] }>;
   toolNames: string[];
-  toolChoice?: 'auto' | 'required';
+  toolChoice?: SdkRequest['toolChoice'];
 }
 
 function tracePartChars(part: Record<string, unknown>): number | undefined {
@@ -396,12 +396,14 @@ export function translateRequest(
   const system = systemInstructions.length > 0 ? systemInstructions.join('\n\n') : undefined;
 
   // 3. Tools translation
-  const tools = translateTools(request.tools, options);
+  const mode = request.toolConfig?.functionCallingConfig?.mode;
+  const tools = mode === 'NONE' ? undefined : translateTools(request.tools, options);
 
   // 4. Tool choice
-  let toolChoice: 'auto' | 'required' | undefined;
-  const mode = request.toolConfig?.functionCallingConfig?.mode;
-  if (mode === 'ANY') {
+  let toolChoice: SdkRequest['toolChoice'];
+  if (mode === 'NONE') {
+    toolChoice = 'none';
+  } else if (mode === 'ANY') {
     toolChoice = 'required';
   } else if (mode === 'AUTO' || tools) {
     toolChoice = 'auto';

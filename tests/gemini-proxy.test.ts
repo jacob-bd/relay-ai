@@ -7,6 +7,13 @@ import {
 } from '../src/gemini-proxy.js';
 
 describe('translateGeminiRequest', () => {
+  it('omits declarations when the caller disables tools', () => {
+    const params = translateGeminiRequest({
+      contents: [], tools: [{ functionDeclarations: [{ name: 'read' }] }],
+      toolConfig: { functionCallingConfig: { mode: 'NONE' } },
+    });
+    expect(params).toMatchObject({ toolChoice: 'none', tools: undefined });
+  });
   it('maps basic user and assistant turns', () => {
     const body = {
       contents: [

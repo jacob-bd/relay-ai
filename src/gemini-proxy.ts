@@ -173,7 +173,8 @@ export function translateGeminiRequest(body: any, options: TranslateGeminiReques
 
   // 3. Tools translation
   let tools: any;
-  if (body.tools) {
+  const mode = body.toolConfig?.functionCallingConfig?.mode;
+  if (body.tools && mode !== 'NONE') {
     tools = {};
     let toolCount = 0;
     for (const t of body.tools) {
@@ -194,8 +195,9 @@ export function translateGeminiRequest(body: any, options: TranslateGeminiReques
 
   // 4. Tool Choice
   let toolChoice: any;
-  const mode = body.toolConfig?.functionCallingConfig?.mode;
-  if (mode === 'ANY') {
+  if (mode === 'NONE') {
+    toolChoice = 'none';
+  } else if (mode === 'ANY') {
     toolChoice = 'required';
   } else if (mode === 'AUTO') {
     toolChoice = 'auto';

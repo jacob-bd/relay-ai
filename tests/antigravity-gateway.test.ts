@@ -1033,6 +1033,18 @@ describe('cloud-code-gateway', () => {
   }
 
   const readTool = { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: { path: 'ok' } };
+  it('keeps JSON text as prose when the caller disabled function calling', async () => {
+    const text = '{"name":"read","arguments":{"path":"sample"}}';
+    const candidates = await readCandidates((async function* () {
+      yield { type: 'text-delta', text };
+      yield { type: 'finish', finishReason: 'stop' };
+    })(), {
+      ...requestBody.request, tools: [{ functionDeclarations: [{ name: 'read' }] }],
+      toolConfig: { functionCallingConfig: { mode: 'NONE' } },
+    });
+    expect(candidates[0].content.parts).toEqual([{ text }]);
+    expect(vi.mocked(streamText).mock.calls.at(-1)?.[0]).toMatchObject({ toolChoice: 'none', tools: undefined });
+  });
   it.each(['empty', 'throw'])('keeps HTTP error status for a pre-stream %s failure', async mode => {
     vi.mocked(streamText).mockReturnValueOnce({ stream: (async function* () {
       if (mode === 'throw') throw new Error('setup failed');
