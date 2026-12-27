@@ -196,6 +196,61 @@ describe('cloud-code handler 401 retry', () => {
     vi.clearAllMocks();
   });
 
+  async function cloudReply(upstream: Response, stream = true) {
+    const route: ProxyRoute = {
+      aliasId: 'claude-cloud', realModelId: 'cloud', displayName: 'Cloud', apiKey: 'test',
+      upstreamUrl: 'https://cloud.invalid', modelFormat: 'cloud-code', providerId: 'antigravity',
+      authType: 'oauth', providerData: { projectId: 'project' },
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(upstream));
+    const proxy = await startProxyCatalog([route], route.aliasId, false);
+    try {
+      return await postToProxy(proxy.port, proxy.token, {
+        model: route.aliasId, max_tokens: 100, messages: [{ role: 'user', content: 'hi' }], stream,
+      });
+    } finally { proxy.close(); }
+  }
+  const incomplete = 'data: {"response":{"candidates":[{"content":{"parts":[{"text":"partial"},{"functionCall":{"name":"write"}}]}}]}}\n\n';
+
+  it.each(['eof', 'reset', 'error frame', 'malformed frame'])('fails a broken Cloud Code stream once on %s', async failure => {
+    const upstream = new ReadableStream({
+      start(c) { c.enqueue(Buffer.from(incomplete)); },
+      pull(c) {
+        if (failure === 'reset') return c.error(new Error('reset'));
+        if (failure === 'error frame') c.enqueue(Buffer.from('data: {"error":{"message":"provider failed"}}\n\n'));
+        if (failure === 'malformed frame') c.enqueue(Buffer.from('data: {bad\n\ndata: {"response":{"candidates":[{"finishReason":"STOP"}]}}\n\n'));
+        c.close();
+      },
+    });
+    const reply = await cloudReply(new Response(upstream));
+    expect(reply.body).toContain('partial');
+    expect(reply.body.match(/^event: error$/gm)).toHaveLength(1);
+    expect(reply.body).not.toMatch(/message_stop|tool_use/);
+    if (failure === 'error frame') expect(reply.body).toContain('provider failed');
+  });
+
+  it('rejects incomplete Cloud Code tool calls on a collected request', async () => {
+    const reply = await cloudReply(new Response(incomplete), false);
+    expect(reply.status).toBe(502);
+    expect(reply.body).not.toContain('tool_use');
+  });
+
+  it('reads the final Cloud Code event without a trailing newline', async () => {
+    const reply = await cloudReply(new Response('data:{"response":{"candidates":[{"content":{"parts":[{"text":"complete"}]},"finishReason":"STOP"}]}}'));
+    expect(reply.body).toContain('complete');
+    expect(reply.body.match(/^event: message_stop$/gm)).toHaveLength(1);
+  });
+
+  it('releases an upstream that remains open after the Cloud Code finish event', async () => {
+    const cancel = vi.fn();
+    const reply = await cloudReply(new Response(new ReadableStream({
+      start(c) { c.enqueue(Buffer.from('data: {"response":{"candidates":[{"finishReason":"STOP"}]}}\n\n')); },
+      cancel,
+    })));
+    expect(reply.body).toContain('message_stop');
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('retries with refreshed token on upstream 401 and succeeds', async () => {
     const refreshToken = vi.fn().mockResolvedValue('refreshed-token');
     const route: ProxyRoute = {

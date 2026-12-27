@@ -542,7 +542,7 @@ export function startProxyCatalog(
             return;
           }
           if (clientWantsStream) {
-            await streamCloudCodeToAnthropic(res, upstream, route.realModelId, plog);
+            await streamCloudCodeToAnthropic(res, upstream, route.realModelId, signal, plog);
           } else {
             const response = await collectCloudCodeToAnthropic(upstream, route.realModelId, plog);
             sendJson(res, 200, response);
@@ -550,8 +550,9 @@ export function startProxyCatalog(
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           plog(() => `cloud-code fetch error: ${message}`);
+          if (signal.aborted || res.destroyed || res.writableEnded) return;
           if (!res.headersSent) anthropicError(res, 502, message);
-          else res.end();
+          else res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'api_error', message } })}\n\n`);
         }
         return;
       }
