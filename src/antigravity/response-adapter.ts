@@ -1,3 +1,5 @@
+import { isToolInput, type FullStreamPart } from '../proxy-shared.js';
+
 export interface CloudCodeChunkOptions {
   text?: string;
   thought?: string;
@@ -45,6 +47,52 @@ export function mapFinishReason(reason: string): string {
   if (reason === 'length') return 'MAX_TOKENS';
   if (reason === 'content-filter') return 'SAFETY';
   return 'OTHER';
+}
+
+type ToolPart = Pick<FullStreamPart, 'id' | 'toolCallId' | 'toolName' | 'input' | 'invalid' | 'delta'>;
+
+/** Both Gemini surfaces receive SDK v7 input fragments by id and completed
+ * calls by toolCallId. Publish a batch only after a successful finish. */
+export class GeminiToolCalls {
+  private readonly inputs = new Map<string, { name?: string; json: string }>();
+  private readonly seen = new Set<string>();
+  private readonly calls: { name: string; args: Record<string, unknown> }[] = [];
+
+  start(part: ToolPart) {
+    this.inputs.set(part.id ?? part.toolCallId ?? '', { name: part.toolName, json: '' });
+  }
+
+  append(part: ToolPart) {
+    const buffer = this.inputs.get(part.id ?? part.toolCallId ?? '');
+    if (buffer) buffer.json += part.delta ?? '';
+  }
+
+  complete(part: ToolPart) {
+    const id = part.toolCallId ?? part.id ?? '';
+    const buffer = this.inputs.get(id);
+    this.inputs.delete(id);
+    const name = part.toolName ?? buffer?.name;
+    if (part.invalid || !name?.trim() || (id && this.seen.has(id)) || (buffer?.name && buffer.name !== name)) {
+      throw new Error('Invalid or duplicate tool call');
+    }
+    if (id) this.seen.add(id);
+    // Some providers put the actual input only in fragments, then send {}.
+    let args = part.input;
+    if (buffer?.json && (args === undefined || (isToolInput(args) && !Object.keys(args).length))) {
+      try { args = JSON.parse(buffer.json); }
+      catch { throw new Error('Invalid tool arguments'); }
+    }
+    if (!isToolInput(args)) throw new Error('Invalid tool arguments');
+    const call = { name, args };
+    this.calls.push(call);
+    return call;
+  }
+
+  finish(reason: string) {
+    if (reason !== 'STOP') return [];
+    if (this.inputs.size) throw new Error('Incomplete tool arguments');
+    return this.calls;
+  }
 }
 
 /**

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { streamText } from 'ai';
+import { generateText, streamText } from 'ai';
 import { createLanguageModel } from '../src/provider-factory.js';
+import { createRelayPoolModel } from '../src/core/pool-model.js';
 import { startGeminiProxy } from '../src/gemini-proxy.js';
 import type { ProxyHandle, ProxyRoute } from '../src/proxy.js';
 
@@ -14,6 +15,10 @@ vi.mock('ai', () => ({
   generateText: vi.fn(),
   jsonSchema: vi.fn(schema => schema),
   tool: vi.fn(def => def),
+}));
+
+vi.mock('../src/core/pool-model.js', async importOriginal => ({
+  ...await importOriginal<object>(), createRelayPoolModel: vi.fn(() => ({})),
 }));
 
 vi.mock('../src/provider-factory.js', async (importOriginal) => {
@@ -32,6 +37,120 @@ describe('startGeminiProxy provider options', () => {
     vi.mocked(createLanguageModel).mockClear();
     await Promise.all(handles.map(handle => handle.close()));
     handles.length = 0;
+  });
+
+  async function request(parts: object[], providerId = 'test', prompt = 'hi', unary?: object) {
+    const handle = await startGeminiProxy([{
+      aliasId: 'test', realModelId: 'test', displayName: 'Test', apiKey: 'fake', providerId,
+      modelFormat: 'openai', npm: '@ai-sdk/openai-compatible', upstreamUrl: 'http://127.0.0.1',
+    }]);
+    handles.push(handle);
+    if (unary) vi.mocked(generateText).mockResolvedValueOnce(unary as never);
+    else if (prompt === 'hi') vi.mocked(streamText).mockReturnValueOnce({ stream: (async function* () { yield* parts; })() } as never);
+    const method = unary ? 'generateContent' : 'streamGenerateContent?alt=sse';
+    const res = await fetch(`http://127.0.0.1:${handle.port}/v1beta/models/test:${method}`, {
+      method: 'POST', headers: { 'x-goog-api-key': handle.token },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
+      signal: AbortSignal.timeout(3_000),
+    });
+    const raw = await res.text();
+    const candidates = raw.split('\n').filter(l => l.startsWith('data: ')).map(l => JSON.parse(l.slice(6)).candidates[0]);
+    const output = candidates.flatMap(c => c.content?.parts ?? []);
+    return { raw, status: res.status, output, text: output.map(p => p.text).join(''), finishes: candidates.flatMap(c => c.finishReason ?? []) };
+  }
+
+  it('preserves reasoning and both parallel Gemini calls, preferring final inputs over fragments', async () => {
+    const { output, text, finishes } = await request([
+      { type: 'reasoning-delta', text: '' }, { type: 'reasoning-delta', text: 'plan' },
+      { type: 'tool-input-start', id: 'a', toolName: 'one' }, { type: 'tool-input-start', id: 'b', toolName: 'two' },
+      { type: 'tool-input-delta', id: 'a', delta: '{"a":1}' }, { type: 'tool-input-delta', id: 'b', delta: '{"b":' },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'one' }, { type: 'tool-call', toolCallId: 'b', toolName: 'two', input: { b: 2 } },
+      { type: 'finish', finishReason: 'tool-calls' },
+    ]);
+    expect(text).toBe('<thinking>\nplan\n</thinking>\n\n');
+    expect(output.filter(p => p.functionCall)).toEqual([
+      { functionCall: { name: 'one', args: { a: 1 } } }, { functionCall: { name: 'two', args: { b: 2 } } },
+    ]);
+    expect(finishes).toEqual(['STOP']);
+  });
+
+  it('keeps the pre-header pool failure status when the SDK yields an error', async () => {
+    const { raw, status } = await request([{ type: 'error', error: new Error('no free routes') }], 'relay-free-pool');
+    expect(status).toBe(502);
+    expect(JSON.parse(raw).error.message).toContain('no free routes');
+  });
+
+  it('keeps the pre-header pool failure status when the model cannot be created', async () => {
+    vi.mocked(createRelayPoolModel).mockImplementationOnce(() => { throw new Error('pool unavailable'); });
+    const { raw, status } = await request([], 'relay-free-pool', 'test setup');
+    expect(status).toBe(502);
+    expect(JSON.parse(raw).error.message).toContain('pool unavailable');
+  });
+
+  it.each([
+    { type: 'error', error: new Error('interrupted') }, { type: 'abort', reason: 'cancelled' },
+    { type: 'text-end' }, { type: 'finish', finishReason: 'other' },
+    { type: 'tool-call', toolCallId: 'b', toolName: 'bad', input: {}, invalid: true },
+  ])('ends a broken Gemini turn with one warning and no tool on $type', async last => {
+    const result = await request([
+      { type: 'reasoning', text: 'why' }, { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: {} },
+      last, ...(last.type === 'tool-call' ? [{ type: 'finish', finishReason: 'tool-calls' }] : []),
+    ]);
+    expect(result.text).toContain('<thinking>\nwhy\n</thinking>\n\n⚠');
+    expect(result.output.some(p => p.functionCall)).toBe(false);
+    expect(result.finishes).toEqual(['OTHER']);
+  });
+
+  it('terminates .model responses exactly once', async () => {
+    const { finishes } = await request([], 'test', '.model');
+    expect(finishes).toEqual(['STOP']);
+  });
+
+  it('closes open reasoning on a provider failure', async () => {
+    const { text, finishes } = await request([
+      { type: 'reasoning-delta', text: 'why' }, { type: 'error', error: new Error('reset') },
+    ]);
+    expect(text).toContain('why\n</thinking>\n\n⚠ reset');
+    expect(finishes).toEqual(['OTHER']);
+  });
+
+  it('never publishes duplicate Gemini tool ids', async () => {
+    const call = { type: 'tool-call', toolCallId: 'same', toolName: 'write', input: {} };
+    const { output, finishes } = await request([call, call, { type: 'finish', finishReason: 'tool-calls' }]);
+    expect(output.some(p => p.functionCall)).toBe(false);
+    expect(finishes).toEqual(['OTHER']);
+    const { raw } = await request([], 'test', 'hi', { toolCalls: [call, call], finishReason: 'tool-calls' });
+    expect(raw).not.toContain('functionCall');
+  });
+
+  it('uses incremental input if the final Gemini tool object is empty', async () => {
+    const { output } = await request([
+      { type: 'tool-input-start', id: 'a', toolName: 'read' },
+      { type: 'tool-input-delta', id: 'a', delta: '{"path":"a.ts"}' },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: {} },
+      { type: 'finish', finishReason: 'tool-calls' },
+    ]);
+    expect(output).toEqual([{ functionCall: { name: 'read', args: { path: 'a.ts' } } }]);
+  });
+
+  it('keeps partial Gemini text on length but skips tools', async () => {
+    const { text, output, finishes } = await request([
+      { type: 'text-delta', text: 'partial' },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'write', input: {} },
+      { type: 'finish', finishReason: 'length' },
+    ]);
+    expect(text).toBe('partial');
+    expect(output.some(p => p.functionCall)).toBe(false);
+    expect(finishes).toEqual(['MAX_TOKENS']);
+  });
+
+  it.each([true, false])('formats Gemini unary SDK reasoning arrays (with reasoning %s)', async withReasoning => {
+    const { raw } = await request([], 'test', 'hi', {
+      reasoning: withReasoning ? [{ type: 'reasoning', text: 'plan' }] : [], text: 'answer', finishReason: 'stop',
+    });
+    expect(JSON.parse(raw).candidates[0].content.parts).toEqual([
+      ...(withReasoning ? [{ text: '<thinking>\nplan\n</thinking>\n\n' }] : []), { text: 'answer' },
+    ]);
   });
 
   it('evicts old sessions while retaining the active conversation and default model', async () => {

@@ -14,6 +14,7 @@ import {
   thinkingProviderOptions,
 } from './provider-factory.js';
 import { applyClaudeCodeOAuthIdentity } from './oauth/claude-code-identity.js';
+import { streamFinishError, type FullStreamPart } from './proxy-shared.js';
 import { silenceSdkWarnings } from './sdk-adapter.js';
 import { normalizeToolSchemaForNpm } from './tool-schema.js';
 import { getGeminiProxyDebugLogPath, makeTraceLogger } from './trace-log.js';
@@ -23,13 +24,7 @@ import { formatUpstreamError } from './codex/upstream-error.js';
 import { extractConversationId, openCodeGoHeaders } from './opencode-session.js';
 import { generateTextStreamingIfRequired } from './stream-only-model.js';
 import { createRelayPoolModel, RELAY_POOL_PROVIDER_ID } from './core/pool-model.js';
-
-function mapFinishReason(reason: string): string {
-  if (reason === 'stop' || reason === 'tool-calls') return 'STOP';
-  if (reason === 'length') return 'MAX_TOKENS';
-  if (reason === 'content-filter') return 'SAFETY';
-  return 'OTHER';
-}
+import { mapFinishReason, GeminiToolCalls } from './antigravity/response-adapter.js';
 
 function lookupGeminiRoute(routes: ProxyRoute[], requestedModel: string): ProxyRoute | undefined {
   const ids = [requestedModel, ...routeLookupIds(requestedModel)];
@@ -288,6 +283,7 @@ export async function startGeminiProxy(
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     let poolRequest = false;
+    let isThinking = false;
     try {
       const url = req.url ?? '';
       plog(`${req.method} ${url}`);
@@ -371,9 +367,9 @@ export async function startGeminiProxy(
         body.contents = sanitizeModelSwitchTurns(body.contents || []);
 
         const conversationId = extractConversationId(req.headers, body);
-        const languageModel = await getOrInitModel(route, conversationId);
         const isPoolRoute = route.providerId === RELAY_POOL_PROVIDER_ID;
         poolRequest = isPoolRoute;
+        const languageModel = await getOrInitModel(route, conversationId);
         const requestHeaders = isPoolRoute
           ? undefined
           : openCodeGoHeaders(
@@ -428,93 +424,66 @@ export async function startGeminiProxy(
           const { stream } = streamText({
             model: languageModel,
             abortSignal: signal,
+            onError: () => {}, // The stream surfaces the error to the client below.
             ...params,
           });
 
-          const toolCallBuffers = new Map<string, { name: string; json: string }>();
-          let isThinking = false;
-
+          const tools = new GeminiToolCalls();
+          const writeParts = (parts: unknown[]) => writeSseChunk({
+            candidates: [{ content: { role: 'model', parts } }], modelVersion: route.aliasId,
+          });
+          const closeThinking = () => {
+            if (!isThinking) return;
+            isThinking = false;
+            writeParts([{ text: '\n</thinking>\n\n' }]);
+          };
+          let finish: FullStreamPart | undefined;
           for await (const part of stream) {
-            const p = part as any;
+            // Older providers use reasoning/textDelta and toolCallId on input parts.
+            const p = part as FullStreamPart & { textDelta?: string };
             plog(`Stream chunk type: ${p.type}`);
-            
-            // Auto-close thinking tag if moving to tool calls or finish
-            if (isThinking && (p.type === 'tool-input-start' || p.type === 'tool-call' || p.type === 'finish')) {
-              isThinking = false;
-              const chunk = {
-                candidates: [{ content: { role: 'model', parts: [{ text: `\n</thinking>\n\n` }] } }],
-                modelVersion: route.aliasId,
-              };
-              writeSseChunk(chunk);
-            }
-
-            if (p.type === 'reasoning') {
-              let text = p.textDelta ?? p.text ?? '';
-              if (!isThinking) {
-                isThinking = true;
-                text = `<thinking>\n` + text;
-              }
-              const chunk = {
-                candidates: [{ content: { role: 'model', parts: [{ text }] } }],
-                modelVersion: route.aliasId,
-              };
-              writeSseChunk(chunk);
+            if (p.type === 'error') throw p.error ?? new Error('Upstream stream failed');
+            if (p.type === 'abort') throw new Error(p.reason || 'Upstream stream aborted');
+            if (p.type === 'reasoning-delta' || p.type === 'reasoning') {
+              const delta = p.textDelta ?? p.text;
+              if (!delta) continue;
+              writeParts([{ text: isThinking ? delta : '<thinking>\n' + delta }]);
+              isThinking = true;
             } else if (p.type === 'text-delta') {
-              let text = p.textDelta ?? p.text ?? '';
-              if (isThinking) {
-                isThinking = false;
-                text = `\n</thinking>\n\n` + text;
-              }
-              const chunk = {
-                candidates: [{
-                  content: {
-                    role: 'model',
-                    parts: [{ text }]
-                  }
-                }],
-                modelVersion: route.aliasId,
-              };
-              plog(`Streaming text delta: ${p.textDelta}`);
-              writeSseChunk(chunk);
+              const delta = p.textDelta ?? p.text;
+              if (!delta) continue;
+              closeThinking();
+              if (debug) plog(`Streaming text delta: ${delta}`);
+              writeParts([{ text: delta }]);
             } else if (p.type === 'tool-input-start') {
-              toolCallBuffers.set(p.toolCallId, { name: p.toolName, json: '' });
+              closeThinking();
+              tools.start(p);
             } else if (p.type === 'tool-input-delta') {
-              const buf = toolCallBuffers.get(p.toolCallId);
-              if (buf) buf.json += p.delta;
+              tools.append(p);
             } else if (p.type === 'tool-call') {
-              const buf = toolCallBuffers.get(p.toolCallId);
-              const args = buf ? JSON.parse(buf.json || '{}') : (p.input || {});
-              const name = buf ? buf.name : p.toolName;
-              plog(`Streaming tool call: ${name} with args: ${JSON.stringify(args)}`);
-              
-              const chunk = {
-                candidates: [{
-                  content: {
-                    role: 'model',
-                    parts: [{
-                      functionCall: { name, args }
-                    }]
-                  }
-                }],
-                modelVersion: route.aliasId,
-              };
-              writeSseChunk(chunk);
+              closeThinking();
+              const call = tools.complete(p);
+              if (debug) plog(`Streaming tool call: ${call.name} with args: ${JSON.stringify(call.args)}`);
             } else if (p.type === 'finish') {
-              const chunk = {
-                candidates: [{
-                  finishReason: mapFinishReason(p.finishReason ?? '')
-                }],
-                usageMetadata: {
-                  promptTokenCount: p.totalUsage?.inputTokens || 0,
-                  candidatesTokenCount: p.totalUsage?.outputTokens || 0,
-                },
-                modelVersion: route.aliasId,
-              };
-              plog(`Stream finish. Reason: ${p.finishReason}`);
-              writeSseChunk(chunk);
+              const failure = streamFinishError(p.finishReason, p.rawFinishReason);
+              if (failure) throw new Error(failure);
+              finish = p;
             }
           }
-          ensureSseHeaders();
+          if (!finish) throw new Error('Upstream stream ended without a finish event');
+          closeThinking();
+          const reason = mapFinishReason(finish.finishReason ?? '');
+          plog(`Stream finish. Reason: ${finish.finishReason}`);
+          const calls = tools.finish(reason);
+          if (calls.length) writeParts(calls.map(functionCall => ({ functionCall })));
+          writeSseChunk({
+            candidates: [{ finishReason: reason }],
+            usageMetadata: {
+              promptTokenCount: finish.totalUsage?.inputTokens ?? 0,
+              candidatesTokenCount: finish.totalUsage?.outputTokens ?? 0,
+            },
+            modelVersion: route.aliasId,
+          });
           res.end();
           plog('Stream ended.');
         } else {
@@ -527,19 +496,17 @@ export async function startGeminiProxy(
           });
           plog('generateText finished.');
 
-          const parts: any[] = [];
-          if (result.reasoning) {
-            parts.push({ text: `<thinking>\n${result.reasoning}\n</thinking>\n\n` });
-          }
-          if (result.text) {
-            parts.push({ text: result.text });
-          }
-          if (result.toolCalls?.length) {
-            for (const tc of result.toolCalls) {
-              parts.push({
-                functionCall: { name: tc.toolName, args: tc.input }
-              });
-            }
+          if (result.finishReason === 'error') throw new Error('Upstream generation failed');
+          const parts: unknown[] = [];
+          const reasoning = result.reasoningText ?? (Array.isArray(result.reasoning)
+            ? result.reasoning.map(r => 'text' in r ? r.text : '').join('')
+            : result.reasoning);
+          if (reasoning) parts.push({ text: `<thinking>\n${reasoning}\n</thinking>\n\n` });
+          if (result.text) parts.push({ text: result.text });
+          const reason = mapFinishReason(result.finishReason);
+          if (reason === 'STOP') {
+            const tools = new GeminiToolCalls();
+            for (const tc of result.toolCalls ?? []) parts.push({ functionCall: tools.complete(tc) });
           }
 
           const response = {
@@ -548,7 +515,7 @@ export async function startGeminiProxy(
                 role: 'model',
                 parts,
               },
-              finishReason: mapFinishReason(result.finishReason ?? '')
+              finishReason: reason,
             }],
             usageMetadata: {
               promptTokenCount: result.usage?.inputTokens || 0,
@@ -583,7 +550,7 @@ export async function startGeminiProxy(
       } else {
         // Headers already sent — we're mid-SSE stream; emit a normal Gemini text chunk before closing.
         try {
-          writeGeminiStreamText(res, `⚠ ${errMsg}`);
+          writeGeminiStreamText(res, `${isThinking ? '\n</thinking>\n\n' : ''}⚠ ${errMsg}`, undefined, 'OTHER');
         } catch {
           // ignore write errors on a closing socket
         }
@@ -694,18 +661,17 @@ function sendMockGeminiResponse(res: ServerResponse, text: string, isStream: boo
   }
 }
 
-function writeGeminiStreamText(res: ServerResponse, text: string, modelVersion?: string): void {
+function writeGeminiStreamText(res: ServerResponse, text: string, modelVersion?: string, finishReason = 'STOP'): void {
   const chunk = {
     candidates: [{
       content: { role: 'model', parts: [{ text }] },
-      finishReason: 'STOP',
     }],
     usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0 },
     ...(modelVersion ? { modelVersion } : {}),
   };
   res.write(`data: ${JSON.stringify(chunk)}\n\n`);
   const finishChunk = {
-    candidates: [{ finishReason: 'STOP' }],
+    candidates: [{ finishReason }],
     usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0 },
     ...(modelVersion ? { modelVersion } : {}),
   };
