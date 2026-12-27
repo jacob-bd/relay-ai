@@ -31,7 +31,8 @@ import {
   type CloudCodeGenerateRequest,
   type TranslateRequestOptions,
 } from './request-adapter.js';
-import { formatCloudCodeChunk, mapFinishReason, normalizeFunctionCallArgs } from './response-adapter.js';
+import { isToolInput, streamFinishError, type FullStreamPart } from '../proxy-shared.js';
+import { formatCloudCodeChunk, GeminiToolCalls, mapFinishReason, normalizeFunctionCallArgs, type CloudCodeChunkOptions } from './response-adapter.js';
 import { applyClaudeCodeOAuthIdentity } from '../oauth/claude-code-identity.js';
 import { ANTIGRAVITY_BASE_URLS, ANTIGRAVITY_USER_AGENT } from '../oauth/antigravity-oauth.js';
 import type { AntigravityRoute, CatalogFixture } from './types.js';
@@ -663,23 +664,6 @@ interface RequestHandlerOptions {
   trace?: boolean;
 }
 
-function emitThinkingDelta(
-  res: http.ServerResponse,
-  route: AntigravityRoute,
-  responseId: string,
-  text: string,
-  startSse: () => void,
-): void {
-  if (!text) return;
-  startSse();
-  const chunk = formatCloudCodeChunk({
-    thought: text,
-    modelVersion: route.catalogId,
-    responseId,
-  });
-  res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-}
-
 /** Returns the length of the longest suffix of `text` that is also a prefix of `tag`. */
 function trailingPartial(text: string, tag: string): number {
   for (let len = Math.min(tag.length - 1, text.length); len > 0; len--) {
@@ -734,23 +718,6 @@ function createThinkFilter() {
     state = 'passthrough';
     return { thought, text: src.replace(/^\r?\n/, '') };
   };
-}
-
-function emitStreamError(
-  res: http.ServerResponse,
-  route: AntigravityRoute,
-  responseId: string,
-  message: string,
-  startSse: () => void,
-): void {
-  startSse();
-  const chunk = formatCloudCodeChunk({
-    text: `\n\n⚠ ${message}\n`,
-    modelVersion: route.catalogId,
-    responseId,
-    finishReason: 'OTHER',
-  });
-  res.write(`data: ${JSON.stringify(chunk)}\n\n`);
 }
 
 function respondJson(res: http.ServerResponse, status: number, data: unknown): void {
@@ -818,8 +785,9 @@ export function parsePseudoToolCall(
     if (obj && typeof obj === 'object') {
       const name = obj.name || (obj.type === 'function' && typeof obj.function === 'object' && obj.function?.name) || obj.function_name;
       if (typeof name === 'string' && knownToolNames.has(name)) {
-        const args = obj.parameters || obj.arguments || obj.args || (typeof obj.function === 'object' && obj.function?.parameters) || {};
-        return { name, args: typeof args === 'object' && args ? args : {} };
+        const nested = obj.function?.parameters ?? obj.function?.arguments;
+        const args = obj.parameters ?? obj.arguments ?? obj.args ?? nested ?? {};
+        return isToolInput(args) ? { name, args } : null;
       }
     }
   } catch {}
@@ -927,7 +895,10 @@ async function handlePoolRequest(
             log('[gateway] pool member skipped: ' + member.providerId + '/' + member.modelId + ': ' + reason);
             if (round === 0) skips.push({ member, reason });
           },
-          onBuilt: (_member, built) => { for (const name of Object.keys(built.tools ?? {})) toolNames.add(name); },
+          onBuilt: (_member, built) => {
+            toolNames.clear();
+            for (const name of Object.keys(built.tools ?? {})) toolNames.add(name);
+          },
           build: async member => {
             const sdkParams = applyClaudeCodeOAuthIdentity(member, translateRequest(parsed, {
               ...(options.optionsFor?.(member) ?? options.requestOptions),
@@ -1033,48 +1004,77 @@ async function handlePoolRequest(
   }
 }
 
-/** Collects a validated pool stream into one Cloud Code unary response. */
-async function collectCloudCodeResponse(
-  events: AsyncIterable<unknown>,
-  route: AntigravityRoute,
-  options: RequestHandlerOptions,
-): Promise<Record<string, unknown>> {
-  let text = '';
-  let reasoning = '';
-  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
-  const toolBuffers = new Map<string, { name: string; json: string }>();
-  let finish = '';
-  let usage: { inputTokens?: number; outputTokens?: number } | undefined;
-  for await (const part of events) {
-    const p = part as any;
-    if (p.type === 'reasoning-delta' || p.type === 'reasoning') reasoning += reasoningDeltaText(p);
-    else if (p.type === 'text-delta') text += reasoningDeltaText(p);
-    else if (p.type === 'tool-input-start') toolBuffers.set(p.id ?? p.toolCallId, { name: p.toolName, json: '' });
-    else if (p.type === 'tool-input-delta') { const buf = toolBuffers.get(p.id ?? p.toolCallId); if (buf) buf.json += p.delta; }
-    else if (p.type === 'tool-call') {
-      const buf = toolBuffers.get(p.toolCallId ?? p.id);
-      calls.push({ name: p.toolName ?? buf?.name, args: normalizeFunctionCallArgs((p.input ?? {}) as Record<string, unknown>) });
-    } else if (p.type === 'finish') { finish = p.finishReason ?? ''; usage = p.totalUsage; }
-  }
-  const filtered = createThinkFilter()(text, true);
-  text = filtered.text;
-  reasoning += filtered.thought;
-  const parts: any[] = [];
+type CloudToolCall = { name: string; args: Record<string, unknown> };
+type CloudFinish = { reason: string; calls: CloudToolCall[]; usage?: FullStreamPart['totalUsage'] };
+
+function unaryCloudResponse(
+  route: AntigravityRoute, options: RequestHandlerOptions, text: string, reasoning: string,
+  { reason, calls, usage }: CloudFinish,
+) {
+  const parts: unknown[] = [];
   if (reasoning) parts.push({ text: reasoning, thought: true });
   if (text) parts.push({ text });
-  for (const call of calls) parts.push({ functionCall: { name: call.name, args: call.args } });
+  for (const call of calls) parts.push({ functionCall: { name: call.name, args: normalizeFunctionCallArgs(call.args) } });
   if (reasoning && calls.length) options.onReasoningWithToolCall?.(reasoning);
-  if (parts.length === 0) parts.push({ text: '' });
+  if (!parts.length) parts.push({ text: '' });
+  const promptTokenCount = usage?.inputTokens ?? 0;
+  const candidatesTokenCount = usage?.outputTokens ?? 0;
   return {
-    candidates: [{ content: { role: 'model', parts }, finishReason: mapFinishReason(finish) }],
-    usageMetadata: {
-      promptTokenCount: usage?.inputTokens || 0,
-      candidatesTokenCount: usage?.outputTokens || 0,
-      totalTokenCount: (usage?.inputTokens || 0) + (usage?.outputTokens || 0),
-    },
+    candidates: [{ content: { role: 'model', parts }, finishReason: reason }],
+    usageMetadata: { promptTokenCount, candidatesTokenCount, totalTokenCount: promptTokenCount + candidatesTokenCount },
     modelVersion: route.catalogId,
-    responseId: `relay-${Date.now()}`,
+    responseId: 'relay-' + Date.now(),
   };
+}
+
+/** Forward prose immediately. A tool batch becomes executable only on a clean finish. */
+async function readCloudStream(
+  events: AsyncIterable<unknown>, onText: (delta: string) => void, onThought: (delta: string) => void,
+  onErrorPart?: () => void,
+): Promise<CloudFinish> {
+  const tools = new GeminiToolCalls();
+  const filter = createThinkFilter();
+  const append = (chunk: string, final = false) => {
+    const { thought, text } = filter(chunk, final);
+    if (thought) onThought(thought);
+    if (text) onText(text);
+  };
+  let finish: FullStreamPart | undefined;
+  try {
+    for await (const part of events) {
+      const p = part as FullStreamPart & Record<string, unknown>;
+      if (p.type === 'error') {
+        onErrorPart?.();
+        throw p.error ?? new Error('Upstream stream failed');
+      }
+      if (p.type === 'abort') throw new Error(p.reason || 'Upstream stream aborted');
+      if (finish) throw new Error('Upstream sent data after the finish event');
+      if (p.type === 'reasoning-delta' || p.type === 'reasoning') onThought(reasoningDeltaText(p));
+      else if (p.type === 'text-delta') append(reasoningDeltaText(p));
+      else if (p.type === 'tool-input-start') tools.start(p);
+      else if (p.type === 'tool-input-delta') tools.append(p);
+      else if (p.type === 'tool-call') tools.complete(p);
+      else if (p.type === 'finish') {
+        const failure = streamFinishError(p.finishReason, p.rawFinishReason);
+        if (failure) throw new Error(failure);
+        finish = p;
+      }
+    }
+  } finally {
+    append('', true);
+  }
+  if (!finish) throw new Error('Upstream stream ended without a finish event');
+  const reason = mapFinishReason(finish.finishReason ?? '');
+  return { reason, calls: tools.finish(reason), usage: finish.totalUsage };
+}
+
+async function collectCloudCodeResponse(
+  events: AsyncIterable<unknown>, route: AntigravityRoute, options: RequestHandlerOptions,
+) {
+  let text = '';
+  let reasoning = '';
+  const finish = await readCloudStream(events, delta => { text += delta; }, delta => { reasoning += delta; });
+  return unaryCloudResponse(route, options, text, reasoning, finish);
 }
 
 /** Formats an SDK part stream as Cloud Code SSE. Shared by concrete routes and the free pool. */
@@ -1085,188 +1085,70 @@ async function writeCloudCodeStream(
   ctx: { log: (msg: string) => void; options: RequestHandlerOptions; toolNames: ReadonlySet<string>; pool?: boolean; cancelled?: () => boolean },
 ): Promise<boolean> {
   const { log, options } = ctx;
-  let streamFailed = false;
-  const responseId = `relay-${Date.now()}`;
+  const responseId = 'relay-' + Date.now();
   const startSse = () => {
-    if (res.headersSent) return;
-    res.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
-      'grpc-status': '0',
+    if (!res.headersSent) res.writeHead(200, {
+      'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'grpc-status': '0',
     });
   };
-
-  const thinkFilter = createThinkFilter();
-
-  const toolCallBuffers = new Map<string, { name: string; json: string }>();
-  const knownToolNames = ctx.toolNames;
-  let responseReasoning = '';
-  let sawToolCall = false;
+  const emit = (part: Omit<CloudCodeChunkOptions, 'responseId' | 'modelVersion'>) => {
+    startSse();
+    const chunk = formatCloudCodeChunk({ ...part, modelVersion: route.catalogId, responseId });
+    res.write('data: ' + JSON.stringify(chunk) + '\n\n');
+  };
+  let reasoning = '';
   let textBuffer = '';
-  let bufferingJsonText = false;
-
-  const flushThink = () => {
-    const { thought, text } = thinkFilter('', true);
-    if (thought) {
-      responseReasoning += thought;
-      emitThinkingDelta(res, route, responseId, thought, startSse);
+  let sentProse = false;
+  const onText = (text: string) => {
+    if (options.trace) log('[gateway] text-delta: ' + JSON.stringify(text.slice(0, 500)));
+    // A JSON example may span deltas. Only a standalone, complete object can be a call.
+    if (!sentProse && ctx.toolNames.size && (textBuffer || text.trimStart().startsWith('{'))) {
+      textBuffer += text;
+    } else {
+      sentProse = true;
+      emit({ text });
     }
-    textBuffer += text;
   };
-
-  const flushBufferedText = () => {
-    if (!textBuffer) return;
-    startSse();
-    const chunk = formatCloudCodeChunk({
-      text: textBuffer,
-      modelVersion: route.catalogId,
-      responseId,
-    });
-    res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-    textBuffer = '';
-    bufferingJsonText = false;
-  };
-
-  const emitPseudoToolCall = (pseudoTool: { name: string; args: Record<string, unknown> }) => {
-    sawToolCall = true;
-    startSse();
-    const chunk = formatCloudCodeChunk({
-      functionCall: { name: pseudoTool.name, args: normalizeFunctionCallArgs(pseudoTool.args) },
-      modelVersion: route.catalogId,
-      responseId,
-    });
-    res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-    textBuffer = '';
-    bufferingJsonText = false;
-  };
-
+  let finish: CloudFinish;
   try {
-    for await (const part of stream) {
-      const p = part as any;
-
-      if (p.type === 'reasoning-delta' || p.type === 'reasoning') {
-        const reasoning = reasoningDeltaText(p);
-        responseReasoning += reasoning;
-        emitThinkingDelta(res, route, responseId, reasoning, startSse);
-        continue;
-      }
-
-      if (p.type === 'text-delta') {
-        const { thought, text } = thinkFilter(reasoningDeltaText(p));
-        if (thought) {
-          responseReasoning += thought;
-          emitThinkingDelta(res, route, responseId, thought, startSse);
-        }
-        if (text) {
-          log(`[gateway] text-delta: ${JSON.stringify(text.slice(0, 500))}`);
-          if (!bufferingJsonText && (textBuffer + text).trimStart().startsWith('{')) {
-            bufferingJsonText = true;
-          }
-          if (bufferingJsonText) {
-            textBuffer += text;
-            // Only attempt a parse once the buffer could close an object — otherwise every
-            // delta re-parses the whole growing buffer.
-            const pseudoTool = textBuffer.trimEnd().endsWith('}')
-              ? parsePseudoToolCall(textBuffer, knownToolNames)
-              : null;
-            if (pseudoTool) {
-              log(`[gateway] parsed pseudo tool-call from text: ${pseudoTool.name}`);
-              emitPseudoToolCall(pseudoTool);
-            }
-          } else {
-            startSse();
-            const chunk = formatCloudCodeChunk({
-              text,
-              modelVersion: route.catalogId,
-              responseId,
-            });
-            res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-          }
-        }
-      } else if (p.type === 'tool-input-start') {
-        const id = p.id ?? p.toolCallId;
-        toolCallBuffers.set(id, { name: p.toolName, json: '' });
-      } else if (p.type === 'tool-input-delta') {
-        const id = p.id ?? p.toolCallId;
-        const buf = toolCallBuffers.get(id);
-        if (buf) buf.json += p.delta;
-      } else if (p.type === 'tool-call') {
-        sawToolCall = true;
-        const id = p.toolCallId ?? p.id;
-        const buf = toolCallBuffers.get(id);
-        let args: Record<string, unknown> = {};
-        try { args = buf ? JSON.parse(buf.json || '{}') : (p.input || {}); } catch { args = p.input || {}; }
-        const name = buf ? buf.name : p.toolName;
-        log(`[gateway] tool-call: ${name}`);
-        startSse();
-        const chunk = formatCloudCodeChunk({
-          functionCall: { name, args: normalizeFunctionCallArgs(args) },
-          modelVersion: route.catalogId,
-          responseId,
-        });
-        res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-      } else if (p.type === 'finish') {
-        log(`[gateway] finish: ${p.finishReason ?? 'unknown'}`);
-        flushThink();
-        if (textBuffer) {
-          const pseudoTool = parsePseudoToolCall(textBuffer, knownToolNames);
-          if (pseudoTool) {
-            log(`[gateway] parsed pseudo tool-call on finish: ${pseudoTool.name}`);
-            emitPseudoToolCall(pseudoTool);
-          } else {
-            flushBufferedText();
-          }
-        }
-        startSse();
-        const reason = mapFinishReason(p.finishReason ?? '');
-        const chunk = formatCloudCodeChunk({
-          modelVersion: route.catalogId,
-          responseId,
-          finishReason: reason,
-          usage: {
-            promptTokens: p.totalUsage?.inputTokens || 0,
-            completionTokens: p.totalUsage?.outputTokens || 0,
-          },
-        });
-        res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-      } else if (p.type === 'error') {
-        const message = formatUpstreamError(p.error);
-        log(`[gateway] stream provider error: ${message}`);
-        if (options.trace) {
-          log(`[gateway] stream provider error detail: ${formatUpstreamErrorTrace(p.error)}`);
-        }
-        // Buffered JSON-shaped text is real output — don't lose it to the error.
-        flushThink();
-        flushBufferedText();
-        emitStreamError(res, route, responseId, message, startSse);
-        break;
-      } else if (p.type === 'reasoning-start' || p.type === 'reasoning-end') {
-        log(`[gateway] ${p.type}`);
-      }
-    }
+    finish = await readCloudStream(stream, onText, thought => {
+      if (!thought) return;
+      reasoning += thought;
+      emit({ thought });
+    }, ctx.pool ? undefined : startSse);
   } catch (error) {
-    // Pool attempts end by throwing (timeout, bad finish, provider error). Nothing sent yet: the caller
-    // answers with a status. Content already sent: close the stream with the visible error line.
-    if (!ctx.pool || !res.headersSent) throw error;
-    // The client leaving is not a failure to report, and there is nobody to write to.
-    if (!ctx.cancelled?.()) {
-      flushThink();
-      flushBufferedText();
-      emitStreamError(res, route, responseId, formatUpstreamError((error as { cause?: unknown }).cause ?? error), startSse);
-    }
-    streamFailed = true;
+    if (res.destroyed || ctx.cancelled?.()) return false;
+    // The IDE expects provider error parts in-band. Thrown setup errors,
+    // empty streams and pre-header pool failures keep their HTTP status.
+    if (!res.headersSent && (ctx.pool || !textBuffer)) throw error;
+    const cause = ctx.pool ? (error as { cause?: unknown })?.cause ?? error : error;
+    const message = formatUpstreamError(cause);
+    log('[gateway] stream provider error: ' + message);
+    if (options.trace) log('[gateway] stream provider error detail: ' + formatUpstreamErrorTrace(cause));
+    if (textBuffer) emit({ text: textBuffer });
+    emit({ text: '\n\n⚠ ' + message + '\n', finishReason: 'OTHER' });
+    res.end();
+    return false;
   }
-  if (!res.headersSent) {
-    throw new Error('Provider returned an empty stream');
-  }
-  // Reasoning from an answer that failed midway is not worth echoing back.
-  if (!streamFailed && sawToolCall && responseReasoning.trim()) {
-    options.onReasoningWithToolCall?.(responseReasoning);
-  }
-  res.end();
-  return !streamFailed;
-}
 
+  const { reason, calls, usage } = finish;
+  if (textBuffer) {
+    const pseudo = !calls.length && reason === 'STOP' && parsePseudoToolCall(textBuffer, ctx.toolNames);
+    if (pseudo) calls.push(pseudo);
+    else emit({ text: textBuffer });
+  }
+  for (const call of calls) {
+    log('[gateway] tool-call: ' + call.name);
+    emit({ functionCall: { name: call.name, args: normalizeFunctionCallArgs(call.args) } });
+  }
+  log('[gateway] finish: ' + reason);
+  emit({ finishReason: reason, usage: {
+    promptTokens: usage?.inputTokens ?? 0, completionTokens: usage?.outputTokens ?? 0,
+  } });
+  if (calls.length && reasoning.trim()) options.onReasoningWithToolCall?.(reasoning);
+  res.end();
+  return true;
+}
 
 /**
  * Handle a non-streaming (unary) GenerateContent request.
@@ -1298,8 +1180,6 @@ async function handleUnaryRequest(
   const signal = responseAbortSignal(res);
   const langModel = await createRouteLanguageModel(route, options.sessionId);
   if (signal.aborted) return;
-  const responseId = `relay-${Date.now()}`;
-
   const result = await generateTextStreamingIfRequired({
     model: langModel,
     abortSignal: signal,
@@ -1311,40 +1191,14 @@ async function handleUnaryRequest(
     headers: sdkParams.headers,
   });
 
-  const parts: any[] = [];
+  if (result.finishReason === 'error') throw new Error('Upstream generation failed');
   const { thought, text } = createThinkFilter()(result.text ?? '', true);
   const reasoning = reasoningOutputText(result.reasoning) + thought;
-  if (reasoning) {
-    parts.push({ text: reasoning, thought: true });
-  }
-  if (text) parts.push({ text });
-  if (result.toolCalls?.length) {
-    for (const tc of result.toolCalls) {
-      parts.push({
-        functionCall: { name: tc.toolName, args: normalizeFunctionCallArgs(tc.input as Record<string, unknown>) },
-      });
-    }
-  }
-  if (reasoning && result.toolCalls?.length) {
-    options.onReasoningWithToolCall?.(reasoning);
-  }
-  if (parts.length === 0) {
-    parts.push({ text: '' });
-  }
-
-  const response = {
-    candidates: [{
-      content: { role: 'model', parts },
-      finishReason: mapFinishReason(result.finishReason ?? ''),
-    }],
-    usageMetadata: {
-      promptTokenCount: result.usage?.inputTokens || 0,
-      candidatesTokenCount: result.usage?.outputTokens || 0,
-      totalTokenCount: (result.usage?.inputTokens || 0) + (result.usage?.outputTokens || 0),
-    },
-    modelVersion: route.catalogId,
-    responseId,
-  };
-
+  const reason = mapFinishReason(result.finishReason ?? '');
+  const tools = new GeminiToolCalls();
+  if (reason === 'STOP') for (const call of result.toolCalls ?? []) tools.complete(call);
+  const response = unaryCloudResponse(route, options, text, reasoning, {
+    reason, calls: tools.finish(reason), usage: result.usage,
+  });
   respondJson(res, 200, { response, traceId: 'relay-trace', metadata: {} });
 }

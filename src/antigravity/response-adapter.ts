@@ -59,7 +59,12 @@ export class GeminiToolCalls {
   private readonly calls: { name: string; args: Record<string, unknown> }[] = [];
 
   start(part: ToolPart) {
-    this.inputs.set(part.id ?? part.toolCallId ?? '', { name: part.toolName, json: '' });
+    const id = part.id ?? part.toolCallId ?? '';
+    const existing = this.inputs.get(id);
+    if (existing) {
+      if (existing.name && part.toolName && existing.name !== part.toolName) throw new Error('Conflicting tool names');
+      existing.name ??= part.toolName;
+    } else this.inputs.set(id, { name: part.toolName, json: '' });
   }
 
   append(part: ToolPart) {

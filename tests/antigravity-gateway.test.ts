@@ -1024,13 +1024,81 @@ describe('cloud-code-gateway', () => {
     request: { contents: [{ role: 'user', parts: [{ text: 'test' }] }] },
   };
 
-  async function readCandidates(parts: AsyncIterable<unknown>, request = requestBody.request) {
+  async function readCandidates(parts: AsyncIterable<unknown>, request: Record<string, unknown> = requestBody.request) {
     vi.mocked(streamText).mockReturnValueOnce({ stream: parts } as never);
     const res = await postJson(await start(), '/v1internal:streamGenerateContent?alt=sse', { ...requestBody, request });
     expect(res.status).toBe(200);
     return (await res.text()).split('\n').filter(l => l.startsWith('data: '))
       .map(l => JSON.parse(l.slice(6)).response.candidates[0]);
   }
+
+  const readTool = { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: { path: 'ok' } };
+  it.each(['empty', 'throw'])('keeps HTTP error status for a pre-stream %s failure', async mode => {
+    vi.mocked(streamText).mockReturnValueOnce({ stream: (async function* () {
+      if (mode === 'throw') throw new Error('setup failed');
+    })() } as never);
+    const res = await postJson(await start(), '/v1internal:streamGenerateContent?alt=sse', requestBody);
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.code).toBe(500);
+  });
+
+  it('refuses a tool start that changes the name of a pending call', async () => {
+    const candidates = await readCandidates((async function* () {
+      yield { type: 'text-delta', text: 'working' };
+      yield { type: 'tool-input-start', id: 'a', toolName: 'write' };
+      yield { type: 'tool-input-start', id: 'a', toolName: 'read' };
+      yield readTool;
+      yield { type: 'finish', finishReason: 'tool-calls' };
+    })());
+    expect(JSON.stringify(candidates)).not.toContain('functionCall');
+    expect(candidates.at(-1).finishReason).toBe('OTHER');
+  });
+  it.each(['error', 'throw', 'abort', 'eof', 'other', 'length', 'duplicate', 'malformed', 'unfinished'])(
+    'never releases an unconfirmed tool and emits one terminal event after text (%s)', async ending => {
+      const candidates = await readCandidates((async function* () {
+        yield { type: 'text-delta', text: 'working' };
+        yield readTool;
+        if (ending === 'throw') throw new Error('reset');
+        if (ending === 'abort' || ending === 'error') yield { type: ending, error: new Error('stalled') };
+        if (ending === 'eof') return;
+        if (ending === 'duplicate') yield readTool;
+        if (ending === 'malformed') yield { ...readTool, toolCallId: 'b', invalid: true };
+        if (ending === 'unfinished') yield { type: 'tool-input-start', id: 'b', toolName: 'Read' };
+        yield { type: 'finish', finishReason: ['length', 'other'].includes(ending) ? ending : 'tool-calls' };
+      })());
+      expect(candidates.flatMap(c => c.content?.parts ?? []).some(p => p.functionCall)).toBe(false);
+      expect(candidates.map(c => c.finishReason).filter(Boolean)).toEqual([ending === 'length' ? 'MAX_TOKENS' : 'OTHER']);
+      if (ending !== 'length') expect(JSON.stringify(candidates)).toContain('⚠');
+    },
+  );
+
+  it.each(['ok', 'example', 'prefix', 'truncated', 'malformed', 'structured'])(
+    'recovers only a complete standalone offered JSON tool call (%s)', async mode => {
+      const json = JSON.stringify({ name: 'read', arguments: mode === 'malformed' ? 'invalid' : { path: 'x' } });
+      const candidates = await readCandidates((async function* () {
+        if (mode === 'prefix') yield { type: 'text-delta', text: 'Example: ' };
+        yield { type: 'text-delta', text: json };
+        if (mode === 'example') yield { type: 'text-delta', text: ' is a tool call.' };
+        if (mode === 'structured') yield readTool;
+        yield { type: 'finish', finishReason: mode === 'truncated' ? 'length' : 'stop' };
+      })(), { ...requestBody.request, tools: [{ functionDeclarations: [{ name: 'read', parameters: { type: 'OBJECT' } }] }] });
+      const parts = candidates.flatMap(c => c.content?.parts ?? []);
+      const calls = parts.map(p => p.functionCall).filter(Boolean);
+      expect(calls).toEqual(mode === 'ok' ? [{ name: 'read', args: { path: 'x' } }]
+        : mode === 'structured' ? [{ name: 'read', args: readTool.input }] : []);
+      if (mode !== 'ok') expect(parts.map(p => p.text).join('')).toContain(json);
+    },
+  );
+
+  it.each(['length', 'error', 'invalid'])('checks the unary tool batch and finish (%s)', async reason => {
+    vi.mocked(generateText).mockResolvedValueOnce({
+      text: 'reply', finishReason: reason === 'invalid' ? 'stop' : reason,
+      toolCalls: [{ ...readTool, invalid: reason === 'invalid' }],
+    } as never);
+    const res = await postJson(await start(), '/v1internal:generateContent', requestBody);
+    expect(res.status).toBe(reason === 'length' ? 200 : 500);
+    expect(await res.text()).not.toContain('functionCall');
+  });
 
   it.each([
     { deltas: ['<think>why</think>answer'], thought: 'why', text: 'answer' },

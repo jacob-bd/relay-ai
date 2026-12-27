@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { streamText } from 'ai';
-import { createLanguageModel } from '../src/provider-factory.js';
+import { createLanguageModel, maxToolsForNpm } from '../src/provider-factory.js';
 import { startCloudCodeGateway, type CloudCodeGatewayHandle } from '../src/antigravity/cloud-code-gateway.js';
 import type { AntigravityRoute } from '../src/antigravity/types.js';
 import { PoolHealthStore, poolAccountScope, poolEndpointScope } from '../src/pool/health.js';
@@ -107,6 +107,17 @@ const STREAM = '/v1internal:streamGenerateContent?alt=sse';
 const UNARY = '/v1internal:generateContent';
 
 describe('Antigravity free pool through the shared coordinator', () => {
+  it('does not recover a JSON tool offered only to the failed member', async () => {
+    const handle = await gateway([member('prov-a', 'm-a'), member('prov-b', 'm-b')]);
+    vi.mocked(maxToolsForNpm).mockReturnValueOnce(2).mockReturnValueOnce(1);
+    scripts.set('m-a', async function* () { throw Object.assign(new Error('rate limited'), { statusCode: 429 }); });
+    scripts.set('m-b', answers('{"name":"write","arguments":{"path":"x"}}'));
+    const response = await post(handle, STREAM, ask({ tools: [{ functionDeclarations: [{ name: 'read' }, { name: 'write' }] }] }));
+    const body = await response.text();
+    expect(calls).toEqual(['m-a', 'm-b']);
+    expect(body).toContain('write');
+    expect(body).not.toContain('"functionCall"');
+  });
   it('fails over before any byte reaches the client', async () => {
     const a = member('prov-a', 'm-a'), b = member('prov-b', 'm-b');
     scripts.set('m-a', async function* () { throw Object.assign(new Error('boom'), { statusCode: 500 }); });
@@ -235,6 +246,25 @@ describe('Antigravity free pool through the shared coordinator', () => {
     }))).text();
     expect(body).toContain('big');
     expect(calls).toEqual(['m-b']);
+  });
+
+  it.each([STREAM, UNARY])('uses complete fragmented tool arguments and discards truncated batches on %s', async path => {
+    const handle = await gateway([member('prov-a', 'm-a')]);
+    for (const reason of ['tool-calls', 'length']) {
+      scripts.set('m-a', async function* () {
+        yield { type: 'tool-input-start', id: 'c1', toolName: 'read' };
+        yield { type: 'tool-input-delta', id: 'c1', delta: '{"path":"a"}' };
+        yield { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: {} };
+        yield finish(reason);
+      });
+      const res = await post(handle, path, ask({ tools: [{ functionDeclarations: [
+        { name: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } },
+      ] }] }));
+      expect(res.status).toBe(200);
+      const body = await res.text();
+      if (reason === 'tool-calls') expect(body).toContain('"path":"a"');
+      else expect(body).not.toContain('"functionCall"');
+    }
   });
 
   it('keeps tool calls from the member that produced them and formats them as Cloud Code functionCall', async () => {
