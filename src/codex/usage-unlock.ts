@@ -1,4 +1,4 @@
-// Native + Relay launches on macOS: keep Send usable for Relay models while the signed-in
+// Native + Relay desktop launches keep Send usable for Relay models while the signed-in
 // ChatGPT plan is out of usage.
 //
 // The app disables Send for every model when a usage message says `rate_limit.allowed: false`.
@@ -10,7 +10,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { Readable, Writable } from 'node:stream';
-import { darwinMainExecutableCandidates } from './app-launch.js';
+import { linuxLaunchEnv } from '../linux-display.js';
+import { darwinMainExecutableCandidates, windowsMainExecutableCandidates } from './app-launch.js';
 
 export type UsageUnlockState = 'exhausted' | 'available';
 
@@ -21,7 +22,7 @@ const RESET_TICK_MS = 5_000;
 const READY_TIMEOUT_MS = 10_000;
 
 export function usageUnlockSupported(platform: NodeJS.Platform = process.platform): boolean {
-  return platform === 'darwin';
+  return platform === 'darwin' || platform === 'win32' || platform === 'linux';
 }
 
 /**
@@ -117,12 +118,16 @@ export interface UsageUnlockOptions {
 
 /** Start ChatGPT and install the hook in each of its windows before any page code runs. */
 export function openCodexAppWithUsageUnlock(appPath: string, options: UsageUnlockOptions = {}): UsageUnlockSession {
-  const executable = darwinMainExecutableCandidates(appPath).find(candidate => existsSync(candidate));
+  // Linux's packaged launcher execs ChatGPT with the original arguments and pipes.
+  let candidates = [appPath];
+  if (process.platform === 'win32') candidates = windowsMainExecutableCandidates(appPath);
+  if (process.platform === 'darwin') candidates = darwinMainExecutableCandidates(appPath);
+  const executable = candidates.find(candidate => existsSync(candidate));
   if (!executable) throw new Error(`Could not find the ChatGPT program inside ${appPath}.`);
 
   // Closing this pipe (for example when Relay exits) also closes ChatGPT.
   const app = spawn(executable, ['--remote-debugging-pipe', ...(options.args ?? [])], {
-    env: options.env ?? process.env,
+    env: process.platform === 'linux' ? linuxLaunchEnv(options.env) : options.env ?? process.env,
     detached: true,
     stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
   });

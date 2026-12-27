@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Windows and Linux support for keeping Send available on Relay models.** Launch ChatGPT Desktop in Native + Relay mode to keep using Relay models when your ChatGPT plan runs out. This also works with Microsoft Store installations. Native models still follow your plan limits. Keep the Relay terminal open for the session.
+
 ## [0.22.24] - 2026-12-27
 
 ### Fixed

@@ -185,7 +185,7 @@ function signedInWithChatGpt(): boolean {
 }
 
 /**
- * Native + Relay on macOS: open ChatGPT so that Send stays available for Relay models when the
+ * Native + Relay desktop launches keep Send available for Relay models when the
  * ChatGPT plan runs out. If that way of starting fails, ChatGPT is opened normally instead.
  */
 export async function launchCodexAppKeepingSend(assumeYes = false): Promise<void> {
@@ -245,8 +245,8 @@ ${pc.bold('Usage:')}
 ${pc.bold('Options:')}
   --vertex     Use Claude on Google Vertex AI (with the Vertex provider added, works with
                --with-native, favorites and --yes: relay-ai providers add vertex-anthropic)
-  --with-native Load native Codex models beside Relay models for this launch. On macOS, Relay
-               models stay usable when your ChatGPT plan runs out (see docs/CODEX.md)
+  --with-native Load native Codex models beside Relay models for this launch. On macOS, Windows
+               and Linux, keep Send available for Relay models if your ChatGPT plan runs out (see docs/CODEX.md)
   --relay-only Keep the current Relay-only launch behavior
   --pool       Launch the shared free-model pool (requires relay-ai pool verify)
   --yes, -y     Approve a fully specified launch and skip restart prompts

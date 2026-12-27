@@ -1,21 +1,26 @@
-// Opt-in: starts a throwaway, signed-out copy of the installed ChatGPT app (macOS).
+// Opt-in: starts a throwaway, signed-out copy of the installed ChatGPT desktop app.
 //   npm run test:live:usage-unlock
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { openCodexAppWithUsageUnlock } from '../src/codex/usage-unlock.js';
+import { findCodexApp } from '../src/codex/app-launch.js';
+import { openCodexAppWithUsageUnlock, usageUnlockSupported } from '../src/codex/usage-unlock.js';
 
-const enabled = process.platform === 'darwin' && process.env['CODEX_USAGE_UNLOCK_LIVE'] === '1';
+const enabled = usageUnlockSupported() && (
+  process.env['npm_lifecycle_event'] === 'test:live:usage-unlock' || process.env['CODEX_USAGE_UNLOCK_LIVE'] === '1'
+);
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 describe.skipIf(!enabled)('codex usage unlock in the real app', () => {
   it('edits exhausted usage, then refreshes at the reset time', async () => {
+    const appPath = findCodexApp();
+    if (!appPath) throw new Error('Install ChatGPT Desktop to run the usage test.');
     const home = mkdtempSync(join(tmpdir(), 'relay-usage-live-'));
     for (const name of ['codex', 'data']) mkdirSync(join(home, name));
     const windows: string[] = [];
     const states: string[] = [];
-    const { app, send } = openCodexAppWithUsageUnlock('/Applications/ChatGPT.app', {
+    const { app, ready, send } = openCodexAppWithUsageUnlock(appPath, {
       tickMs: 200,
       args: [`--user-data-dir=${join(home, 'data')}`],
       env: {
@@ -25,7 +30,7 @@ describe.skipIf(!enabled)('codex usage unlock in the real app', () => {
       onState: state => states.push(state),
       onWindow: id => windows.push(id),
     });
-    const exited = new Promise(resolve => app.once('exit', resolve));
+    const exited = new Promise(resolve => app.once('close', resolve));
     const expression = `(async () => {
       const body = globalThis.__relayUsageHook ? document.body?.innerText.trim() : '';
       if (!body) return null;
@@ -40,8 +45,11 @@ describe.skipIf(!enabled)('codex usage unlock in the real app', () => {
       return { allowed: out.allowed, used: out.primary_window.used_percent, refreshed, okUsed: ok.primary_window.used_percent };
     })()`;
     try {
+      expect(await ready).toBe(true);
+      // A fresh Windows profile can spend over 30 seconds initializing the sign-in screen.
+      const deadline = Date.now() + 75_000;
       let result: any = null;
-      for (let attempt = 0; attempt < 40 && !result; attempt += 1) {
+      while (Date.now() < deadline && !result && app.exitCode === null && app.signalCode === null) {
         await sleep(500);
         for (const id of windows) {
           const reply = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, id).catch(() => null);
@@ -57,5 +65,5 @@ describe.skipIf(!enabled)('codex usage unlock in the real app', () => {
       await sleep(500);
       rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
-  }, 45_000);
+  }, 110_000);
 });

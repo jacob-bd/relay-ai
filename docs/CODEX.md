@@ -431,7 +431,7 @@ When the ChatGPT account signed in to the Codex app reaches its usage limit, the
 
 Your conversations are stored on your computer, so with any of these options you can reopen the stuck conversation, pick a Relay model, and continue.
 
-**On macOS, Native + Relay handles this for you:**
+**Use Native + Relay on macOS, Windows or Linux.**
 
 ```bash
 relay-ai codex-app --with-native
@@ -442,12 +442,14 @@ This also applies when you choose **Native + Relay** in the launch prompt or in 
 - **What it does:** when OpenAI reports that your plan is out, Relay changes the copy of that message the app window reads to "99% used", so the app's own "out of usage" banner is hidden. The Relay terminal tells you instead. Native GPT models, voice and other ChatGPT features still fail with OpenAI's own usage error, because OpenAI's servers enforce the real limit. Automatic chat titles may not appear.
 - **When it stops:** every usage message is judged on its own, and nothing is changed while you have usage left. Once OpenAI reports usage again, messages pass through unchanged. Relay also asks the app to refresh just after the reported reset time.
 - **What it touches:** nothing on disk. ChatGPT is started with a private debugging pipe (no network port), and the change lasts only while that window is open. Keep the terminal open: if Relay stops, ChatGPT closes too. If you quit ChatGPT and reopen it yourself, or the app restarts to update, the change is gone; launch it through Relay again.
+- **On Linux**, start Relay from a terminal in your desktop session. Update ChatGPT if Send stays blocked. We verified the simulated limit and reset on Ubuntu 24.04 with ChatGPT 26.1218.51550. The same test timed out on 26.924.22138.
+- **On Windows**, Relay launches the desktop program directly, including for Microsoft Store installations. If Relay cannot find or start the program, it warns you and uses the normal app shortcut. In that case Send may still be blocked.
 - **Permissions:** because ChatGPT is started from your terminal, macOS may show requests (for example for computer use) under the terminal's name. Allowing one grants it to the terminal app.
 - **Risks:** a ChatGPT update can break it, and OpenAI may object to the app being shown altered usage. Relay warns you when it can't read the app's usage, and opens ChatGPT normally if this way of starting it fails. To avoid it altogether, use `--relay-only`.
 
 The `--codex-usage-unlock` flag from 0.22.22 is no longer needed. It is still accepted, but only prints a notice.
 
-**On Windows and Linux, or in Relay-only mode, use one of these:**
+**In Relay-only mode or if Relay opens ChatGPT normally, use one of these options.**
 
 **Option A — sign in with an API key (no ChatGPT account):**
 

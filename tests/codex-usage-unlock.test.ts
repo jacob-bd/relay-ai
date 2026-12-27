@@ -113,7 +113,7 @@ describe('codex usage unlock hook', () => {
     expect(windowWithHook('https:').decode(usage())).toEqual(usage());
   });
 
-  it('is limited to macOS for now', () => {
-    expect((['darwin', 'win32', 'linux'] as const).map(usageUnlockSupported)).toEqual([true, false, false]);
+  it('supports all three desktop platforms', () => {
+    expect((['darwin', 'win32', 'linux', 'freebsd'] as const).map(usageUnlockSupported)).toEqual([true, true, true, false]);
   });
 });
