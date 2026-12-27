@@ -46,6 +46,15 @@ describe('local OAuth callback server', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('closes all pending waits and does not start another timer after shutdown', async () => {
+    const pending = Promise.allSettled([server.waitForCallback(), server.waitForCallback()]);
+    server.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect((await pending).map(result => result.status)).toEqual(['rejected', 'rejected']);
+    await expect(server.waitForCallback()).rejects.toThrow('Server closed');
+  });
+
   it('keeps the five-minute default timeout', async () => {
     const expired = expect(server.waitForCallback()).rejects.toThrow(/OAuth timeout/);
     await vi.advanceTimersByTimeAsync(299_999);
@@ -69,6 +78,8 @@ describe('local OAuth callback server', () => {
     const pending = server.waitForCallback();
     try {
       expect(await get('//[')).toBe(400);
+      expect(await get('/callback')).toBe(400);
+      expect(await get('/oauth/callback?state=expected')).toBe(400);
       expect(await get('/favicon.ico')).toBe(404);
       expect(await get('/callback?code=ok&state=expected')).toBe(200);
       await expect(pending).resolves.toMatchObject({ code: 'ok', state: 'expected' });

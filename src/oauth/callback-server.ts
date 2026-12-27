@@ -28,7 +28,7 @@ const SUCCESS_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Au
 export function startCallbackServer(): Promise<CallbackServer> {
   return new Promise((resolve, reject) => {
     let codeResolve: ((p: CallbackParams) => void) | undefined;
-    let codeReject: ((e: Error) => void) | undefined;
+    const pending = new Set<(error: Error) => void>();
 
     const server = http.createServer((req, res) => {
       let u: URL;
@@ -43,6 +43,9 @@ export function startCallbackServer(): Promise<CallbackServer> {
       const code = u.searchParams.get('code') ?? '';
       const state = u.searchParams.get('state') ?? '';
       const error = u.searchParams.get('error') ?? '';
+      if (!code && !error) {
+        res.writeHead(400); res.end(); return;
+      }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(SUCCESS_HTML);
       codeResolve?.({ code, state, error: error || undefined });
@@ -55,10 +58,13 @@ export function startCallbackServer(): Promise<CallbackServer> {
         port,
         redirectUri: `http://127.0.0.1:${port}/callback`,
         waitForCallback(timeoutMs = 300_000) {
+          if (!server.listening) return Promise.reject(new Error('Server closed'));
           let timer: ReturnType<typeof setTimeout>;
+          let rejectWait: (error: Error) => void;
           const callback = new Promise<CallbackParams>((res, rej) => {
             codeResolve = res;
-            codeReject = rej;
+            rejectWait = rej;
+            pending.add(rej);
             timer = setTimeout(
               () => rej(new Error('OAuth timeout — browser closed without completing sign-in')),
               timeoutMs,
@@ -67,13 +73,14 @@ export function startCallbackServer(): Promise<CallbackServer> {
           const currentResolve = codeResolve;
           return callback.finally(() => {
             clearTimeout(timer);
-            if (codeResolve === currentResolve) {
-              codeResolve = undefined;
-              codeReject = undefined;
-            }
+            pending.delete(rejectWait);
+            if (codeResolve === currentResolve) codeResolve = undefined;
           });
         },
-        close() { server.close(); codeReject?.(new Error('Server closed')); },
+        close() {
+          server.close();
+          for (const rejectWait of pending) rejectWait(new Error('Server closed'));
+        },
       });
     });
 
