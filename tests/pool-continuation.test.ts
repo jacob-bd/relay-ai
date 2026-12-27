@@ -169,6 +169,27 @@ it('bounds total memory, least recently used first, and never evicts the snapsho
   expect(() => tiny.resolve('scope', { input: [], previous_response_id: 'only' })).not.toThrow();
 });
 
+it('counts retained screenshots only against the total budget and evicts the least recently used branch', () => {
+  const store = new PoolContinuationStore({ maxBytes: 800, maxTotalBytes: 3400 });
+  const image = (fill: string, length = 1200) => ({
+    input: [{ type: 'message', role: 'user', content: [
+      { type: 'input_image', image_url: 'data:image/png;base64,' + fill.repeat(length) },
+    ] }],
+  });
+  const resume = (scope: string) => store.resolve(scope, { previous_response_id: 'id', input: [] }).body.input;
+  store.remember('id', 'live', image('A'), [], a);
+  store.remember('id', 'idle', image('B'), [], a);
+  expect(resume('live')).toEqual(image('A').input);
+  store.remember('id', 'new', image('C'), [], b);
+  expect(() => resume('idle')).toThrow('missing Relay-owned history');
+  expect(resume('live')).toEqual(image('A').input);
+  expect(resume('new')).toEqual(image('C').input);
+
+  store.remember('id', 'large', image('D', 4096), [], b);
+  expect(() => resume('new')).toThrow('missing Relay-owned history');
+  expect(resume('large')).toEqual(image('D', 4096).input);
+});
+
 describe('sessions that run side by side', () => {
   const src = { account: 'a', endpointRevision: 'r', model: 'm' };
   const turns = (count: number, tag: string, filler = '') => Array.from({ length: count },

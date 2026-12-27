@@ -21,7 +21,7 @@ export function poolRouteKey(route: PoolRouteIdentity): string {
 export interface ContinuationLimits {
   ttlMs: number;
   maxEntries: number;
-  /** Largest single snapshot. */
+  /** Largest single snapshot, excluding image payloads. */
   maxBytes: number;
   /** Most items in a single snapshot. */
   maxItems: number;
@@ -68,14 +68,17 @@ const DEFAULT_LIMITS: ContinuationLimits = {
   maxTotalBytes: 128 * 1024 * 1024,
 };
 
-function withoutImageData(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutImageData);
-  if (value === null || typeof value !== 'object') return value;
-  const record = value as Record<string, unknown>;
-  if (record.type === 'input_image' && typeof record.image_url === 'string') {
-    return { ...record, image_url: '[image]' };
-  }
-  return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, withoutImageData(item)]));
+function snapshotSize(state: State): { contentBytes: number; retainedBytes: number } {
+  // Keep large screenshots eligible, but charge the full URL to the LRU without serializing its payload.
+  const placeholder = '[image]';
+  let omittedBytes = 0;
+  const content = JSON.stringify(state, function (this: Item, key, value: unknown) {
+    if (key !== 'image_url' || this.type !== 'input_image' || typeof value !== 'string') return value;
+    omittedBytes += Buffer.byteLength(value) - placeholder.length;
+    return placeholder;
+  });
+  const contentBytes = Buffer.byteLength(content);
+  return { contentBytes, retainedBytes: contentBytes + omittedBytes };
 }
 
 function items(input: unknown): Item[] {
@@ -129,8 +132,9 @@ export class PoolContinuationStore {
       expires: this.now() + this.limits.ttlMs,
       bytes: 0,
     };
-    state.bytes = Buffer.byteLength(JSON.stringify(withoutImageData(state)), 'utf8');
-    if (state.bytes > this.limits.maxBytes) throw new Error('continuation-history-too-large');
+    const { contentBytes, retainedBytes } = snapshotSize(state);
+    if (contentBytes > this.limits.maxBytes) throw new Error('continuation-history-too-large');
+    state.bytes = retainedBytes;
     this.prune();
     const key = JSON.stringify([scope, responseId]);
     this.states.delete(key);
