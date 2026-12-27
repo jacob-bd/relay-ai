@@ -8,11 +8,10 @@ import {
   isAppManagedConfig,
   restoreConfigFromState,
   previewAppConfigToml,
-  validateAppConfigText,
 } from '../src/codex/app-config.js';
 import { restoreCodexAppOverlay } from '../src/codex/app-session.js';
 import { getBackupsDir } from '../src/codex/session.js';
-import { CODEX_APP_PROVIDER_ID, CODEX_APP_THREAD_UNLOAD_DELAY_SECS } from '../src/codex/app-profile.js';
+import { CODEX_APP_PROVIDER_ID } from '../src/codex/app-profile.js';
 import type { CodexAppConfigSpec } from '../src/codex/app-profile.js';
 
 describe('app-config', () => {
@@ -121,77 +120,34 @@ describe('app-config', () => {
     expect(text).not.toContain('model_auto_compact_token_limit');
   });
 
-  it('raises thread_unload_delay_secs so idle threads are not unloaded under the app', () => {
-    const configPath = join(home, '.codex', 'config.toml');
-    mkdirSync(join(home, '.codex'), { recursive: true });
-    applyAppConfigPatch(proxySpec('/tmp/catalog.json'), configPath);
-    expect(readFileSync(configPath, 'utf8')).toContain(`thread_unload_delay_secs = ${CODEX_APP_THREAD_UNLOAD_DELAY_SECS}`);
-  });
-
-  it.each([
-    [600, undefined, 172800],
-    [604800, undefined, 604800],
-    [604800, 1800, 1800],
-    [600, 3, 3],
-    [604800, 172800, 172800],
-  ])('previews and applies the same delay with TOML %i and Relay %s', (original, threadUnloadDelaySecs, expected) => {
+  it.each([undefined, 600, 172800, 604800])('leaves the Codex idle delay (%s) out of the patch', delay => {
     const configPath = join(home, '.codex', 'config.toml');
     mkdirSync(join(home, '.codex'));
-    const before = `thread_unload_delay_secs = ${original}\n`;
+    const before = 'model = "gpt-5"\n' + (delay === undefined ? '' : `thread_unload_delay_secs = ${delay}\n`);
     writeFileSync(configPath, before);
-    const spec = { ...proxySpec('/tmp/catalog.json'), threadUnloadDelaySecs };
-    expect(previewAppConfigToml(spec)).toContain(`thread_unload_delay_secs = ${expected}\n`);
-    expect(readFileSync(configPath, 'utf8')).toBe(before);
+    const spec = proxySpec('/tmp/catalog.json');
+    expect(previewAppConfigToml(spec)).not.toContain('thread_unload_delay_secs');
     const state = captureRestoreState(before);
+    expect(state).not.toHaveProperty('hadThreadUnloadDelaySecs');
+    expect(state).not.toHaveProperty('threadUnloadDelaySecs');
+
     applyAppConfigPatch(spec, configPath);
-    expect(readFileSync(configPath, 'utf8')).toContain(`thread_unload_delay_secs = ${expected}\n`);
+    const checkDelay = () => {
+      const text = readFileSync(configPath, 'utf8');
+      if (delay === undefined) expect(text).not.toContain('thread_unload_delay_secs');
+      else expect(text).toContain(`thread_unload_delay_secs = ${delay}\n`);
+    };
+    checkDelay();
     restoreConfigFromState(state, configPath);
-    expect(readFileSync(configPath, 'utf8')).toContain(`thread_unload_delay_secs = ${original}\n`);
+    checkDelay();
   });
 
-  it('rejects a missing or changed explicit delay at the final pre-launch check', () => {
-    const spec = { ...proxySpec('/tmp/catalog.json'), threadUnloadDelaySecs: 1800 };
-    const preview = previewAppConfigToml(spec);
-    for (const value of ['', 'thread_unload_delay_secs = 172800']) {
-      const changed = preview.replace('thread_unload_delay_secs = 1800', value);
-      expect(() => validateAppConfigText(changed, spec)).toThrow(/thread_unload_delay_secs/);
-    }
-  });
-
-  it('rejects invalid explicit delays before writing the overlay', () => {
+  it('preserves a delay removed by the user during a Relay session', () => {
     const configPath = join(home, '.codex', 'config.toml');
-    for (const threadUnloadDelaySecs of [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
-      const spec = { ...proxySpec('/tmp/catalog.json'), threadUnloadDelaySecs };
-      expect(() => applyAppConfigPatch(spec, configPath)).toThrow(/positive.*seconds/i);
-    }
-    expect(existsSync(configPath)).toBe(false);
-  });
-
-  it('keeps a longer user-set thread_unload_delay_secs', () => {
-    const configPath = join(home, '.codex', 'config.toml');
-    mkdirSync(join(home, '.codex'), { recursive: true });
-    const longer = CODEX_APP_THREAD_UNLOAD_DELAY_SECS * 2;
-    writeFileSync(configPath, `thread_unload_delay_secs = ${longer}\n`, 'utf8');
-    applyAppConfigPatch(proxySpec('/tmp/catalog.json'), configPath);
-    expect(readFileSync(configPath, 'utf8')).toContain(`thread_unload_delay_secs = ${longer}`);
-  });
-
-  it('restore puts back the original thread_unload_delay_secs, or removes it', () => {
-    const configPath = join(home, '.codex', 'config.toml');
-    mkdirSync(join(home, '.codex'), { recursive: true });
-
-    const withValue = 'model = "gpt-5"\nthread_unload_delay_secs = 600\n';
-    writeFileSync(configPath, withValue, 'utf8');
-    const state = captureRestoreState(withValue);
-    applyAppConfigPatch(proxySpec('/tmp/catalog.json'), configPath);
+    mkdirSync(join(home, '.codex'));
+    const state = captureRestoreState('model = "gpt-5"\nthread_unload_delay_secs = 600\n');
+    writeFileSync(configPath, 'model = "other"\n');
     restoreConfigFromState(state, configPath);
-    expect(readFileSync(configPath, 'utf8')).toContain('thread_unload_delay_secs = 600');
-
-    const without = 'model = "gpt-5"\n';
-    writeFileSync(configPath, without, 'utf8');
-    const state2 = captureRestoreState(without);
-    applyAppConfigPatch(proxySpec('/tmp/catalog.json'), configPath);
-    restoreConfigFromState(state2, configPath);
     expect(readFileSync(configPath, 'utf8')).not.toContain('thread_unload_delay_secs');
   });
 

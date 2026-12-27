@@ -44,7 +44,7 @@ export interface CodexAppRestoreState {
    * restore files, which did write those keys and must still be reverted.
    */
   managedModelContext?: boolean;
-  /** Optional for restore files written before the thread-unload fix. */
+  /** Only older Relay sessions managed the idle delay. New sessions omit both fields. */
   hadThreadUnloadDelaySecs?: boolean;
   threadUnloadDelaySecs?: number;
   /** Optional for restore files written before mixed-mode v2 support. */
@@ -103,7 +103,6 @@ export function captureRestoreState(text: string): CodexAppRestoreState {
   const reasoning = rootString(config, 'model_reasoning_effort');
   const contextWindow = rootNumber(config, 'model_context_window');
   const autoCompact = rootNumber(config, 'model_auto_compact_token_limit');
-  const unloadDelay = rootNumber(config, 'thread_unload_delay_secs');
   const features = asRecord(config.features);
   const multiAgentV2 = 'multi_agent_v2' in features;
   return {
@@ -124,8 +123,6 @@ export function captureRestoreState(text: string): CodexAppRestoreState {
     hadModelAutoCompactTokenLimit: autoCompact.had,
     modelAutoCompactTokenLimit: autoCompact.value,
     managedModelContext: false,
-    hadThreadUnloadDelaySecs: unloadDelay.had,
-    threadUnloadDelaySecs: unloadDelay.value,
     hadMultiAgentV2: multiAgentV2,
     multiAgentV2: features.multi_agent_v2,
   };
@@ -144,7 +141,7 @@ export function isAppManagedConfig(text: string): boolean {
 }
 
 function mergeAppConfig(existing: TomlRecord, spec: CodexAppConfigSpec): TomlRecord {
-  const patch = buildCodexAppRootConfig(spec, existing.thread_unload_delay_secs);
+  const patch = buildCodexAppRootConfig(spec);
   const out: TomlRecord = { ...existing };
   delete out.profile;
   out.model = patch.model;
@@ -155,7 +152,6 @@ function mergeAppConfig(existing: TomlRecord, spec: CodexAppConfigSpec): TomlRec
   // model's window here would follow that model only, so an in-app model switch
   // would keep the old value (a 200K model once compacted a 500K one at 180K).
   // Leave any user-set values alone; the catalog is the per-model source.
-  out.thread_unload_delay_secs = patch.thread_unload_delay_secs;
   const features = asRecord(out.features);
   if (spec.multiAgentV2Enabled) {
     const existingV2 = features.multi_agent_v2;
@@ -230,9 +226,6 @@ export function validateAppConfigText(text: string, spec: CodexAppConfigSpec): v
   if (catalog.value !== spec.catalogPath) {
     throw new Error('Generated config model_catalog_json mismatch');
   }
-  if (spec.threadUnloadDelaySecs !== undefined && config.thread_unload_delay_secs !== spec.threadUnloadDelaySecs) {
-    throw new Error('Generated config thread_unload_delay_secs mismatch');
-  }
   if (spec.multiAgentV2Enabled && !isMultiAgentV2Enabled(asRecord(config.features).multi_agent_v2)) {
     throw new Error('Generated config is missing multi_agent_v2 support');
   }
@@ -305,7 +298,9 @@ export function restoreConfigFromState(state: CodexAppRestoreState, configPath =
     applyRestoreNumber(config, 'model_context_window', state.hadModelContextWindow ?? false, state.modelContextWindow);
     applyRestoreNumber(config, 'model_auto_compact_token_limit', state.hadModelAutoCompactTokenLimit ?? false, state.modelAutoCompactTokenLimit);
   }
-  applyRestoreNumber(config, 'thread_unload_delay_secs', state.hadThreadUnloadDelaySecs ?? false, state.threadUnloadDelaySecs);
+  if (state.hadThreadUnloadDelaySecs !== undefined) {
+    applyRestoreNumber(config, 'thread_unload_delay_secs', state.hadThreadUnloadDelaySecs, state.threadUnloadDelaySecs);
+  }
 
   const sidecar = getCodexAppSidecarProfilePath();
   if (existsSync(sidecar)) {
@@ -327,8 +322,7 @@ export function restoreConfigFromState(state: CodexAppRestoreState, configPath =
 }
 
 export function previewAppConfigToml(spec: CodexAppConfigSpec): string {
-  const existing = parseCodexConfig(readCodexConfigText());
-  const text = `${stringify(buildCodexAppRootConfig(spec, existing.thread_unload_delay_secs))}\n`;
+  const text = `${stringify(buildCodexAppRootConfig(spec))}\n`;
   validateAppConfigText(text, spec);
   return text;
 }

@@ -10,9 +10,10 @@ import {
   recoverInterruptedCodexAppSession,
   restoreCodexAppOverlay,
   saveAppRestoreStateBeforePatch,
+  writeAppRestoreState,
   writeAppSessionLock,
 } from '../src/codex/app-session.js';
-import { applyAppConfigPatch } from '../src/codex/app-config.js';
+import { applyAppConfigPatch, captureRestoreState, parseCodexConfig } from '../src/codex/app-config.js';
 import type { CodexAppConfigSpec } from '../src/codex/app-profile.js';
 
 describe('codex app session', () => {
@@ -46,32 +47,29 @@ describe('codex app session', () => {
     };
   }
 
-  it.each(['', 'thread_unload_delay_secs = 604800\n'])('restores %j after a crash, relaunch and concurrent edit', original => {
+  it.each([undefined, 600])('recovers an older overlay with original idle delay %s and leaves it alone on relaunch', delay => {
     const configPath = getCodexConfigPath();
     mkdirSync(join(home, '.codex'));
-    writeFileSync(configPath, original);
-    const catalogPath = join(home, '.relay-ai', 'codex', 'app-models-test.json');
-    function launch(threadUnloadDelaySecs: number) {
-      saveAppRestoreStateBeforePatch();
-      const backupPath = backupConfigToml()!;
-      applyAppConfigPatch({ ...proxySpec(catalogPath), threadUnloadDelaySecs });
-      expect(readFileSync(configPath, 'utf8')).toContain(`thread_unload_delay_secs = ${threadUnloadDelaySecs}\n`);
-      writeAppSessionLock({
-        pid: process.pid, startedAt: new Date().toISOString(), configPath, catalogPaths: [catalogPath],
-        restoreStatePath: getAppRestoreStatePath(), backupPath,
-        patchedConfigSha256: fileSha256(configPath), originalConfigSha256: fileSha256(backupPath),
-      });
-    }
-    launch(1800);
+    const original = 'model = "gpt-5"\n' + (delay === undefined ? '' : `thread_unload_delay_secs = ${delay}\n`);
+    const spec = proxySpec(join(home, '.relay-ai', 'codex', 'app-models-test.json'));
+
+    // An earlier Relay wrote its 48-hour override and crashed without a usable backup.
+    writeAppRestoreState({
+      ...captureRestoreState(original), hadThreadUnloadDelaySecs: delay !== undefined, threadUnloadDelaySecs: delay,
+    });
+    writeFileSync(configPath, 'thread_unload_delay_secs = 172800\n');
+    applyAppConfigPatch(spec, configPath);
     expect(recoverInterruptedCodexAppSession().recovered).toBe(true);
-    expect(readFileSync(configPath, 'utf8')).toBe(original);
-    launch(60);
-    writeFileSync(configPath, readFileSync(configPath, 'utf8') + 'sandbox_mode = "read-only"\n');
+    expect(parseCodexConfig(readFileSync(configPath, 'utf8'))).toEqual(parseCodexConfig(original));
+
+    saveAppRestoreStateBeforePatch();
+    const patched = applyAppConfigPatch(spec, configPath);
+    expect(parseCodexConfig(patched).thread_unload_delay_secs).toBe(delay);
+    const edited = delay === undefined ? 'thread_unload_delay_secs = 900\n' + patched
+      : patched.replace('thread_unload_delay_secs = 600', 'thread_unload_delay_secs = 900');
+    writeFileSync(configPath, edited);
     expect(restoreCodexAppOverlay().restored).toBe(true);
-    const restored = readFileSync(configPath, 'utf8');
-    expect(restored).toContain('sandbox_mode = "read-only"');
-    if (original) expect(restored).toContain(original);
-    else expect(restored).not.toContain('thread_unload_delay_secs');
+    expect(readFileSync(configPath, 'utf8')).toContain('thread_unload_delay_secs = 900');
   });
 
   it('a second launch over an unrestored session keeps the original config as the restore target', () => {

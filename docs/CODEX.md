@@ -179,8 +179,6 @@ Linux desktop launches also restart an existing ChatGPT process when necessary s
 | Flag | Purpose |
 |------|---------|
 | *(none)* | Interactive launch + open app |
-| `--thread-unload-delay-secs N` | Use exactly N seconds for this launch or preview |
-| `--set-thread-unload-delay-secs N` | Save N seconds for future launches and exit without starting ChatGPT. Use `default` to clear the preference. |
 | `--restore` | Restore `config.toml` and remove relay-ai app files |
 | `--config` | **Preview only** — print TOML that would be written; no disk writes, no app, no proxy |
 | `--help` | Help text |
@@ -212,34 +210,19 @@ model = "claude-sonnet-4-6"
 model_provider = "openai"
 openai_base_url = "http://127.0.0.1:<random-port>/v1"
 model_catalog_json = "/Users/you/.relay-ai/codex/app-models-anthropic.json"
-thread_unload_delay_secs = 172800
 ```
 
 The model catalog supplies each model's context window. Relay leaves your own `model_context_window` and `model_auto_compact_token_limit` settings alone.
 
 #### Switching between the phone and desktop
 
-**“This is open in another app. Close it there to continue here”** means another Codex process may still hold the thread's writer lock. The desktop app and the phone's remote-control daemon use separate app servers. Both read the same configuration. Even after a task finishes, its server keeps the lock while the thread is loaded. The idle timer starts after the last client leaves the thread. Switch away on the first device before waiting.
+Launch normally with `relay-ai codex-app`. Relay leaves `thread_unload_delay_secs` alone. Codex uses your own value if you set one, or its default of 30 minutes after the last client leaves a thread.
 
-For easier handoff, save a 30-minute delay. This command updates Relay's preference and exits without launching ChatGPT or editing Codex's configuration.
+**“This is open in another app. Close it there to continue here”** means another app server may still hold the thread's writer lock. The desktop app and the phone's remote-control daemon run separate servers. A task can finish while its thread stays loaded. Switching away may also leave the desktop subscribed for a while, so handoff can take longer than 30 minutes.
 
-```bash
-relay-ai codex-app --set-thread-unload-delay-secs 1800
-```
+Earlier Relay versions raised the delay to 48 hours to avoid a “thread not found” error on desktop. In isolated tests, the Mac client (26.1218.51550) reopened an unloaded thread before sending. Relay still restores the original setting when recovering an interrupted session from an older version. Threads already loaded by a running server keep their previous delay.
 
-Relay applies it on your next desktop launch. A running app server reads the new delay for threads it loads after the change. Already-loaded threads keep their previous delay, even if you leave them after the change. Saving a preference does not unlock them immediately.
-
-| Goal | Command |
-|---|---|
-| Try five minutes for one launch | `relay-ai codex-app --thread-unload-delay-secs 300` |
-| Check the next launch's delay | `relay-ai codex-app --config` |
-| Clear the saved preference | `relay-ai codex-app --set-thread-unload-delay-secs default` |
-
-Use positive whole seconds. The launch flag takes priority over the saved preference (`codexAppThreadUnloadDelaySecs`). Either sets `thread_unload_delay_secs` exactly, even if your TOML value is longer. Without either, Relay uses 48 hours (`172800`) or your existing value if longer. Codex's own default is 30 minutes. Normal shutdown and interrupted-session recovery restore the original key or remove it if it was absent.
-
-**Shorter delays make switching devices easier, but desktop may show “thread not found” on idle threads.** The app can still think an unloaded thread is open. If that happens, let active work finish and restart the desktop app. Your conversation stays on disk.
-
-If the phone daemon is holding a thread you need now, `codex app-server daemon stop` releases its locks. **This interrupts phone-started tasks.** Wait for those tasks to finish first. It cannot release a lock held by the desktop app. Never delete lock files. See [troubleshooting](TROUBLESHOOTING.md#codex-says-this-is-open-in-another-app).
+If the phone daemon holds the lock, **wait for phone-started tasks to finish first.** Running `codex app-server daemon stop` interrupts those tasks and releases only the daemon's locks. Never delete lock files. See [troubleshooting](TROUBLESHOOTING.md#codex-says-this-is-open-in-another-app).
 
 The app deliberately keeps `model_provider = "openai"` and redirects the built-in provider with `openai_base_url`. Codex records the provider on every local thread and filters its history by provider; using a separate custom provider would hide existing OpenAI/ChatGPT threads while a relay-ai session is active. No conversations are deleted.
 

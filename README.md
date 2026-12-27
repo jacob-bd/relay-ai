@@ -568,7 +568,7 @@ Unattended launches must be fully specified: `relay-ai codex-app --provider <id>
 
 Patches `~/.codex/config.toml` with backup; **Ctrl+C** in the relay-ai terminal asks whether to close ChatGPT Desktop and restore your config (choose "No, keep session running" to decline and keep going). On Windows, Relay escalates to a guarded force-quit if ChatGPT remains in the tray/background before restoring the config. The app keeps Codex's built-in `openai` provider active so existing conversation history remains visible, and routes the selected model through a foreground local proxy. Use `relay-ai codex-app --config` to preview the configuration and `relay-ai codex-app --restore` for recovery.
 
-Relay keeps idle threads loaded for at least 48 hours by default to avoid the desktop app's `thread not found` error. This can block the other device when you switch between phone and desktop. Run `relay-ai codex-app --set-thread-unload-delay-secs 1800` to save a 30-minute delay for future launches. See [switching between phone and desktop](docs/CODEX.md#switching-between-the-phone-and-desktop) for the tradeoff and one-launch override.
+Codex controls when idle conversations unload. Relay preserves any delay you set in Codex. If you see “This is open in another app,” see [switching between phone and desktop](docs/CODEX.md#switching-between-the-phone-and-desktop).
 
 On Linux, Relay supports the packaged ChatGPT desktop app at `/usr/bin/chatgpt` or `/usr/lib/chatgpt/ChatGPT`. When launched from an X11/RDP terminal, Relay uses that terminal's window identity to resolve the active display, so the app opens in the current graphical session even when the inherited `DISPLAY` value is stale. Keep the Relay terminal open while using the app; it owns the local proxy.
 

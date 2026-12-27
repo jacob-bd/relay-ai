@@ -52,7 +52,6 @@ import { runCodexCommand, codexHelpText } from './codex.js';
 import { runGeminiCommand, geminiHelpText } from './gemini.js';
 import { runAgyCommand, runAntigravityAppCommand, runAntigravityIdeCommand } from './antigravity.js';
 import { runCodexAppCommand, codexAppHelpText } from './codex-app.js';
-import { isThreadUnloadDelaySecs } from './codex/thread-unload.js';
 import { runClaudeAppCommand, claudeAppHelpText } from './claude-app.js';
 import { prepareClaudeTraceLog, prepareProviderTraceLog, printTraceLog } from './trace-log.js';
 import { ANTIGRAVITY_BASE_URLS } from './oauth/antigravity-oauth.js';
@@ -114,7 +113,7 @@ function tryConsumeRelayLaunchFlag(
   return { next };
 }
 
-function consumeOptionValue(
+function consumeServerOptionValue(
   arg: string,
   rest: string[],
   index: number,
@@ -202,7 +201,7 @@ export function parseArgs(args: string[]): ParsedArgs {
       else if (arg === '--mask-gateway-ids') parsed.serverMaskGatewayIds = true;
       else if (arg === '--no-mask-gateway-ids') parsed.serverMaskGatewayIds = false;
       else if (arg === '--listen' || arg.startsWith('--listen=')) {
-        const consumed = consumeOptionValue(arg, rest, i, '--listen', parsed);
+        const consumed = consumeServerOptionValue(arg, rest, i, '--listen', parsed);
         if (!consumed) return parsed;
         if (consumed.value !== 'local' && consumed.value !== 'network') {
           parsed.error = '--listen must be "local" or "network"';
@@ -212,14 +211,14 @@ export function parseArgs(args: string[]): ParsedArgs {
         i = consumed.next;
       }
       else if (arg === '--providers' || arg.startsWith('--providers=')) {
-        const consumed = consumeOptionValue(arg, rest, i, '--providers', parsed);
+        const consumed = consumeServerOptionValue(arg, rest, i, '--providers', parsed);
         if (!consumed) return parsed;
         applyServerProvidersOption(consumed.value, parsed);
         if (parsed.error) return parsed;
         i = consumed.next;
       }
       else if (arg === '--password' || arg.startsWith('--password=')) {
-        const consumed = consumeOptionValue(arg, rest, i, '--password', parsed);
+        const consumed = consumeServerOptionValue(arg, rest, i, '--password', parsed);
         if (!consumed) return parsed;
         parsed.serverPassword = consumed.value;
         i = consumed.next;
@@ -295,29 +294,6 @@ export function parseArgs(args: string[]): ParsedArgs {
       if (arg === '--vertex') { parsed.vertex = true; continue; }
       if (arg === '--yes' || arg === '-y') { parsed.assumeYes = true; continue; }
       if (arg === '--codex-usage-unlock') { parsed.codexUsageUnlock = true; continue; }
-      const flag = arg.split('=', 1)[0]!;
-      if (flag === '--thread-unload-delay-secs' || flag === '--set-thread-unload-delay-secs') {
-        const consumed = consumeOptionValue(arg, rest, i, flag, parsed);
-        if (!consumed) return parsed;
-        const save = flag === '--set-thread-unload-delay-secs';
-        if (save && (i !== 0 || consumed.next !== rest.length - 1)) {
-          parsed.error = `Use ${flag} by itself to update the saved delay without launching ChatGPT.`;
-          return parsed;
-        }
-        if (save && consumed.value === 'default') {
-          parsed.setCodexAppThreadUnloadDelaySecs = 'default';
-          return parsed;
-        }
-        const seconds = Number(consumed.value);
-        if (!/^\d+$/.test(consumed.value) || !isThreadUnloadDelaySecs(seconds)) {
-          parsed.error = `${flag} requires a positive whole number of seconds (for example, 1800).`;
-          return parsed;
-        }
-        if (save) parsed.setCodexAppThreadUnloadDelaySecs = seconds;
-        else parsed.codexAppThreadUnloadDelaySecs = seconds;
-        i = consumed.next;
-        continue;
-      }
       if (arg === '--with-native') {
         if (parsed.codexLaunchMode === 'relay-only') parsed.error = '--with-native and --relay-only cannot be used together';
         parsed.codexLaunchMode = 'mixed';
@@ -339,9 +315,6 @@ export function parseArgs(args: string[]): ParsedArgs {
         continue;
       }
       parsed.claudeArgs.push(arg);
-    }
-    if (parsed.codexAppThreadUnloadDelaySecs !== undefined && parsed.claudeArgs.includes('--restore')) {
-      parsed.error = '--thread-unload-delay-secs cannot be used with --restore.';
     }
     return parsed;
   }
@@ -2129,12 +2102,7 @@ Options:
     if (parsed.codexUsageUnlock) {
       console.error(pc.yellow('--codex-usage-unlock is no longer needed and is ignored. On macOS, Windows and Linux, Native + Relay (--with-native) keeps Relay models usable automatically when your ChatGPT plan runs out.'));
     }
-    return runCodexAppCommand(parsed.claudeArgs, {
-      vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel,
-      codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool,
-      threadUnloadDelaySecs: parsed.codexAppThreadUnloadDelaySecs,
-      setThreadUnloadDelaySecs: parsed.setCodexAppThreadUnloadDelaySecs,
-    });
+    return runCodexAppCommand(parsed.claudeArgs, { vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel, codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool });
   }
 
   if (parsed.command === 'claude-app') {
@@ -2252,7 +2220,6 @@ const TOOL_LAUNCH_COMMANDS = new Set<ParsedArgs['command']>([
 /** A real tool launch (not help, version or `--restore`) gets the Relay UI running beside it. */
 export function isToolLaunch(parsed: ParsedArgs): boolean {
   return TOOL_LAUNCH_COMMANDS.has(parsed.command)
-    && parsed.setCodexAppThreadUnloadDelaySecs === undefined
     && !parsed.showHelp
     && !parsed.showVersion
     && !parsed.claudeArgs.includes('--restore')
@@ -2264,7 +2231,6 @@ export function isToolLaunch(parsed: ParsedArgs): boolean {
  * alive during Node shutdown. */
 export function shouldRefreshModelsDev(parsed: ParsedArgs): boolean {
   return !parsed.showVersion
-    && parsed.setCodexAppThreadUnloadDelaySecs === undefined
     && !parsed.showAi
     && !parsed.showHelp
     && !parsed.claudeArgs.includes('--restore');

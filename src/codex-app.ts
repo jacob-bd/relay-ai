@@ -29,10 +29,7 @@ import {
 import { buildCodexAppProviderCatalogRoutes } from './codex/app-provider-routes.js';
 import { applyAppConfigPatch, previewAppConfigToml } from './codex/app-config.js';
 import { verifyCodexAppReadiness } from './codex/app-readiness.js';
-import {
-  CODEX_APP_THREAD_UNLOAD_DELAY_SECS, PREVIEW_PROXY_PORT, type CodexAppConfigSpec,
-} from './codex/app-profile.js';
-import { INVALID_THREAD_UNLOAD_DELAY, isThreadUnloadDelaySecs } from './codex/thread-unload.js';
+import { PREVIEW_PROXY_PORT, type CodexAppConfigSpec } from './codex/app-profile.js';
 import type { LocalProvider, LocalProviderModel } from './types.js';
 import {
   backupConfigToml,
@@ -251,12 +248,6 @@ ${pc.bold('Options:')}
   --with-native Load native Codex models beside Relay models for this launch. On macOS, Windows
                and Linux, keep Send available for Relay models if your ChatGPT plan runs out (see docs/CODEX.md)
   --relay-only Keep the current Relay-only launch behavior
-  --thread-unload-delay-secs <seconds>
-               Override the idle delay for this launch. Use a positive whole number.
-  --set-thread-unload-delay-secs <seconds|default>
-               Save the delay or clear it with default, then exit without launching.
-               Without an override Relay keeps at least 48 hours. Shorter delays make
-               switching devices easier but desktop may show "thread not found" on idle threads.
   --pool       Launch the shared free-model pool (requires relay-ai pool verify)
   --yes, -y     Approve a fully specified launch and skip restart prompts
   --restore    Restore Codex config after an interrupted app session
@@ -269,6 +260,7 @@ ${pc.bold('Description:')}
   Picks a provider and model from ~/.relay-ai/providers.json, patches ~/.codex/config.toml
   (with backup + restore on Ctrl+C), starts a local Responses proxy, and opens the
   ChatGPT desktop app in Codex mode. Keep this terminal open while using Codex.
+  Codex controls when idle threads unload. Relay leaves your delay setting alone.
 
 ${pc.bold('Platforms:')}
   macOS, Windows, and Linux (ChatGPT desktop app preview).
@@ -313,7 +305,7 @@ function vertexEntryToLocalModel(entry: VertexModelEntry): import('./types.js').
   };
 }
 
-async function runCodexAppVertexLaunch(configOnly: boolean, trace: boolean, threadUnloadDelaySecs?: number): Promise<number> {
+async function runCodexAppVertexLaunch(configOnly: boolean, trace = false): Promise<number> {
   if (!hasApplicationDefaultCredentials()) {
     p.log.error('Google Application Default Credentials not found.');
     p.log.info('Run: gcloud auth application-default login');
@@ -367,7 +359,6 @@ async function runCodexAppVertexLaunch(configOnly: boolean, trace: boolean, thre
     console.log(`  ${pc.bold('Location:')} ${config.location}`);
     console.log(`  ${pc.bold('Model:')}    ${selectedEntry.display_name}`);
     console.log(`  ${pc.bold('Catalog:')} ${vertexModels.length} model${vertexModels.length !== 1 ? 's' : ''} available`);
-    console.log(previewAppConfigToml({ route, proxyPort: PREVIEW_PROXY_PORT, catalogPath, threadUnloadDelaySecs }));
     console.log('');
     console.log(`  ${pc.bold('Catalog file:')}`);
     console.log(`    ${pc.dim(shortenPath(catalogPath))}`);
@@ -421,7 +412,6 @@ async function runCodexAppVertexLaunch(configOnly: boolean, trace: boolean, thre
       route,
       proxyPort,
       catalogPath,
-      threadUnloadDelaySecs,
     };
 
     saveAppRestoreStateBeforePatch();
@@ -491,34 +481,9 @@ async function runCodexAppVertexLaunch(configOnly: boolean, trace: boolean, thre
   }
 }
 
-function warnShortThreadDelay(seconds: number | undefined): void {
-  if (seconds !== undefined && seconds < CODEX_APP_THREAD_UNLOAD_DELAY_SECS) {
-    console.warn(pc.yellow('Shorter delays make switching devices easier, but desktop may show "thread not found" on idle threads.'));
-  }
-}
-
-export async function runCodexAppCommand(args: string[], opts: {
-  vertex?: boolean;
-  launchProvider?: string;
-  launchModel?: string;
-  codexLaunchMode?: 'mixed' | 'relay-only';
-  assumeYes?: boolean;
-  pool?: boolean;
-  threadUnloadDelaySecs?: number;
-  setThreadUnloadDelaySecs?: number | 'default';
-} = {}): Promise<number> {
+export async function runCodexAppCommand(args: string[], opts: { vertex?: boolean; launchProvider?: string; launchModel?: string; codexLaunchMode?: 'mixed' | 'relay-only'; assumeYes?: boolean; pool?: boolean } = {}): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) {
     console.log(codexAppHelpText());
-    return 0;
-  }
-
-  if (opts.setThreadUnloadDelaySecs !== undefined) {
-    const delay = opts.setThreadUnloadDelaySecs === 'default' ? undefined : opts.setThreadUnloadDelaySecs;
-    savePreferences({ codexAppThreadUnloadDelaySecs: delay });
-    console.log(delay === undefined
-      ? 'Cleared the saved Codex App delay. Future launches will keep at least 48 hours.'
-      : `Saved a ${delay}-second idle delay for future Codex App launches.`);
-    warnShortThreadDelay(delay);
     return 0;
   }
 
@@ -552,13 +517,6 @@ export async function runCodexAppCommand(args: string[], opts: {
     return 1;
   }
 
-  const prefs = loadPreferences();
-  const threadUnloadDelaySecs = opts.threadUnloadDelaySecs ?? prefs.codexAppThreadUnloadDelaySecs;
-  if (threadUnloadDelaySecs !== undefined && !isThreadUnloadDelaySecs(threadUnloadDelaySecs)) {
-    console.error(pc.red(`${INVALID_THREAD_UNLOAD_DELAY} Reset with relay-ai codex-app --set-thread-unload-delay-secs default.`));
-    return 1;
-  }
-  warnShortThreadDelay(threadUnloadDelaySecs);
   const interrupted = recoverInterruptedCodexAppSession();
   const trace = args.includes('--trace');
   const debugLogPath = getCodexProxyDebugLogPath();
@@ -588,7 +546,7 @@ export async function runCodexAppCommand(args: string[], opts: {
   }
 
   if (legacyVertex) {
-    return runCodexAppVertexLaunch(configOnly, trace, threadUnloadDelaySecs);
+    return runCodexAppVertexLaunch(configOnly, trace);
   }
 
   const catalogSpinner = p.spinner();
@@ -612,6 +570,7 @@ export async function runCodexAppCommand(args: string[], opts: {
     return 0;
   }
 
+  const prefs = loadPreferences();
   const explicitPool = opts.pool === true
     || (launchProvider === 'relay-free-pool' && opts.launchModel === 'relay-free-pool');
   const additivePool = additivePoolPreferences(prefs, { force: explicitPool });
@@ -897,7 +856,7 @@ export async function runCodexAppCommand(args: string[], opts: {
       contextWindow: poolStart ? poolStart.context_window : selectedModel.contextWindow,
     } : appRoute;
 
-    const specBase = { route: activeRoute, catalogPath, threadUnloadDelaySecs };
+    const specBase = { route: activeRoute, catalogPath };
 
     if (configOnly) {
       const home = process.env['HOME'] ?? '';
@@ -1042,8 +1001,9 @@ export async function runCodexAppCommand(args: string[], opts: {
     writeOverlayFile(catalogPath, serializeCatalog(catalogFile));
 
     const spec: CodexAppConfigSpec = {
-      ...specBase,
+      route: activeRoute,
       proxyPort,
+      catalogPath,
       ...(mixedPlan?.multiAgentV2Enabled ? { multiAgentV2Enabled: true } : {}),
       ...(mixedPlan ? { proxyBaseUrl: `${mixedProxyBaseUrl(proxyPort, mixedPlan.capability)}/v1` } : {}),
     };

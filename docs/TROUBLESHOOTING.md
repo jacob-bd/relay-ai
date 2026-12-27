@@ -6,13 +6,13 @@ Common issues with Codex and Claude Code. For Claude Desktop gateway setup, see 
 
 ## Codex says “This is open in another app”
 
-The desktop app and the phone's remote-control daemon can each hold the only writer lock on a thread. A completed task can still have a loaded thread. The other device then shows “This is open in another app. Close it there to continue here”.
+The desktop app and the phone's remote-control daemon use separate Codex servers. Only one can write to a thread at a time. Either server can keep a completed conversation loaded and block the other device.
 
-1. Finish the task and switch away from the conversation on the device that last used it. The delay begins when the last subscriber leaves.
-2. If the phone daemon holds the lock and you cannot wait, **check for active phone tasks first. Running `codex app-server daemon stop` interrupts phone-started tasks.** It frees only the daemon's locks. If the desktop holds the lock, wait for it to unload or quit the desktop app after work finishes. Leave the lock files alone.
-3. For future sessions, run `relay-ai codex-app --set-thread-unload-delay-secs 1800` to save 30 minutes. Relay writes the delay on the next launch. Running servers use the new value for newly loaded threads. Existing ones keep the old value.
+1. Finish the task and switch away from the conversation on the first device. Codex normally waits 30 minutes after the last client unsubscribes. The Mac desktop app can stay subscribed to an inactive thread for up to three hours before that timer starts.
+2. If the phone daemon holds the lock and you cannot wait, **let all phone-started tasks finish first. Running `codex app-server daemon stop` interrupts them.** If the desktop holds the lock, wait for it to unload or quit the app after active work finishes. Leave the lock files alone.
+3. Launch Relay normally. It [leaves your Codex idle delay alone](CODEX.md#switching-between-the-phone-and-desktop). A thread loaded during an older Relay session can still have the old 48-hour delay.
 
-Shorter delays ease switching devices, but desktop may show “thread not found” when you return to an idle thread. Restarting the desktop app after active work finishes lets you reopen it. Use `relay-ai codex-app --set-thread-unload-delay-secs default` to restore the [48-hour minimum](CODEX.md#switching-between-the-phone-and-desktop).
+If an older desktop app reports “thread not found” when you return to an idle conversation, let active work finish, restart the app and reopen the conversation from history.
 
 ## “Not logged in · Please run /login” after picking a model
 
