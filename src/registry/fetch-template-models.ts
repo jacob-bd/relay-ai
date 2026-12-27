@@ -8,7 +8,7 @@ import type { CachedModel } from './types.js';
 import { makeTraceLogger, getProviderDebugLogPath } from '../trace-log.js';
 import { wireApiKey } from '../no-key-sentinel.js';
 import { mergeHeaders } from '../opencode-session.js';
-import { classifyFreeStatus, isFreeStatus } from '../free-models.js';
+import { classifyFreeStatus, isFreeStatus, isPaidCost } from '../free-models.js';
 import { clampModelTimeoutMs, endpointModelTimeoutMs } from './endpoint-timeout.js';
 import { isUntrustedCertificateError, untrustedCertificateMessage, UNTRUSTED_CERTIFICATE_CODE } from '../tls-trust.js';
 
@@ -72,7 +72,8 @@ function perMillion(value: number | undefined): number | undefined {
   return Number((value * 1_000_000).toPrecision(12));
 }
 
-function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedModel['cost'] | undefined {
+// null means malformed, distinct from a provider that doesn't publish a price.
+function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedModel['cost'] | null {
   if (!pricing) return undefined;
 
   // Try all aliases in provider order. An omitted side can default to zero,
@@ -91,20 +92,18 @@ function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedMod
     [pricing.completion, pricing.output, pricing.output_cost_per_token, pricing.outputCostPerToken],
     [pricing.output_per_1m_tokens, pricing.output_per_million, pricing.outputPer1MTokens],
   );
-  if (input === null || output === null || (input === undefined && output === undefined)) return undefined;
-
+  const cacheRead = price([pricing.input_cache_read, pricing.cache_read], [pricing.cache_read_input_per_million]);
+  const cacheWrite = price([pricing.input_cache_write, pricing.cache_write], [pricing.cache_write_input_per_million]);
   const cost: CachedModel['cost'] = {
     input: input ?? 0,
     output: output ?? 0,
+    ...(cacheRead != null ? { cache_read: cacheRead } : {}),
+    ...(cacheWrite != null ? { cache_write: cacheWrite } : {}),
   };
-
-  const cacheRead = perMillion(toNumber(pricing.input_cache_read) ?? toNumber(pricing.cache_read))
-    ?? toNumber(pricing.cache_read_input_per_million);
-  const cacheWrite = perMillion(toNumber(pricing.input_cache_write) ?? toNumber(pricing.cache_write))
-    ?? toNumber(pricing.cache_write_input_per_million);
-  if (cacheRead !== undefined) cost.cache_read = cacheRead;
-  if (cacheWrite !== undefined) cost.cache_write = cacheWrite;
-
+  // A single positive rate proves billing even when a sibling field is corrupt.
+  if (isPaidCost(cost)) return cost;
+  if ([input, output, cacheRead, cacheWrite].includes(null)) return null;
+  if (input === undefined && output === undefined) return undefined;
   return cost;
 }
 
@@ -172,9 +171,10 @@ function parseModelList(body: OpenAiModelListResponse, npm: string): CachedModel
 
     const { id, upstreamModelId } = normalizeGoogleModelId(rawId, npm);
     const family = id.replace(/^@[a-z0-9_-]+\//i, '').split(/[-/:]/)[0] ?? id;
-    const cost = costFromProps ?? parseNativePricing(row.pricing);
+    const parsedCost = costFromProps ?? parseNativePricing(row.pricing);
+    const cost = parsedCost ?? undefined;
     const freeStatus = classifyFreeStatus({
-      model: { cost, isFree: row.isFree },
+      model: { cost, isFree: isFreeFromProps ?? (parsedCost !== null && row.isFree) },
       // Cloudflare standard models carry a list price but are covered by the free
       // daily Neuron allowance, so free access is a provider rule, not a price.
       freeAccess: isFreeFromProps === true,

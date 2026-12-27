@@ -199,6 +199,22 @@ describe('fetchTemplateModels', () => {
     expect(models[2]?.cost).toEqual({ input: 5, output: 0 });
   });
 
+  it('does not trust a free flag over partial paid prices or corrupt cache prices', async () => {
+    const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'input', isFree: true, pricing: { prompt: '0.000003', completion: 'bad' } },
+      { id: 'output', isFree: true, pricing: { prompt: 'bad', completion: '0.000004' } },
+      { id: 'read', pricing: { prompt: 0, completion: 0, input_cache_read: -1 } },
+      { id: 'write', isFree: true, pricing: { prompt: 0, completion: 0, cache_write: 'bad' } },
+      { id: 'invalid', isFree: true, pricing: { prompt: 'bad' } },
+      { id: 'flag', isFree: true },
+    ] }));
+    const { models } = await fetchTemplateModels(openrouter, 'fake');
+    expect(models.map(m => m.freeStatus)).toEqual(['paid', 'paid', 'unknown', 'unknown', 'unknown', 'verified_free']);
+    expect(models[0]?.cost?.input).toBe(3);
+    expect(models[1]?.cost?.output).toBe(4);
+  });
+
   it('keeps neighboring paid models when malformed entries occur in a model list', async () => {
     const groq = PROVIDER_TEMPLATES.find(t => t.id === 'groq')!;
     vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
