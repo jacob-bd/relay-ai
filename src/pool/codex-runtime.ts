@@ -56,10 +56,11 @@ export class CodexPoolRuntime {
     markProduced();
     const route = served();
     if (!route) throw new Error('Pool response missing route or history');
-    const response = body.stream === true
-      ? writeCompactionSse(text.trim(), FREE_POOL_MODEL_ID, write)
-      : buildCompactionResponseBody(text.trim(), FREE_POOL_MODEL_ID);
-    this.history.remember(String(response.id), conversation, { ...body, input: [] }, response.output as Record<string, unknown>[], route.identity);
+    const remember = (response: Record<string, unknown>) =>
+      this.history.remember(String(response.id), conversation, { ...body, input: [] }, response.output as Record<string, unknown>[], route.identity);
+    if (body.stream === true) return writeCompactionSse(text.trim(), FREE_POOL_MODEL_ID, write, remember);
+    const response = buildCompactionResponseBody(text.trim(), FREE_POOL_MODEL_ID);
+    remember(response);
     return response;
   }
 

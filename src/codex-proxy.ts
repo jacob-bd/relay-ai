@@ -742,6 +742,22 @@ export function createOverflowGate(write: (chunk: string) => void, armed: boolea
   };
 }
 
+/** A replay may supply an earlier response id. Fail the response the client actually saw. */
+function poolResponseWriter(write: (chunk: string) => void) {
+  let id: string | undefined;
+  const gate = createOverflowGate(chunk => {
+    if (chunk.startsWith('event: response.created\n')) {
+      const data = chunk.split('\n').find(line => line.startsWith('data: '));
+      if (data) id = JSON.parse(data.slice(6)).response?.id;
+    }
+    write(chunk);
+  }, false);
+  return {
+    write: gate.write,
+    fail: () => writeResponsesErrorStream(FREE_POOL_MODEL_ID, 'Free pool request failed', gate.write, 503, id),
+  };
+}
+
 async function prepareExternalCodexBody(
   body: Record<string, unknown>,
   context: {
@@ -1057,21 +1073,23 @@ export async function startCodexProxy(
           const keepalive = body.stream === true
             ? startPoolSseKeepalive(res, { frame: GENERIC_SSE_KEEPALIVE })
             : undefined;
+          const writer = poolResponseWriter(chunk => {
+            keepalive?.stop();
+            if (res.destroyed) throw new Error('Client disconnected');
+            if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+            res.write(chunk);
+          });
           try {
-            const response = await opts.pool.respond(req.headers, body, abort.signal, chunk => {
-              keepalive?.stop();
-              if (res.destroyed) throw new Error('Client disconnected');
-              if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-              res.write(chunk);
-            });
+            const response = await opts.pool.respond(req.headers, body, abort.signal, writer.write);
             keepalive?.stop();
             if (body.stream) res.end();
             else sendJson(res, 200, response);
           } catch (poolError) {
             keepalive?.stop();
             if (debug) log(`pool request failed: ${poolErrorDetail(poolError) ?? (poolError instanceof Error ? poolError.message : 'unknown')}`);
+            if (res.destroyed || res.writableEnded) return;
             if (!res.headersSent) sendJson(res, 503, { error: { message: 'Free pool could not complete this request safely', type: 'api_error' } });
-            else if (!res.writableEnded) { writeResponsesErrorStream(modelId, 'Free pool request failed', chunk => res.write(chunk), 503); res.end(); }
+            else { writer.fail(); res.end(); }
           } finally {
             keepalive?.stop();
           }
@@ -1748,11 +1766,12 @@ export async function startCodexProxy(
               socket.write(wsPingFrame());
               return true;
             });
+            const writer = poolResponseWriter(chunk => {
+              wsKeepalive.stop();
+              sendWsEvent(chunk);
+            });
             try {
-              const response = await opts.pool.respond(req.headers, body, socketAbort.signal, chunk => {
-                wsKeepalive.stop();
-                sendWsEvent(chunk);
-              });
+              const response = await opts.pool.respond(req.headers, body, socketAbort.signal, writer.write);
               wsKeepalive.stop();
               if (body.stream !== true && !socketClosing && !socket.destroyed) {
                 sendWsEvent('event: response.completed\ndata: ' + JSON.stringify({ type: 'response.completed', response }) + '\n\n');
@@ -1761,7 +1780,7 @@ export async function startCodexProxy(
               wsKeepalive.stop();
               if (debug) log('WS pool error: ' + (err instanceof Error ? err.message : String(err)));
               if (!socketClosing && !socket.destroyed) {
-                writeResponsesErrorStream(modelId, 'Free pool request failed', sendWsEvent, 503);
+                writer.fail();
               }
             } finally {
               wsKeepalive.stop();

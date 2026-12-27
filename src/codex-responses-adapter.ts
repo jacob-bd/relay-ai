@@ -1851,7 +1851,7 @@ export async function collectSummaryText(model: LanguageModel, params: CodexSdkC
 }
 
 /** The full non-streaming Responses body for a v2 compaction turn: exactly one compaction item. */
-export function buildCompactionResponseBody(summary: string, modelId: string): Record<string, unknown> {
+export function buildCompactionResponseBody(summary: string, modelId: string) {
   return {
     id: newResponseId(),
     object: 'response',
@@ -1863,18 +1863,20 @@ export function buildCompactionResponseBody(summary: string, modelId: string): R
 }
 
 /** Emit the SSE form of a v2 compaction turn (created → output_item added/done → completed). */
-export function writeCompactionSse(summary: string, modelId: string, write: WriteFn): Record<string, unknown> {
+export function writeCompactionSse(
+  summary: string, modelId: string, write: WriteFn,
+  beforeWrite?: (response: Record<string, unknown>) => void,
+): Record<string, unknown> {
   const emit = (type: string, data: unknown) => write(sseChunk(type, data));
-  const responseId = newResponseId();
-  const createdAt = Math.floor(Date.now() / 1000);
-  const item = makeCompactionItem(summary);
+  const completed = buildCompactionResponseBody(summary, modelId);
+  beforeWrite?.(completed);
+  const [item] = completed.output;
   emit('response.created', {
     type: 'response.created',
-    response: { id: responseId, object: 'response', model: modelId, created_at: createdAt, status: 'in_progress', output: [] },
+    response: { ...completed, status: 'in_progress', output: [] },
   });
   emit('response.output_item.added', { type: 'response.output_item.added', output_index: 0, item });
   emit('response.output_item.done', { type: 'response.output_item.done', output_index: 0, item });
-  const completed = { id: responseId, object: 'response', model: modelId, created_at: createdAt, status: 'completed', output: [item] };
   emit('response.completed', { type: 'response.completed', response: completed });
   return completed;
 }

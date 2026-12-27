@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
+import { once } from 'node:events';
 import { startCodexProxy } from '../src/codex-proxy.js';
 import { CodexPoolRuntime, FREE_POOL_MODEL_ID, type CodexPoolRoute } from '../src/pool/codex-runtime.js';
 const member = { providerId: 'account', modelId: 'm' };
@@ -13,6 +14,45 @@ const route: CodexPoolRoute = {
   })(); },
 };
 describe('Codex proxy pool integration', () => {
+  it.each(['http', 'ws'])('fails the original %s pool response when a member drops mid-answer', async protocol => {
+    const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, async () => [{
+      ...route,
+      async open() { return (async function* () {
+        yield { type: 'text-delta', id: 't', text: 'partial' };
+        throw new Error('upstream failed');
+      })(); },
+    }]);
+    const proxy = await startCodexProxy([], { requireAuth: false, pool: runtime });
+    const url = protocol + '://127.0.0.1:' + proxy.port + '/v1/responses';
+    const body = JSON.stringify({
+      model: FREE_POOL_MODEL_ID, input: 'hi', stream: true,
+      client_metadata: { session_id: 's', thread_id: 'thread', turn_id: '1' },
+    });
+    const events: Array<{ type: string; response?: { id: string } }> = [];
+    let client: WebSocket | undefined;
+    try {
+      if (protocol === 'ws') {
+        client = new WebSocket(url);
+        client.on('message', data => {
+          const event = JSON.parse(data.toString());
+          events.push(event);
+          if (event.type === 'response.failed') client!.close();
+        });
+        await once(client, 'open');
+        client.send(body);
+        await once(client, 'close', { signal: AbortSignal.timeout(3000) });
+      } else {
+        const response = await fetch(url, { method: 'POST', body, signal: AbortSignal.timeout(3000) });
+        for (const line of (await response.text()).split('\n')) {
+          if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)));
+        }
+      }
+      expect(events[0]?.type).toBe('response.created');
+      expect(events.some(e => e.type === 'response.output_text.delta')).toBe(true);
+      expect(events.at(-1)?.type).toBe('response.failed');
+      expect(events.at(-1)?.response?.id).toBe(events[0]?.response?.id);
+    } finally { client?.terminate(); proxy.close(); }
+  });
   it('serves explicit authenticated pool HTTP requests through production runtime', async () => {
     const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, async () => [route]);
     const proxy = await startCodexProxy([], { requireAuth: true, pool: runtime });

@@ -35,6 +35,19 @@ const trigger = { type: 'compaction_trigger' };
 const history = [{ type: 'message', role: 'user', content: 'first question' }, { type: 'message', role: 'assistant', content: 'first answer' }];
 
 describe('Codex pool remote compaction', () => {
+  it('publishes no summary when continuation storage fails and blocks a repeat spend', async () => {
+    const prepare = vi.fn(async () => [route('the summary')]);
+    const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, prepare);
+    const request = {
+      model: FREE_POOL_MODEL_ID, stream: true, input: [...history, trigger],
+      instructions: 'x'.repeat(4 * 1024 * 1024),
+    };
+    const write = vi.fn();
+    await expect(runtime.respond(headers('a'), request, signal(), write)).rejects.toThrow('continuation-history-too-large');
+    await expect(runtime.respond(headers('a'), request, signal(), write)).rejects.toThrow('Pool retry');
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
+  });
   it.each(['length', 'tool-calls'])('never replaces the transcript with a %s summary', async reason => {
     for (const stream of [true, false]) {
       const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, async () => [route('partial', reason)]);
