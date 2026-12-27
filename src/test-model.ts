@@ -1,6 +1,7 @@
 import { openSdkStream } from './stream-only-model.js';
 import { randomUUID } from 'node:crypto';
-import { TEST_MAX_OUTPUT_TOKENS } from './pool/probe.js';
+import { isValidProbeCall, TEST_MAX_OUTPUT_TOKENS } from './pool/probe.js';
+import { streamFinishError } from './proxy-shared.js';
 import { poolFailure } from './pool/errors.js';
 import { tool, jsonSchema } from 'ai';
 import { createRelayModel } from './core/model.js';
@@ -212,8 +213,11 @@ export async function testModel(
     for await (const part of stream) {
       if (part.type === 'error') throw part.error;
       if (part.type === 'text-delta') text += part.text;
-      if (part.type === 'tool-call') toolsPassed = part.toolName === 'relay_pool_probe' && (part.input as { value?: string })?.value === 'ok';
-      if (part.type === 'finish') { finished = part.finishReason !== 'length'; hitLimit = part.finishReason === 'length'; }
+      if (part.type === 'tool-call') toolsPassed = isValidProbeCall(part);
+      if (part.type === 'finish') {
+        hitLimit = part.finishReason === 'length';
+        finished = !hitLimit && !streamFinishError(part.finishReason, part.rawFinishReason);
+      }
     }
     abortSignal.throwIfAborted();
     if (!finished || (!text.trim() && !toolsPassed)) {

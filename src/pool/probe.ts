@@ -5,6 +5,13 @@ import { poolFailure, type PoolFailure } from './errors.js';
 /** Test and pool-verify output budget. Reasoning models spend part of it before answering; 256 failed them. */
 export const TEST_MAX_OUTPUT_TOKENS = 1024;
 
+export function isValidProbeCall(part: {
+  toolName: string; input: unknown; invalid?: boolean; providerExecuted?: boolean;
+}): boolean {
+  return !part.invalid && !part.providerExecuted && part.toolName === 'relay_pool_probe'
+    && (part.input as { value?: string })?.value === 'ok';
+}
+
 export interface PoolProbeResult {
   text: 'passed' | 'failed';
   tools: 'passed' | 'failed';
@@ -35,7 +42,7 @@ export async function probePoolModel(
     let finish = '';
     for await (const part of stream) {
       if (part.type === 'error') throw part.error;
-      if (part.type === 'tool-call') validTool = part.toolName === 'relay_pool_probe' && (part.input as { value?: string })?.value === 'ok';
+      if (part.type === 'tool-call') validTool = isValidProbeCall(part);
       if (part.type === 'finish') finish = part.finishReason;
     }
     if (finish === 'length') return 'truncated' as const;

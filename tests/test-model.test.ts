@@ -4,6 +4,7 @@ vi.mock('../src/core/model.js', () => ({ createRelayModel: mocks.create }));
 vi.mock('ai', async original => ({ ...await original<typeof import('ai')>(), streamText: mocks.stream }));
 vi.mock('../src/registry/io.js', () => ({ loadRegistry: () => ({ providers: [{ id: 'groq-2', enabled: true, api: {}, modelsCache: { models: [{ id: 'test' }] } }] }) }));
 import { probeModel, testModel } from '../src/test-model.js';
+import { probePoolModel } from '../src/pool/probe.js';
 const parts = (...events: any[]) => ({ stream: (async function* () { yield* events; })() });
 beforeEach(() => { vi.clearAllMocks(); mocks.create.mockResolvedValue({}); });
 describe('context probe early stop', () => {
@@ -36,6 +37,25 @@ describe('context probe early stop', () => {
  });
 });
 describe('model reachability test', () => {
+ it.each(['error', 'other'])('rejects partial text with an unconfirmed %s finish', async finishReason => {
+  mocks.stream.mockReturnValue(parts({ type: 'text-delta', text: 'partial' }, { type: 'finish', finishReason }));
+  expect((await testModel('groq-2', 'test')).ok).toBe(false);
+ });
+ it('keeps a confirmed provider-specific finish', async () => {
+  mocks.stream.mockReturnValue(parts({ type: 'text-delta', text: 'OK' },
+   { type: 'finish', finishReason: 'other', rawFinishReason: 'vendor_done' }));
+  expect((await testModel('groq-2', 'test')).ok).toBe(true);
+ });
+ it.each(['invalid', 'providerExecuted'])('does not mark %s tool calls as capability evidence', async flag => {
+  mocks.stream.mockReturnValue(parts({ type: 'tool-call', toolName: 'relay_pool_probe', input: { value: 'ok' }, [flag]: true },
+   { type: 'finish', finishReason: 'tool-calls' }));
+  expect((await testModel('groq-2', 'test')).ok).toBe(false);
+ });
+ it.each(['invalid', 'providerExecuted'])('does not enroll a model on the basis of a %s call', async flag => {
+  mocks.stream.mockReturnValue(parts({ type: 'tool-call', toolName: 'relay_pool_probe', input: { value: 'ok' }, [flag]: true },
+   { type: 'finish', finishReason: 'tool-calls' }));
+  expect(await probePoolModel({} as never, new AbortController().signal)).toMatchObject({ tools: 'failed' });
+ });
  it('uses the exact account/model through the runtime and requires text and completion', async () => {
   mocks.stream.mockReturnValue(parts({ type: 'text-delta', text: 'OK' }, { type: 'finish' }));
   expect(await testModel('groq-2', 'test')).toMatchObject({ ok: true, latencyMs: expect.any(Number), notChat: false });
