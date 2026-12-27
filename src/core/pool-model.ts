@@ -10,7 +10,7 @@ import type {
   LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult, LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
 import type { LanguageModel } from 'ai';
-import { loadPreferences } from '../config.js';
+import { readCorePreferences } from '../config.js';
 import { resolveProviderOAuthProviderData } from '../env.js';
 import { isProviderKind } from '../registry/provider-kind.js';
 import { copilotPlanTier, filterCachedCopilotModels } from '../registry/copilot-models.js';
@@ -65,7 +65,7 @@ export function loadPoolState(
 ): PoolState | undefined {
   let pool: FreePoolPreferences;
   try {
-    pool = parseFreePool(loadPreferences().freePool);
+    pool = parseFreePool(readCorePreferences().freePool);
   } catch {
     return undefined;
   }

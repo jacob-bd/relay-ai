@@ -1,9 +1,10 @@
 // tests/core-catalog.test.ts
 import type { RelayReasoningLevel } from '../src/core/types.js';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { getConfigPath, getLegacyAppHome, getLegacyConfPath } from '../src/paths.js';
 import { listRelayModels } from '../src/core/catalog.js';
 import { isRelayCoreError } from '../src/core/errors.js';
 
@@ -31,17 +32,17 @@ function provider(overrides: Record<string, unknown>) {
 
 describe('listRelayModels', () => {
   let home: string;
-  let prevHome: string | undefined;
 
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'relay-core-catalog-'));
-    prevHome = process.env.RELAY_AI_HOME;
-    process.env.RELAY_AI_HOME = home;
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('APPDATA', home);
+    vi.stubEnv('XDG_CONFIG_HOME', home);
+    vi.stubEnv('RELAY_AI_HOME', home);
   });
 
   afterEach(() => {
-    if (prevHome === undefined) delete process.env.RELAY_AI_HOME;
-    else process.env.RELAY_AI_HOME = prevHome;
+    vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
   });
 
@@ -83,6 +84,21 @@ describe('listRelayModels', () => {
     expect(models[0]!.routeId).toBe('provider-one::shared-model');
     expect(models[0]!.favorite).toBe(true);
     expect(models[1]!.favorite).toBe(false);
+  });
+
+  it.each(['current', 'legacy app', 'legacy conf'])('reads retired favorites from the %s profile without migrating files', profile => {
+    writeRegistry([provider({})]);
+    const path = profile === 'current' ? getConfigPath()
+      : profile === 'legacy app' ? join(getLegacyAppHome(), 'config.json') : getLegacyConfPath();
+    mkdirSync(dirname(path), { recursive: true });
+    const original = JSON.stringify({ antigravityCliFavoriteModels: [{ providerId: 'provider-one', modelId: 'shared-model' }] });
+    writeFileSync(path, original);
+    if (profile === 'legacy app') writeFileSync(join(getLegacyAppHome(), 'vertex-models.json'), '[]');
+    const before = readdirSync(home, { recursive: true }).sort();
+
+    expect(listRelayModels()[0]?.favorite).toBe(true);
+    expect(readdirSync(home, { recursive: true }).sort()).toEqual(before);
+    expect(readFileSync(path, 'utf8')).toBe(original);
   });
 
   it('maps pricing snake_case → camelCase and passes contextWindow through', () => {

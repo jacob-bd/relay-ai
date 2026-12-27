@@ -58,12 +58,23 @@ function readConfig(): UserPreferences {
   return migrateAntigravityFavorites(readJsonFile(getConfigPath()) ?? {});
 }
 
+/** Follow CLI profile precedence without copying or renaming files. Core validates the pool silently. */
+export function readCorePreferences(): { favoriteModels?: FavoriteModel[]; freePool?: unknown } {
+  const path = [getConfigPath(), join(getLegacyAppHome(), 'config.json'), getLegacyConfPath()].find(existsSync);
+  if (!path) return {};
+  const { favoriteModels, freePool } = migrateAntigravityFavorites(readJsonFile(path) ?? {}, { persist: false });
+  return { favoriteModels, freePool };
+}
+
 /**
  * Antigravity used to keep its own favorites list (capped by its native picker
  * slots). It now uses the general favorites, so fold the old list in once —
  * duplicates skipped, capped at MAX_MODEL_CATALOG — and drop the old keys.
  */
-export function migrateAntigravityFavorites(config: UserPreferences): UserPreferences {
+export function migrateAntigravityFavorites(
+  config: UserPreferences,
+  { persist = true }: { persist?: boolean } = {},
+): UserPreferences {
   const legacy = config as UserPreferences & {
     antigravityCliFavoriteModels?: FavoriteModel[];
     antigravityCliFavoritesHintShown?: boolean;
@@ -77,7 +88,7 @@ export function migrateAntigravityFavorites(config: UserPreferences): UserPrefer
   }
   const { antigravityCliFavoriteModels: _models, antigravityCliFavoritesHintShown: _hint, ...rest } = legacy;
   const next: UserPreferences = merged.length > 0 ? { ...rest, favoriteModels: merged } : rest;
-  writeConfig(next);
+  if (persist) writeConfig(next);
   return next;
 }
 

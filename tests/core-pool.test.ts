@@ -2,7 +2,7 @@
 // Real registry, real createRelayModel, real @ai-sdk/openai-compatible against local fake upstreams.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateText, streamText, tool } from 'ai';
@@ -142,6 +142,32 @@ describe('Relay Free Pool in Core: catalog', () => {
 });
 
 describe('Relay Free Pool in Core: model', () => {
+  it('keeps the preferences file untouched when creating and calling a pool model', async () => {
+    const a = await upstream('A');
+    setup([a.url]);
+    const path = join(home, 'config.json');
+    const original = JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), antigravityCliFavoritesHintShown: true });
+    writeFileSync(path, original);
+
+    const model = await createRelayModel(RELAY_POOL_ROUTE_ID);
+    expect(readFileSync(path, 'utf8')).toBe(original);
+    expect((await generateText({ model, prompt: 'hi' })).text).toBe('A');
+    expect(readFileSync(path, 'utf8')).toBe(original);
+  });
+
+  it('silently skips malformed pool preferences when listing and creating models', async () => {
+    setup(['http://127.0.0.1/v1']);
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ freePool: { members: 'broken' } }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(listRelayModels().map(m => m.routeId)).toEqual(['groq::m']);
+      await expect(createRelayModel(RELAY_POOL_ROUTE_ID)).rejects.toMatchObject({ code: 'UNSUPPORTED_MODEL' });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('answers from the first member and prepares only that member', async () => {
     const a = await upstream('from A'); const b = await upstream('from B');
     setup([a.url, b.url]);
