@@ -1214,9 +1214,11 @@ export async function writeResponsesStream(
     textFull += delta;
     if (options?.disableDsml) return emitText(delta);
     if (markupAt !== -1) return;
+    // A delimiter may arrive alone, before the marker. Keep only trailing
+    // whitespace pending and restore it verbatim for ordinary prose.
+    if (!delta.trim()) { prefix += delta; return; }
     const chunk = prefix + delta;
     prefix = '';
-    if (!textItemId && chunk.length < 64 && !chunk.trim()) { prefix = chunk; return; }
     for (let i = chunk.indexOf('<'); i >= 0; i = chunk.indexOf('<', i + 1)) {
       const head = chunk.slice(i, i + 64).replace(/[|｜\s]/g, '').toLowerCase();
       const marker = '<dsmltool_calls>';
@@ -1228,7 +1230,9 @@ export async function writeResponsesStream(
       else prefix = chunk.slice(prose.length);
       return;
     }
-    if (chunk) emitText(chunk);
+    const prose = chunk.trimEnd();
+    if (prose) emitText(prose);
+    prefix = chunk.slice(prose.length);
   };
 
   const rememberToolState = (state: StreamingToolState): StreamingToolState => {
@@ -1495,7 +1499,7 @@ export async function writeResponsesStream(
 
   // DSML markup can only be recognized after its closing tag. Retain any
   // prose before it and finalize recovered calls just like structured calls.
-  const finalText = dsml?.leadingText ?? textFull;
+  const finalText = dsml ? textFull.slice(0, markupAt) : textFull;
   if (textItemId && (!dsml || finalText)) {
     emit('response.output_text.done', {
       type: 'response.output_text.done',

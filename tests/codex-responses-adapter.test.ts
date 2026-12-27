@@ -1085,6 +1085,26 @@ describe('writeResponsesStream', () => {
     }
   });
 
+  it.each(['plan\n', '  plan\n', '\n'.repeat(65)])('keeps DSML prose and indices consistent across a split after %j', async prose => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() {
+      yield { type: 'text-delta', text: prose };
+      yield { type: 'text-delta', text: '<｜DSML｜tool_calls><｜DSML｜invoke name="read"></｜DSML｜invoke></｜DSML｜tool_calls>' };
+      yield { type: 'finish', finishReason: 'stop' };
+    }
+    await writeResponsesStream(stream(), 'm', c => chunks.push(c));
+    const events = parseSseEvents(chunks.join(''));
+    const output = events.at(-1)!.data.response.output;
+    const text = events.filter(e => e.event === 'response.output_text.delta').map(e => e.data.delta).join('');
+    expect(text).toBe(prose.trimEnd());
+    expect(output.find((item: any) => item.type === 'message')?.content[0].text ?? '').toBe(text);
+    expect(output.at(-1)).toMatchObject({ type: 'function_call', name: 'read' });
+    for (const { data } of events.filter(e => e.event === 'response.output_item.added')) {
+      expect(output[data.output_index]?.id).toBe(data.item.id);
+    }
+  });
+
   it('streams ordinary less-than signs and prose before the terminal event', async () => {
     const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
     const chunks: string[] = [];

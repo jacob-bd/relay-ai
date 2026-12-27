@@ -103,8 +103,8 @@ export function sseChunk(eventType: string, data: unknown): string {
  */
 const DSML_NOISE = '[|｜\\s]*';
 const DSML_BLOCK_RE = new RegExp(`<${DSML_NOISE}DSML${DSML_NOISE}tool_calls>([\\s\\S]*?)<\\/${DSML_NOISE}DSML${DSML_NOISE}tool_calls>`, 'i');
-const DSML_INVOKE_RE = new RegExp(`<${DSML_NOISE}DSML${DSML_NOISE}invoke\\s+name="([^"]+)"[^>]*>([\\s\\S]*?)<\\/${DSML_NOISE}DSML${DSML_NOISE}invoke>`, 'gi');
-const DSML_PARAM_RE = new RegExp(`<${DSML_NOISE}DSML${DSML_NOISE}parameter\\s+name="([^"]+)"(?:\\s+string="(true|false)")?[^>]*>([\\s\\S]*?)<\\/${DSML_NOISE}DSML${DSML_NOISE}parameter>`, 'gi');
+const DSML_INVOKE_RE = new RegExp(`<${DSML_NOISE}DSML${DSML_NOISE}invoke\\s+name="([^"<>]+)"\\s*>([\\s\\S]*?)<\\/${DSML_NOISE}DSML${DSML_NOISE}invoke>`, 'gi');
+const DSML_PARAM_RE = new RegExp(`<${DSML_NOISE}DSML${DSML_NOISE}parameter\\s+name="([^"<>]+)"(?:\\s+string="(true|false)")?\\s*>([\\s\\S]*?)<\\/${DSML_NOISE}DSML${DSML_NOISE}parameter>`, 'gi');
 
 export interface DsmlToolCall {
   name: string;
@@ -125,7 +125,8 @@ export function parseDsmlToolCalls(text: string): DsmlParseResult | null {
   if (!outer || text.slice(outer.index + outer[0].length).trim()) return null;
   // Recover one terminal batch. Quoted examples and broken siblings stay prose.
   const prefix = text.slice(0, outer.index);
-  if (/^[ \t]*>/.test(prefix.slice(prefix.lastIndexOf('\n') + 1))
+  const line = prefix.slice(prefix.lastIndexOf('\n') + 1);
+  if (/^(?: {4}| *\t| *(?:(?:[-+*]|\d+[.)])[ \t]+)*>)/.test(line)
     || (prefix.match(/^[ \t]*(?:`{3,}|~{3,})/gm)?.length ?? 0) % 2) return null;
 
   const calls: DsmlToolCall[] = [];
