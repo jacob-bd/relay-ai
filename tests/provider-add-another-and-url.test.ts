@@ -7,6 +7,8 @@ import * as env from '../src/env.js';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { setProviderServerUrl } from '../src/registry/crud.js';
 import * as refresh from '../src/registry/refresh-models.js';
+import * as pricing from '../src/registry/pricing.js';
+import * as discovery from '../src/registry/fetch-template-models.js';
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
 
 async function call(method: string, url: string, body?: unknown) {
@@ -85,6 +87,39 @@ describe('add another account and server address', () => {
     const expected = superseded ? latest : model.apiUrl;
     expect(provider.api.url).toBe(expected);
     expect(provider.modelsCache!.models[0]!.apiUrl).toBe(expected);
+  });
+
+  it('keeps the working server visible until discovery of a replacement has succeeded', async () => {
+    const next = 'http://127.0.0.1:11435/v1';
+    let observed: string | undefined;
+    vi.spyOn(refresh, 'refreshProviderModels').mockImplementationOnce(async () => {
+      observed = loadRegistry().providers[0]!.api.url;
+      return { id: 'ollama', name: 'ollama', ok: true, skipped: true, reason: '401' };
+    });
+    const result = await call('POST', '/api/providers/edit-url', { providerId: 'ollama', baseUrl: next });
+    expect(observed).toBe(model.apiUrl);
+    expect(result.json.ok).toBe(false);
+    expect(loadRegistry().providers[0]!.api.url).toBe(model.apiUrl);
+  });
+
+  it.each(['success', 'removed', 'superseded'])('commits the new URL and its discovered models together (%s)', async outcome => {
+    const next = 'http://127.0.0.1:11435/v1';
+    vi.spyOn(pricing, 'enrichPricingAsync').mockImplementation(() => {});
+    const discover = vi.spyOn(discovery, 'fetchTemplateModels').mockImplementation(async () => {
+      if (outcome === 'removed') saveRegistry({ schemaVersion: 1, providers: [] });
+      if (outcome === 'superseded') setProviderServerUrl('ollama', 'http://127.0.0.1:11436/v1');
+      return { baseUrl: next, models: [{ ...model, id: 'discovered' }] } as never;
+    });
+    const result = await call('POST', '/api/providers/edit-url', { providerId: 'ollama', baseUrl: next });
+    expect(discover.mock.calls[0]?.[2]).toBe(next);
+    expect(result.json.ok).toBe(outcome === 'success');
+    const saved = loadRegistry().providers[0];
+    if (outcome === 'removed') expect(saved).toBeUndefined();
+    else {
+      const url = outcome === 'success' ? next : 'http://127.0.0.1:11436/v1';
+      expect(saved!.api.url).toBe(url);
+      expect(saved!.modelsCache?.models[0]).toMatchObject({ id: outcome === 'success' ? 'discovered' : 'm', apiUrl: url });
+    }
   });
 
   it('does not validate a second account with the original credential after replacement', async () => {

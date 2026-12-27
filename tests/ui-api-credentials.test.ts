@@ -31,6 +31,19 @@ vi.mock('../src/registry/refresh-models.js', () => ({
 describe('provider credential API overrides', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('does not offer to save a rejected key when cached models are still available', async () => {
+    const { refreshProviderModels } = await import('../src/registry/refresh-models.js');
+    vi.mocked(refreshProviderModels).mockResolvedValueOnce({
+      id: 'go', name: 'OpenCode Go', ok: true, skipped: true, modelCount: 2, reason: '401. Kept cached models.',
+    });
+    const response = createMockResponse();
+    handleUiApiRequest(createMockRequest('POST', '/api/providers/refresh', JSON.stringify({
+      providerId: 'go', key: 'rejected',
+    })), response.res);
+    await vi.waitFor(() => expect(response.result.data).not.toBe(''));
+    expect(JSON.parse(response.result.data)).toMatchObject({ ok: false, error: '401. Kept cached models.' });
+  });
+
   it('uses a typed key for model refresh instead of resolving env/keychain state', async () => {
     const resolve = vi.spyOn(env, 'resolveProviderCredential').mockResolvedValue('old-env-key');
     const response = createMockResponse();

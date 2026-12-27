@@ -616,6 +616,7 @@ export async function refreshProviderModels(
   providerId: string,
   apiKey: string | null,
   registry = loadRegistry(),
+  serverUrl?: string,
 ): Promise<RefreshProviderResult> {
   const provider = registry.providers.find(p => p.id === providerId);
   if (!provider) {
@@ -756,7 +757,8 @@ export async function refreshProviderModels(
           reason: 'API key not available — cannot refresh models.',
         };
       }
-      const fetched = await refreshApiListProvider(provider, effectiveKey ?? '');
+      const target = serverUrl ? { ...provider, api: { ...provider.api, url: serverUrl } } : provider;
+      const fetched = await refreshApiListProvider(target, effectiveKey ?? '');
       if (fetched.error) {
         if (
           (fetched.error.includes('rejected') || fetched.error.includes('401') || fetched.error.includes('403'))

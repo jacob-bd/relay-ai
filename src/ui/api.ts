@@ -30,6 +30,7 @@ import {
 } from '../env.js';
 import { readBody, sendJson } from '../http-utils.js';
 import { loadRegistry } from '../registry/io.js';
+import { sameProviderTarget } from '../registry/validate.js';
 import { getAgentProviderModels, getModelDisplayNameOverride, getProviderModels, supportsManualModels } from '../registry/provider-models.js';
 import type { ManualModel } from '../registry/types.js';
 import {
@@ -1170,7 +1171,8 @@ async function handleProviderRefresh(req: IncomingMessage, res: ServerResponse):
     const apiKey = explicitKey || await resolveProviderCredential(providerId, registryProvider.authRef);
     // Use the same refresh path as `relay-ai providers refresh-models` so counts match CLI
     const result = await refreshProviderModels(providerId, apiKey, registry);
-    if (result.ok) {
+    // A cached fallback cannot validate the key the user is about to save.
+    if (result.ok && !(explicitKey && result.skipped)) {
       sendJson(res, 200, {
         ok: true,
         count: result.modelCount ?? result.previousModelCount ?? 0,
@@ -1288,16 +1290,17 @@ async function handleEditServerUrl(req: IncomingMessage, res: ServerResponse): P
     const newUrl = body.baseUrl.trim().replace(/\/+$/, '');
     const valid = await validateCustomEndpointUrl(newUrl, { allowInsecureLocal: /^http:\/\//i.test(newUrl) });
     if (!valid.ok) { sendJson(res, 400, { ok: false, error: valid.error ?? 'Invalid URL', hint: valid.hint }); return; }
-    const { setProviderServerUrl } = await import('../registry/crud.js');
     const previous = provider.api.url ?? '';
     if (previous.replace(/\/+$/, '') === newUrl) { sendJson(res, 200, { ok: true, unchanged: true }); return; }
     const apiKey = await resolveProviderCredential(provider.id, provider.authRef);
-    const pending = setProviderServerUrl(provider.id, newUrl, provider);
-    const edited = pending.providers.find(p => p.id === provider.id)!;
-    const refreshed = await refreshProviderModels(provider.id, apiKey, pending);
+    const current = loadRegistry().providers.find(p => p.id === provider.id);
+    if (!current || !sameProviderTarget(current, provider)) {
+      sendJson(res, 200, { ok: false, error: 'Provider was changed during the edit. Try again.' }); return;
+    }
+    // Probe the candidate in memory. Refresh checks the original endpoint again
+    // when it commits the new address and the discovered models together.
+    const refreshed = await refreshProviderModels(provider.id, apiKey, registry, valid.normalizedUrl ?? newUrl);
     if (!refreshed.ok || refreshed.skipped) {
-      // A newer edit may have finished while discovery was running.
-      setProviderServerUrl(provider.id, provider.api.url, edited);
       sendJson(res, 200, { ok: false, error: refreshed.reason ?? 'Could not read models from that address.' }); return;
     }
     sendJson(res, 200, { ok: true, count: refreshed.modelCount ?? 0 });
