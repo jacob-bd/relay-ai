@@ -1,9 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { existsSync, mkdtempSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { withRefreshLock } from '../src/oauth/refresh-lock.js';
+
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, unlinkSync: vi.fn(fs.unlinkSync) };
+});
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -56,6 +61,32 @@ describe('withRefreshLock', () => {
     utimesSync(path, old, old);
     const result = await withRefreshLock('acct', async () => 'ran', { dir, staleMs: 60_000, timeoutMs: 2000 });
     expect(result).toBe('ran');
+  });
+
+  it('yields and honors the wait limit when a stale lock cannot be removed', async () => {
+    const path = lockPath('acct');
+    writeFileSync(path, JSON.stringify({ pid: process.pid, token: 'stale' }));
+    utimesSync(path, 1, 1);
+    // Limit the simulated failures so even a synchronous retry loop can finish this test.
+    const unlink = vi.mocked(unlinkSync).mockClear();
+    for (let i = 0; i < 5; i++) {
+      unlink.mockImplementationOnce(() => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
+    }
+    vi.useFakeTimers();
+    try {
+      const work = vi.fn(async () => 'ran');
+      const result = withRefreshLock('acct', work, { dir, timeoutMs: 150, staleMs: 1000 });
+      await vi.advanceTimersByTimeAsync(149);
+      expect(work).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(work).toHaveBeenCalledOnce();
+      expect(await result).toBe('ran');
+      expect(unlink.mock.calls.length).toBeLessThan(5);
+      expect(existsSync(path)).toBe(true);
+    } finally {
+      unlink.mockReset();
+      vi.useRealTimers();
+    }
   });
 
   it('still runs the work after the wait times out (never deadlocks a launch)', async () => {

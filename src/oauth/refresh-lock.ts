@@ -56,11 +56,12 @@ function isStale(path: string, staleMs: number): boolean {
   }
 }
 
-function removeLock(path: string): void {
+function removeLock(path: string): boolean {
   try {
     unlinkSync(path);
+    return true;
   } catch {
-    // already gone
+    return false;
   }
 }
 
@@ -79,12 +80,12 @@ async function acquire(path: string, timeoutMs: number, staleMs: number): Promis
     } catch (err) {
       // Anything other than "someone holds it" (read-only dir, …): do not block a launch on it.
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return null;
-      if (isStale(path, staleMs)) {
-        removeLock(path);
-        continue;
-      }
-      if (Date.now() >= deadline) return null;
-      await sleep(POLL_MS);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return null;
+      // Stale does not imply removable. Back off on persistent filesystem errors
+      // and yield even when another process keeps replacing the stale file.
+      const removed = isStale(path, staleMs) && removeLock(path);
+      await sleep(removed ? 0 : Math.min(POLL_MS, remaining));
     }
   }
 }
