@@ -249,6 +249,16 @@ describe('fetchTemplateModels', () => {
     expect(result.models).toMatchObject([{ id: 'valid', name: 'valid', cost: { input: 1, output: 2 } }]);
   });
 
+  it('does not grant Cloudflare access to unrelated catalogs with a properties field', async () => {
+    const template = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'paid', pricing: { prompt: '0.000002' }, properties: [] },
+      { id: 'unknown', properties: [{ property_id: 'other' }] },
+    ] }));
+    const { models } = await fetchTemplateModels(template, 'fake');
+    expect(models.map(m => m.freeStatus)).toEqual(['paid', 'unknown']);
+  });
+
   it('ignores a malformed Cloudflare price without changing its free-access rules', async () => {
     const cloudflare = PROVIDER_TEMPLATES.find(t => t.id === 'cloudflare')!;
     const properties = [{ property_id: 'price', value: [{ unit: 'input', price: null }, { unit: 'output', price: '0' }] }];

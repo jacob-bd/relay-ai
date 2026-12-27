@@ -143,7 +143,8 @@ const LEGACY_NON_TOOL_MODELS = new Set([
   '@cf/mistral/mistral-7b-instruct-v0.2-lora',
 ]);
 
-function parseModelList(body: OpenAiModelListResponse, npm: string): CachedModel[] {
+function parseModelList(body: OpenAiModelListResponse, template: ProviderTemplate): CachedModel[] {
+  const { npm } = template;
   const rows = body?.data ?? body?.models ?? body?.result;
   if (!Array.isArray(rows)) return [];
   const format = modelFormatForNpm(npm);
@@ -158,7 +159,7 @@ function parseModelList(body: OpenAiModelListResponse, npm: string): CachedModel
     let contextWindowFromProps: number | undefined;
     let isFreeFromProps: boolean | undefined;
     let costFromProps: CachedModel['cost'] | undefined;
-    if (Array.isArray(row.properties)) {
+    if (template.id === 'cloudflare' && Array.isArray(row.properties)) {
       if (LEGACY_NON_TOOL_MODELS.has(rawId)) continue;
 
       const cwProp = row.properties.find(p => p?.property_id === 'context_window');
@@ -361,7 +362,7 @@ export async function fetchTemplateModels(
       json = { data };
     }
 
-    const models = parseModelList(json, template.npm);
+    const models = parseModelList(json, template);
     if (models.length === 0) {
       return {
         models: [],
