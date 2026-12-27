@@ -2,7 +2,7 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { streamText, tool, jsonSchema } from 'ai';
+import { tool, jsonSchema } from 'ai';
 import type { LanguageModel } from 'ai';
 import { ModelCache } from './session-cache.js';
 import { readBody, responseAbortSignal, sendJson } from './http-utils.js';
@@ -22,7 +22,7 @@ import type { ProxyRoute, ProxyHandle } from './proxy.js';
 import { routeLookupIds } from './context-model-id.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
 import { extractConversationId, openCodeGoHeaders } from './opencode-session.js';
-import { generateTextStreamingIfRequired } from './stream-only-model.js';
+import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 import { createRelayPoolModel, RELAY_POOL_PROVIDER_ID } from './core/pool-model.js';
 import { mapFinishReason, GeminiToolCalls } from './antigravity/response-adapter.js';
 
@@ -423,7 +423,7 @@ export async function startGeminiProxy(
           if (!isPoolRoute) ensureSseHeaders();
 
           plog('Starting streamText...');
-          const { stream } = streamText({
+          const { stream } = openSdkStream({
             model: languageModel,
             abortSignal: signal,
             onError: () => {}, // The stream surfaces the error to the client below.

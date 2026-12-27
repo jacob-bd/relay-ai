@@ -1,7 +1,7 @@
 // Anthropic /v1/messages ↔ Vercel AI SDK. One turn per request; Claude Code owns the tool loop.
-import { streamText, generateText, tool, jsonSchema } from 'ai';
+import { generateText, tool, jsonSchema } from 'ai';
 import type { LanguageModel, ModelMessage, ToolResultPart } from 'ai';
-import { generateTextStreamingIfRequired, guardEagerStreamPromises } from './stream-only-model.js';
+import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 import {
   sseChunk,
   encodeToolUseId,
@@ -608,11 +608,10 @@ export async function streamAnthropicResponse(
   estimatedInputTokens = 0,
 ): Promise<void> {
   const { subagentRouting, ...providerParams } = params;
-  const result = streamText({ model, ...providerParams, onError: () => {} } as Parameters<typeof streamText>[0]);
-  guardEagerStreamPromises(result);
+  const { stream } = openSdkStream({ model, ...providerParams, onError: () => {} } as Parameters<typeof openSdkStream>[0]);
 
   await writeAnthropicStream(
-    result.stream as AsyncIterable<FullStreamPart>,
+    stream as AsyncIterable<FullStreamPart>,
     modelId,
     write,
     log,

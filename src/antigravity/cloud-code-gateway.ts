@@ -10,7 +10,6 @@ import { antigravityPoolPreferences, prepareAntigravityPoolRoutes } from '../poo
 import { randomUUID } from 'node:crypto';
 import { isProviderKind } from '../registry/provider-kind.js';
 import http from 'node:http';
-import { streamText } from 'ai';
 import {
   createLanguageModel,
   deepMergeProviderOptions,
@@ -46,7 +45,7 @@ import { extractConversationId, openCodeGoHeaders } from '../opencode-session.js
 import { detectAuthTierInBody, type DetectedAuthTier } from './account-guardrail.js';
 import loadCodeAssistFixture from './fixtures/loadCodeAssist.json' with { type: 'json' };
 import catalogFixtureRaw from './fixtures/fetchAvailableModels.json' with { type: 'json' };
-import { generateTextStreamingIfRequired } from '../stream-only-model.js';
+import { generateTextStreamingIfRequired, openSdkStream } from '../stream-only-model.js';
 
 export interface CloudCodeGatewayHandle {
   port: number;
@@ -839,7 +838,7 @@ async function handleStreamingRequest(
   const langModel = await createRouteLanguageModel(route, options.sessionId);
   if (signal.aborted) return;
 
-  const { stream } = streamText({
+  const { stream } = openSdkStream({
     model: langModel,
     abortSignal: signal,
     instructions: sdkParams.instructions,

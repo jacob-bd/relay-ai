@@ -4,7 +4,7 @@ import { streamActivity } from './stream-activity.js';
 import { isProviderKind } from './registry/provider-kind.js';
 import { createHash } from 'node:crypto';
 import { localTimestamp } from './trace-log.js';
-import { streamText, generateText, tool, jsonSchema } from 'ai';
+import { generateText, tool, jsonSchema } from 'ai';
 import type { LanguageModel, ModelMessage, ToolSet, UserContent } from 'ai';
 import {
   sseChunk,
@@ -27,7 +27,7 @@ import {
 } from './provider-factory.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
 import { normalizeToolSchemaForNpm } from './tool-schema.js';
-import { generateTextStreamingIfRequired, guardEagerStreamPromises } from './stream-only-model.js';
+import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 
 export { silenceSdkWarnings };
 
@@ -1647,12 +1647,11 @@ export async function streamResponsesResponse(
   return streamActivity.run(resetLiveness, async () => {
     try {
       const { toolContext, ...sdkParams } = params;
-      const result = streamText({ model, ...sdkParams, maxRetries: 0, abortSignal: signal, onError: () => {} } as Parameters<typeof streamText>[0]);
-      guardEagerStreamPromises(result);
+      const { stream } = openSdkStream({ model, ...sdkParams, maxRetries: 0, abortSignal: signal, onError: () => {} } as Parameters<typeof openSdkStream>[0]);
 
       const watchedStream = (async function* () {
         try {
-          for await (const part of result.stream as AsyncIterable<FullStreamPart>) {
+          for await (const part of stream as AsyncIterable<FullStreamPart>) {
             // SDK parts also count as activity for embedded models without a Relay fetch.
             resetLiveness();
             if ((['text-delta', 'reasoning-delta'].includes(part.type) && Boolean(part.text))
@@ -1824,12 +1823,12 @@ export async function collectSummaryText(model: LanguageModel, params: CodexSdkC
     let firstError: { error: unknown } | undefined;
     let finished = false;
     try {
-      const result = streamText({
+      const { stream } = openSdkStream({
         model, ...sdkParams, maxRetries: 0, abortSignal,
         onError: event => { firstError ??= event; },
-      } as Parameters<typeof streamText>[0]);
+      } as Parameters<typeof openSdkStream>[0]);
       let text = '';
-      for await (const part of result.stream) {
+      for await (const part of stream) {
         abortSignal.throwIfAborted();
         if (part.type === 'error') throw part.error;
         if ((part.type === 'text-delta' || part.type === 'reasoning-delta') && part.text) {

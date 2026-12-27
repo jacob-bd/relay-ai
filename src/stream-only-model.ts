@@ -25,11 +25,37 @@ export function isStreamOnlyModel(model: unknown): boolean {
  * abort. The current SDK uses getters instead. Reading one starts another
  * consumer of the response, even if nobody needs its value.
  */
-export function guardEagerStreamPromises(result: object): void {
+function guardEagerStreamPromises(result: object): void {
   for (const key of ['text', 'toolCalls', 'toolResults', 'finishReason', 'usage', 'response']) {
     const field = Object.getOwnPropertyDescriptor(result, key);
     if (field && 'value' in field) Promise.resolve(field.value).catch(() => {});
   }
+}
+
+// The SDK keeps a second branch of the stream for result getters. Cancelling
+// our iterator alone can leave the fetch open indefinitely. Abort the attempt
+// before awaiting iterator cleanup, without cancelling the parent request.
+export function openSdkStream(options: Parameters<typeof streamText>[0]) {
+  const attempt = new AbortController();
+  const abortSignal = options.abortSignal ? AbortSignal.any([options.abortSignal, attempt.signal]) : attempt.signal;
+  const result = streamText({ ...options, abortSignal });
+  guardEagerStreamPromises(result);
+  return { result, stream: cancelOnReturn(result.stream, attempt) };
+}
+
+function cancelOnReturn<T>(stream: AsyncIterable<T>, attempt: AbortController): AsyncIterable<T> {
+  return {
+    [Symbol.asyncIterator]() {
+      const iterator = stream[Symbol.asyncIterator]();
+      return {
+        next: () => iterator.next(),
+        return() {
+          attempt.abort();
+          return iterator.return?.() ?? Promise.resolve({ done: true as const, value: undefined });
+        },
+      };
+    },
+  };
 }
 
 type GenerateTextArgs = Parameters<typeof generateText>[0];
@@ -48,10 +74,16 @@ export type GeneratedText = Pick<
 export async function generateTextStreamingIfRequired(args: GenerateTextArgs, forceStream = false): Promise<GeneratedText> {
   if (!forceStream && !isStreamOnlyModel(args.model)) return generateText(args);
 
+  const attempt = new AbortController();
+  const abortSignal = args.abortSignal ? AbortSignal.any([args.abortSignal, attempt.signal]) : attempt.signal;
   let firstStreamError: { error: unknown } | undefined;
   const result = streamText({
     ...(args as Parameters<typeof streamText>[0]),
-    onError: event => { firstStreamError ??= event; },
+    abortSignal,
+    onError: event => {
+      firstStreamError ??= event;
+      attempt.abort();
+    },
   });
   guardEagerStreamPromises(result);
 

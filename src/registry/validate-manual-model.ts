@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { streamText, type LanguageModel, type ModelMessage } from 'ai';
+import type { LanguageModel, ModelMessage } from 'ai';
+import { openSdkStream } from '../stream-only-model.js';
 import { createLanguageModel } from '../provider-factory.js';
 import { translateRequest, type SdkCallParams } from '../sdk-adapter.js';
 import type { RegistryProvider } from './types.js';
@@ -7,17 +8,15 @@ import type { RegistryProvider } from './types.js';
 /** Consume every event: HTTP 200 and a partial answer do not establish success. */
 async function completeStream(model: LanguageModel, params: SdkCallParams, signal: AbortSignal) {
   const { subagentRouting: _routing, ...call } = params;
-  const result = streamText({ model, ...call, maxRetries: 0, abortSignal: signal, onError: () => {} } as Parameters<typeof streamText>[0]);
+  const { result, stream } = openSdkStream({ model, ...call, maxRetries: 0, abortSignal: signal, onError: () => {} } as Parameters<typeof openSdkStream>[0]);
   // Register handlers immediately for SDK promises; stream errors remain authoritative.
   const output = Promise.all([result.text, result.toolCalls, result.finishReason, result.responseMessages]);
   output.catch(() => {});
-  let error: unknown;
   let finished = false;
-  for await (const part of result.stream) {
-    if (part.type === 'error' && error === undefined) error = part.error;
+  for await (const part of stream) {
+    if (part.type === 'error') throw part.error ?? new Error('Model validation failed');
     if (part.type === 'finish') finished = true;
   }
-  if (error !== undefined) throw error;
   signal.throwIfAborted();
   if (!finished) throw new Error('Validation stream ended before completion. Try again.');
   const [text, calls, finishReason, messages] = await output;

@@ -1,8 +1,8 @@
-import { guardEagerStreamPromises } from './stream-only-model.js';
+import { openSdkStream } from './stream-only-model.js';
 import { randomUUID } from 'node:crypto';
 import { TEST_MAX_OUTPUT_TOKENS } from './pool/probe.js';
 import { poolFailure } from './pool/errors.js';
-import { streamText, tool, jsonSchema } from 'ai';
+import { tool, jsonSchema } from 'ai';
 import { createRelayModel } from './core/model.js';
 import { loadRegistry } from './registry/io.js';
 import { providerKind } from './registry/provider-kind.js';
@@ -69,10 +69,9 @@ export async function probeModel(providerId: string, modelId: string, signal: Ab
   const controller = new AbortController();
   try {
     const model = await createRelayModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` });
-    const result = streamText({ model, prompt: 'Reply with OK.', maxOutputTokens: CONTEXT_PROBE_MAX_TOKENS,
+    const { stream } = openSdkStream({ model, prompt: 'Reply with OK.', maxOutputTokens: CONTEXT_PROBE_MAX_TOKENS,
       maxRetries: 0, abortSignal: AbortSignal.any([signal, controller.signal]), onError: () => {} });
-    guardEagerStreamPromises(result);
-    for await (const part of result.stream) {
+    for await (const part of stream) {
       if (part.type === 'error') return inspect(part.error);
       if (part.type === 'text-delta') { controller.abort(); return { chat: true }; }
       if (part.type === 'finish') return { chat: true };
@@ -183,7 +182,7 @@ export async function testModel(
   try {
     const model = await createRelayModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` });
     abortSignal.throwIfAborted();
-    const result = streamText({
+    const { stream } = openSdkStream({
       model,
       prompt: opts?.withoutTools
         ? 'Say OK.'
@@ -207,12 +206,11 @@ export async function testModel(
       abortSignal,
       onError: () => {},
     });
-    guardEagerStreamPromises(result);
     let text = '';
     let finished = false;
     let hitLimit = false;
     let toolsPassed = false;
-    for await (const part of result.stream) {
+    for await (const part of stream) {
       if (part.type === 'error') throw part.error;
       if (part.type === 'text-delta') text += part.text;
       if (part.type === 'tool-call') toolsPassed = part.toolName === 'relay_pool_probe' && (part.input as { value?: string })?.value === 'ok';

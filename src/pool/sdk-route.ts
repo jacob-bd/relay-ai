@@ -1,7 +1,7 @@
-import { guardEagerStreamPromises } from '../stream-only-model.js';
+import { openSdkStream } from '../stream-only-model.js';
 import type { PoolHealthStore } from './health.js';
 import { poolFailure, type PoolFailure } from './errors.js';
-import { streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
+import { type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
 import { validPoolFinish, type PoolEvent } from './attempt.js';
 import type { DispatchRoute } from './dispatch.js';
 import type { PoolRouteEvidence } from './eligibility.js';
@@ -32,11 +32,10 @@ export function sdkPoolRoute(
     if (definition.execute) throw new Error('Pool tools must not execute inside Relay');
   }
   return poolRouteFromStream(evidence, abortSignal => {
-    const result = streamText({
+    const { stream } = openSdkStream({
       model, ...request, maxRetries: 0, abortSignal, onError: () => {},
-    } as Parameters<typeof streamText>[0]);
-    guardEagerStreamPromises(result);
-    return result.stream as AsyncIterable<PoolEvent>;
+    } as Parameters<typeof openSdkStream>[0]);
+    return stream as AsyncIterable<PoolEvent>;
   }, health);
 }
 

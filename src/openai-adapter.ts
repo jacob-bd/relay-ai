@@ -1,9 +1,9 @@
-import { tool, jsonSchema, streamText } from 'ai';
+import { tool, jsonSchema } from 'ai';
 import type { LanguageModel, ModelMessage } from 'ai';
 import { parseToolArguments, streamFinishError } from './proxy-shared.js';
 import type { SdkCallParams } from './sdk-adapter.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
-import { generateTextStreamingIfRequired } from './stream-only-model.js';
+import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 
 // ── OpenAI request shapes ───────────────────────────────────────────────────
 
@@ -226,7 +226,7 @@ export async function streamOpenAiResponse(
   onChunk: (chunk: string) => void,
   log?: (msg: () => string) => void,
 ): Promise<void> {
-  const { stream } = streamText({ model, ...(params as any) });
+  const { stream } = openSdkStream({ model, ...(params as any) });
   const baseData = {
     id: `chatcmpl-${Date.now()}`,
     object: 'chat.completion.chunk',

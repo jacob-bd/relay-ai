@@ -97,6 +97,51 @@ for (const name of ['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 
   });
 }
 
+// A provider can send a terminal SDK error and then leave its HTTP body open.
+// A normally completed downstream response must release that connection too.
+it.each(['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 'Chat API', 'Codex WS'])(
+  '%s stops the upstream after a terminal error without EOF', async name => {
+    const { url, headers, body } = targets.get(name === 'Codex WS' ? 'Codex' : name)!;
+    const client = name === 'Codex WS' ? new WebSocket(url.replace('http:', 'ws:'), { headers }) : undefined;
+    const abort = new AbortController();
+    try {
+      if (client) await once(client, 'open');
+      const request = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
+      const data = JSON.stringify({ ...body, stream: true });
+      const method = url.endsWith(':') ? 'streamGenerateContent?alt=sse' : '';
+      const output = client ? new Promise<string>(resolve => {
+        client.on('message', message => { if (message.toString().includes('response.failed')) resolve(message.toString()); });
+        client.send(data);
+      }) : fetch(url + method, {
+        method: 'POST', signal: abort.signal, headers: { 'content-type': 'application/json', ...headers }, body: data,
+      }).then(reply => reply.text());
+      const [, res] = await request;
+      const closed = once(res, 'close', { signal: AbortSignal.timeout(1200) });
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"id":"test","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}\n\n');
+      res.write('data: {"error":{"message":"upstream-crash","type":"server_error"}}\n\n');
+      const [response] = await Promise.all([output, closed]);
+      expect(response).toContain('upstream-crash');
+      expect(res.writableFinished).toBe(false);
+      if (client) {
+        const next = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
+        const completed = new Promise<string>(resolve => {
+          client.on('message', message => { if (message.toString().includes('response.completed')) resolve(message.toString()); });
+        });
+        client.send(data);
+        const [, retry] = await next;
+        retry.writeHead(200, { 'content-type': 'text/event-stream' });
+        retry.end('data: {"id":"next","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"second-turn"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+        expect(await completed).toContain('second-turn');
+      }
+    } finally {
+      abort.abort();
+      client?.terminate();
+      upstream.closeAllConnections();
+    }
+  },
+);
+
 it.each(['http', 'ws'])('cancels pending Codex collaboration requests on %s disconnect', async protocol => {
   const nativeBaseUrl = 'http://' + host + ':' + (upstream.address() as { port: number }).port;
   const capability = 'E'.repeat(43);

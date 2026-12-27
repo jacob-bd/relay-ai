@@ -1,5 +1,5 @@
-import { guardEagerStreamPromises } from '../stream-only-model.js';
-import { streamText, tool, jsonSchema, type LanguageModel } from 'ai';
+import { openSdkStream } from '../stream-only-model.js';
+import { tool, jsonSchema, type LanguageModel } from 'ai';
 import { poolFailure, type PoolFailure } from './errors.js';
 
 /** Test and pool-verify output budget. Reasoning models spend part of it before answering; 256 failed them. */
@@ -23,7 +23,7 @@ export async function probePoolModel(
   const call = async () => {
     const timeout = AbortSignal.timeout(timeoutMs);
     const abortSignal = AbortSignal.any([signal, timeout]);
-    const response = streamText({ model, abortSignal, maxRetries: 0, maxOutputTokens: TEST_MAX_OUTPUT_TOKENS,
+    const { stream } = openSdkStream({ model, abortSignal, maxRetries: 0, maxOutputTokens: TEST_MAX_OUTPUT_TOKENS,
       prompt: 'Call relay_pool_probe with value "ok". Do not perform any other action.',
       toolChoice: { type: 'tool' as const, toolName: 'relay_pool_probe' }, tools: {
         relay_pool_probe: tool({ description: 'Harmless enrollment capability probe; it is never executed.',
@@ -31,10 +31,9 @@ export async function probePoolModel(
         }),
       }, onError: () => {},
     });
-    guardEagerStreamPromises(response);
     let validTool = false;
     let finish = '';
-    for await (const part of response.stream) {
+    for await (const part of stream) {
       if (part.type === 'error') throw part.error;
       if (part.type === 'tool-call') validTool = part.toolName === 'relay_pool_probe' && (part.input as { value?: string })?.value === 'ok';
       if (part.type === 'finish') finish = part.finishReason;
@@ -71,14 +70,13 @@ export async function probePoolEffort(
 ): Promise<boolean> {
   try {
     const abortSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-    const response = streamText({
+    const { stream } = openSdkStream({
       model, abortSignal, maxRetries: 0, maxOutputTokens: 32,
       prompt: 'Reply with exactly OK.', providerOptions: providerOptions as never, onError: () => {},
     });
-    guardEagerStreamPromises(response);
     let text = '';
     let finish = '';
-    for await (const part of response.stream) {
+    for await (const part of stream) {
       if (part.type === 'error') {
         onError?.(part.error);
         return false;

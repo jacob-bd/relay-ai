@@ -43,6 +43,25 @@ const textChunks = (text: string): LanguageModelV4StreamPart[] => [
 const messages = [{ role: 'user' as const, content: 'hi' }];
 
 describe('generateTextStreamingIfRequired', () => {
+  it('aborts a failed provider that leaves the collected stream open, without aborting the caller', async () => {
+    const error = Object.assign(new Error('provider failed'), { statusCode: 429 });
+    const deadline = AbortSignal.timeout(1500);
+    let provider: AbortSignal | undefined;
+    const model = markStreamOnlyModel(new MockLanguageModelV4({
+      doStream: async ({ abortSignal }) => {
+        provider = abortSignal;
+        return { stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(controller) {
+            controller.enqueue({ type: 'stream-start', warnings: [] });
+            controller.enqueue({ type: 'error', error });
+          },
+        }) };
+      },
+    }));
+    await expect(generateTextStreamingIfRequired({ model, messages, abortSignal: deadline })).rejects.toBe(error);
+    expect(provider?.aborted).toBe(true);
+    expect(deadline.aborted).toBe(false);
+  });
   it('streams for a stream-only model and returns the generateText fields', async () => {
     const model = streamOnlyModel(textChunks('hello'));
     const r = await generateTextStreamingIfRequired({ model, messages });
