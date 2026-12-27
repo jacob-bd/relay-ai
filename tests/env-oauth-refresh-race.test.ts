@@ -10,7 +10,8 @@ const state = vi.hoisted(() => ({
   store: new Map<string, string>(),
   gets: 0,
   /** Swapped in right after the first read, simulating another process writing the keychain. */
-  afterFirstRead: undefined as { account: string; value: string } | undefined,
+  afterFirstRead: undefined as { account: string; value: string | null } | undefined,
+  duringRefresh: undefined as (() => void | Promise<void>) | undefined,
   refreshCalls: [] as Array<{ providerId: string; refresh: string }>,
   refreshError: undefined as Error | undefined,
 }));
@@ -22,7 +23,11 @@ vi.mock('@napi-rs/keyring', () => ({
     getPassword(): string | null {
       state.gets += 1;
       const value = state.store.get(this.#account) ?? null;
-      if (state.gets === 1 && state.afterFirstRead) state.store.set(state.afterFirstRead.account, state.afterFirstRead.value);
+      if (state.gets === 1 && state.afterFirstRead) {
+        const { account, value: replacement } = state.afterFirstRead;
+        if (replacement === null) state.store.delete(account);
+        else state.store.set(account, replacement);
+      }
       return value;
     }
     setPassword(value: string): void { state.store.set(this.#account, value); }
@@ -34,6 +39,7 @@ vi.mock('../src/oauth/refresh.js', async importOriginal => ({
   ...(await importOriginal<typeof import('../src/oauth/refresh.js')>()),
   refreshStoredOAuthCredential: vi.fn(async (providerId: string, cred: { refresh: string }) => {
     state.refreshCalls.push({ providerId, refresh: cred.refresh });
+    await state.duringRefresh?.();
     if (state.refreshError) throw state.refreshError;
     return { type: 'oauth', access: 'REFRESHED', refresh: 'R-NEXT', expires: Date.now() + 3_600_000 };
   }),
@@ -47,6 +53,19 @@ const AUTH_REF = `keyring:${ACCOUNT}`;
 const cred = (access: string, refresh: string, expiresInMs: number) =>
   JSON.stringify({ type: 'oauth', access, refresh, expires: Date.now() + expiresInMs });
 
+const refreshOutcomes = [
+  ['successful refresh', undefined],
+  ['revoked refresh', new OAuthRefreshRevokedError('old refresh revoked')],
+  ['transient failure', new Error('temporary outage')],
+] as const;
+
+function pauseRefresh() {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  state.duringRefresh = () => { started.resolve(); return release.promise; };
+  return { started: started.promise, release: release.resolve };
+}
+
 describe('OAuth refresh across processes', () => {
   const prevHome = process.env.RELAY_AI_HOME;
   let home: string;
@@ -57,6 +76,7 @@ describe('OAuth refresh across processes', () => {
     state.store.clear();
     state.gets = 0;
     state.afterFirstRead = undefined;
+    state.duringRefresh = undefined;
     state.refreshCalls = [];
     state.refreshError = undefined;
     invalidateKeyringReadCache();
@@ -91,6 +111,105 @@ describe('OAuth refresh across processes', () => {
 
     expect(await forceRefreshProviderCredential('openai-oauth', AUTH_REF)).toBe('A2');
     expect(state.refreshCalls).toEqual([]);
+  });
+
+  it('does not revive a sign-in removed while waiting for the lock', async () => {
+    state.store.set(ACCOUNT, cred('A1', 'R1', -10_000));
+    state.afterFirstRead = { account: ACCOUNT, value: null };
+    expect(await resolveProviderCredential('openai-oauth', AUTH_REF)).toBeNull();
+    expect(state.refreshCalls).toEqual([]);
+    expect(state.store.has(ACCOUNT)).toBe(false);
+  });
+
+  it.each(refreshOutcomes)('keeps a new sign-in during a %s for the previous one', async (_case, error) => {
+    state.store.set(ACCOUNT, cred('A1', 'R1', -10_000));
+    const replacement = cred('A2', 'R2', 3_600_000);
+    state.duringRefresh = () => { state.store.set(ACCOUNT, replacement); };
+    state.refreshError = error;
+    expect(await resolveProviderCredential('openai-oauth', AUTH_REF)).toBe('A2');
+    expect(state.store.get(ACCOUNT)).toBe(replacement);
+    expect(state.refreshCalls).toHaveLength(1);
+  });
+
+  it.each(refreshOutcomes)('respects sign-out during a %s even with time left on the old token', async (_case, error) => {
+    state.store.set(ACCOUNT, cred('A1', 'R1', 30_000));
+    state.duringRefresh = () => { state.store.delete(ACCOUNT); };
+    state.refreshError = error;
+    expect(await resolveProviderCredential('openai-oauth', AUTH_REF)).toBeNull();
+    expect(state.store.has(ACCOUNT)).toBe(false);
+  });
+
+  it('uses the original access token on a transient failure if it is still valid and unchanged', async () => {
+    const saved = cred('A1', 'R1', 30_000);
+    state.store.set(ACCOUNT, saved);
+    state.refreshError = new Error('temporary outage');
+    expect(await resolveProviderCredential('openai-oauth', AUTH_REF)).toBe('A1');
+    expect(state.store.get(ACCOUNT)).toBe(saved);
+  });
+
+  it('shares a refresh for the same credential but does not make a new sign-in wait for it', async () => {
+    state.store.set(ACCOUNT, cred('A1', 'R1', -10_000));
+    const previous = pauseRefresh();
+    const first = resolveProviderCredential('openai-oauth', AUTH_REF);
+    await previous.started;
+    const second = resolveProviderCredential('openai-oauth', AUTH_REF);
+    await vi.waitFor(() => expect(state.gets).toBe(3));
+    const replacement = cred('A2', 'R2', 3_600_000);
+    state.store.set(ACCOUNT, replacement);
+    const updated = resolveProviderCredential('openai-oauth', AUTH_REF);
+    let observed: string | null | undefined;
+    try {
+      void updated.then(token => { observed = token; }, () => { observed = null; });
+      await vi.waitFor(() => expect(observed).toBe('A2'));
+    } finally {
+      previous.release();
+    }
+    expect(await Promise.all([first, second])).toEqual(['A2', 'A2']);
+    expect(state.refreshCalls).toHaveLength(1);
+    expect(state.store.get(ACCOUNT)).toBe(replacement);
+  });
+
+  it('shares the newest refresh token acquired under lock with later callers', async () => {
+    state.store.set(ACCOUNT, cred('A1', 'R1', -10_000));
+    state.afterFirstRead = { account: ACCOUNT, value: cred('A2', 'R2', 30_000) };
+    state.refreshError = new Error('temporary outage');
+    const pending = pauseRefresh();
+    const first = resolveProviderCredential('openai-oauth', AUTH_REF);
+    await pending.started;
+    const second = resolveProviderCredential('openai-oauth', AUTH_REF);
+    await vi.waitFor(() => expect(state.gets).toBe(3));
+    pending.release();
+    expect(await Promise.all([first, second])).toEqual(['A2', 'A2']);
+    expect(state.refreshCalls.map(call => call.refresh)).toEqual(['R2']);
+  });
+
+  it('does not return an expired replacement or drop its pending refresh when old work finishes', async () => {
+    state.store.set(ACCOUNT, cred('A1', 'R1', -10_000));
+    const previous = pauseRefresh();
+    const first = resolveProviderCredential('openai-oauth', AUTH_REF);
+    await previous.started;
+
+    const replacement = cred('A2', 'R2', -10_000);
+    state.store.set(ACCOUNT, replacement);
+    const next = pauseRefresh();
+    const second = resolveProviderCredential('openai-oauth', AUTH_REF);
+    await vi.waitFor(() => expect(state.gets).toBe(3));
+    previous.release();
+    expect(await first).toBeNull();
+    expect(state.store.get(ACCOUNT)).toBe(replacement);
+
+    await next.started;
+    const previousReads = state.gets;
+    const follower = resolveProviderCredential('openai-oauth', AUTH_REF);
+    await vi.waitFor(() => expect(state.gets).toBe(previousReads + 1));
+    state.refreshError = new Error('temporary outage');
+    next.release();
+    const results = await Promise.allSettled([second, follower]);
+    expect(results).toEqual([
+      { status: 'rejected', reason: state.refreshError },
+      { status: 'rejected', reason: state.refreshError },
+    ]);
+    expect(state.refreshCalls.map(call => call.refresh)).toEqual(['R1', 'R2']);
   });
 
   it('still force-refreshes when nobody else did', async () => {

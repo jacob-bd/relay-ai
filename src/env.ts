@@ -154,7 +154,7 @@ function oauthProviderIdFromAccount(account: string): string | null {
   return account.startsWith(prefix) ? account.slice(prefix.length) : null;
 }
 
-const oauthRefreshInflight = new Map<string, Promise<string | null>>();
+const oauthRefreshInflight = new Map<string, { raw: string; work: Promise<string | null> }>();
 
 export type ParsedAuthRef =
   | { kind: 'keyring'; account: string }
@@ -532,43 +532,54 @@ async function refreshOAuthKeyringAccount(
   force = false,
 ): Promise<string | null> {
   const existing = oauthRefreshInflight.get(account);
-  if (existing) return existing;
+  if (existing?.raw === raw) return existing.work;
 
-  const work = (async (): Promise<string | null> => {
-    const seen = parseStoredOAuthCredential(raw);
-    if (!seen || (!force && !oauthCredentialShouldRefresh(seen, providerId))) {
-      return decodeProviderSecret(raw, true);
+  const seen = parseStoredOAuthCredential(raw);
+  if (!seen || (!force && !oauthCredentialShouldRefresh(seen, providerId))) {
+    return decodeProviderSecret(raw, true);
+  }
+  // Another process may have refreshed, signed in or signed out while we waited.
+  const work: Promise<string | null> = withRefreshLock(account, async () => {
+    invalidateKeyringReadCache(account);
+    const locked = await readKeyringAccount(account, diag);
+    const cred = parseStoredOAuthCredential(locked);
+    if (!cred) return decodeProviderSecret(locked, true);
+    const replaced = cred.access !== seen.access || cred.refresh !== seen.refresh;
+    if ((!force || replaced) && !oauthCredentialShouldRefresh(cred, providerId)) return cred.access;
+
+    // Join later callers to the credential we actually refresh under the lock.
+    const pending = oauthRefreshInflight.get(account);
+    if (locked && pending?.work === work) pending.raw = locked;
+    const result = await refreshStoredOAuthCredential(providerId, cred).catch((error: unknown) => ({ error }));
+
+    // Sign-in and sign-out do not take the refresh lock. Neither a late success
+    // nor an error (including revocation) applies to a replacement credential.
+    invalidateKeyringReadCache(account);
+    const current = await readKeyringAccount(account, diag);
+    if (current !== locked) {
+      const replacement = parseStoredOAuthCredential(current);
+      if (replacement && replacement.expires <= Date.now()) return null;
+      return decodeProviderSecret(current, true);
     }
-    // Refresh tokens rotate and can be spent once. Hold the cross-process lock, then
-    // re-read: another process (the UI, a second terminal) may have refreshed while we
-    // waited, and its result — or its newer refresh token — is the one to use.
-    return withRefreshLock(account, async () => {
-      invalidateKeyringReadCache(account);
-      const cred = parseStoredOAuthCredential(await readKeyringAccount(account, diag)) ?? seen;
-      const replacedByOther = cred.access !== seen.access || cred.refresh !== seen.refresh;
-      if (replacedByOther && !oauthCredentialShouldRefresh(cred, providerId)) return cred.access;
-      if (!force && !oauthCredentialShouldRefresh(cred, providerId)) return cred.access;
-      try {
-        const refreshed = await refreshStoredOAuthCredential(providerId, cred);
-        const json = oauthCredentialToKeychainJson(refreshed);
-        await writeKeyringAccount(account, json, diag);
-        return refreshed.access;
-      } catch (err) {
-        diag?.(err instanceof Error ? err.message : String(err));
-        if (cred.access && cred.expires > Date.now()) return cred.access;
-        if (err instanceof OAuthRefreshRevokedError) {
-          throw new Error(`${err.message}. Sign in again: relay-ai providers auth ${providerId}`);
-        }
-        throw err;
-      }
-    });
-  })();
 
-  oauthRefreshInflight.set(account, work);
+    if ('error' in result) {
+      const err = result.error;
+      diag?.(err instanceof Error ? err.message : String(err));
+      if (cred.access && cred.expires > Date.now()) return cred.access;
+      if (err instanceof OAuthRefreshRevokedError) {
+        throw new Error(`${err.message}. Sign in again: relay-ai providers auth ${providerId}`);
+      }
+      throw err;
+    }
+    await writeKeyringAccount(account, oauthCredentialToKeychainJson(result), diag);
+    return result.access;
+  });
+
+  oauthRefreshInflight.set(account, { raw, work });
   try {
     return await work;
   } finally {
-    oauthRefreshInflight.delete(account);
+    if (oauthRefreshInflight.get(account)?.work === work) oauthRefreshInflight.delete(account);
   }
 }
 
