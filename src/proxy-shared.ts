@@ -8,6 +8,7 @@ export type FullStreamPart = {
   toolName?: string;
   toolCallId?: string;
   input?: unknown;
+  invalid?: boolean;
   finishReason?: string;
   rawFinishReason?: string;
   totalUsage?: {
@@ -26,6 +27,12 @@ export type FullStreamPart = {
   error?: unknown;
   reason?: string;
 };
+
+// The SDK can return truncated JSON as a string on an invalid call. Object.entries
+// would turn it into a dictionary of character offsets.
+export function isToolInput(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
 
 /** AI SDK emits 'other' without a raw reason when a stream ends before the provider's finish. */
 export function streamFinishError(reason?: string, rawReason?: string): string | undefined {

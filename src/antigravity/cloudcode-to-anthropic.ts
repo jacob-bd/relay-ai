@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { ServerResponse } from 'node:http';
-import { encodeToolUseId } from '../proxy-shared.js';
+import { encodeToolUseId, isToolInput } from '../proxy-shared.js';
 
 type JsonRecord = Record<string, unknown>;
 type LogFn = (message: string | (() => string)) => void;
@@ -66,6 +66,15 @@ function getParts(candidate: JsonRecord): JsonRecord[] {
   const content = candidate.content as JsonRecord | undefined;
   const parts = content?.parts as JsonRecord[] | undefined;
   return parts ?? [];
+}
+
+function readFunctionCall(value: unknown) {
+  if (!isToolInput(value) || typeof value.name !== 'string' || !value.name.trim()) {
+    throw new Error('Invalid Cloud Code function call');
+  }
+  const args = value.args === undefined ? {} : value.args;
+  if (!isToolInput(args)) throw new Error('Invalid Cloud Code function arguments');
+  return { name: value.name, args };
 }
 
 function getFinishReason(candidate: JsonRecord): string | null {
@@ -229,12 +238,10 @@ export async function streamCloudCodeToAnthropic(
           index: state.blockIdx,
           delta: { type: 'text_delta', text: part.text },
         });
-      } else if (part.functionCall && typeof part.functionCall === 'object') {
+      } else if (part.functionCall !== undefined) {
         // Tool call — accumulate; emitted at finish
-        const fc = part.functionCall as JsonRecord;
         state.toolCalls.push({
-          name: (fc.name as string | undefined) ?? '',
-          args: (fc.args as JsonRecord | undefined) ?? {},
+          ...readFunctionCall(part.functionCall),
           signature: signature ?? state.pendingThoughtSignature,
         });
         state.pendingThoughtSignature = undefined;
@@ -332,14 +339,14 @@ export async function collectCloudCodeToAnthropic(
         const existing = content.find(b => b.type === 'text') as JsonRecord | undefined;
         if (existing) existing.text = (existing.text as string) + part.text;
         else content.push({ type: 'text', text: part.text });
-      } else if (part.functionCall && typeof part.functionCall === 'object') {
-        const fc = part.functionCall as JsonRecord;
+      } else if (part.functionCall !== undefined) {
+        const fc = readFunctionCall(part.functionCall);
         const rawToolId = `toolu_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
         content.push({
           type: 'tool_use',
           id: encodeToolUseId(rawToolId, signature ?? pendingThoughtSignature),
           name: fc.name,
-          input: fc.args ?? {},
+          input: fc.args,
         });
         pendingThoughtSignature = undefined;
       }

@@ -69,6 +69,21 @@ describe('SDK finish evidence', () => {
 });
 
 describe('generateAnthropicResponse with the real SDK stream collector', () => {
+  it('does not turn an SDK-invalid tool with parseable arguments into a Claude tool_use', async () => {
+    const chunks: LanguageModelV4StreamPart[] = [
+      { type: 'stream-start', warnings: [] },
+      { type: 'tool-call', toolCallId: 'x', toolName: 'Unavailable', input: '{}' },
+      { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } } },
+    ];
+    let raw = '';
+    await streamAnthropicResponse(streamingModel(chunks), params, 'm', c => { raw += c; });
+    expect(raw).toContain('event: error');
+    expect(raw).not.toMatch(/tool_use|message_stop/);
+    await expect(generateAnthropicResponse(streamingModel(chunks), params, 'm', { forceStream: true }))
+      .rejects.toThrow(/tool/i);
+  });
+
   it('rejects partial text when the SDK resolves its result promises after an error', async () => {
     const error = Object.assign(new Error('interrupted'), { statusCode: 429 });
     const model = streamingModel([

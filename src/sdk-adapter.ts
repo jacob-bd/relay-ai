@@ -11,6 +11,7 @@ import {
   type FullStreamPart,
   grabRoundTripSignature,
   streamFinishError,
+  isToolInput,
 } from './proxy-shared.js';
 import {
   deepMergeProviderOptions,
@@ -292,12 +293,6 @@ export function translateMessages(
   return out;
 }
 
-// The SDK can return the raw, truncated JSON string on an invalid tool call.
-// Object.entries would turn that string into a dictionary of character offsets.
-function isToolInput(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
 /** Strip top-level null values so models that emit `null` for optional params don't fail schema validation. */
 function stripNullInputs(input: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -497,7 +492,7 @@ export async function writeAnthropicStream(
         break;
 
       case 'tool-call': {
-        if (!isToolInput(part.input)) return fail('Invalid tool call arguments');
+        if (part.invalid || !part.toolName?.trim() || !isToolInput(part.input)) return fail('Invalid tool call');
         finishReason = 'tool_use';
         const toolCallId = part.toolCallId ?? '';
         const pendingStart = pendingToolStarts.get(toolCallId);
@@ -614,7 +609,7 @@ export async function generateAnthropicResponse(
     content: [
       ...(text ? [{ type: 'text', text }] : []),
       ...toolCalls.map(tc => {
-        if (!isToolInput(tc.input)) throw new Error('Invalid tool call arguments');
+        if (tc.invalid || !tc.toolName?.trim() || !isToolInput(tc.input)) throw new Error('Invalid tool call');
         let input = tc.input;
         if (subagentRouting && tc.toolName === 'Agent') {
           const normalized = prepareClaudeAgentInput(tc.input, subagentRouting);

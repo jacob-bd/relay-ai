@@ -265,6 +265,21 @@ describe('cloud-code handler 401 retry', () => {
     } finally { clearTimeout(timer!); }
   });
 
+  it.each([true, false])('validates Cloud Code tool names and object arguments before forwarding (stream=%s)', async stream => {
+    const response = (functionCall: unknown) => new Response('data: ' + JSON.stringify({
+      response: { candidates: [{ content: { parts: [{ functionCall }] }, finishReason: 'STOP' }] },
+    }) + '\n\n');
+    for (const bad of [{ name: 'Read', args: '{"file":' }, { name: 'Read', args: [] }, { args: {} }]) {
+      const result = await cloudReply(response(bad), stream);
+      if (stream) expect(result.body.match(/^event: error$/gm)).toHaveLength(1);
+      else expect(result.status).toBe(502);
+      expect(result.body).not.toMatch(/tool_use|message_stop/);
+    }
+    const ok = await cloudReply(response({ name: 'NoArgs' }), stream);
+    expect(ok.body).toContain('NoArgs');
+    expect(ok.body).toContain('tool_use');
+  });
+
   it('reads the final Cloud Code event without a trailing newline', async () => {
     const reply = await cloudReply(new Response('data:{"response":{"candidates":[{"content":{"parts":[{"text":"complete"}]},"finishReason":"STOP"}]}}'));
     expect(reply.body).toContain('complete');
