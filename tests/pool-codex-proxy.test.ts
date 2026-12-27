@@ -14,6 +14,24 @@ const route: CodexPoolRoute = {
   })(); },
 };
 describe('Codex proxy pool integration', () => {
+  it('preserves the incomplete event on a collected WebSocket turn', async () => {
+    const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, async () => [{
+      ...route,
+      async open() { return (async function* () {
+        yield { type: 'text-delta', id: 't', text: 'partial' };
+        yield { type: 'finish', finishReason: 'length' };
+      })(); },
+    }]);
+    const proxy = await startCodexProxy([], { requireAuth: false, pool: runtime });
+    const ws = new WebSocket('ws://127.0.0.1:' + proxy.port + '/v1/responses');
+    try {
+      await once(ws, 'open');
+      ws.send(JSON.stringify({ model: FREE_POOL_MODEL_ID, input: 'hi',
+        client_metadata: { session_id: 's', thread_id: 't', turn_id: '1' } }));
+      const [raw] = await once(ws, 'message', { signal: AbortSignal.timeout(2000) });
+      expect(JSON.parse(raw.toString())).toMatchObject({ type: 'response.incomplete', response: { status: 'incomplete' } });
+    } finally { ws.terminate(); proxy.close(); }
+  });
   it.each(['http', 'ws'])('fails the original %s pool response when a member drops mid-answer', async protocol => {
     const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, async () => [{
       ...route,

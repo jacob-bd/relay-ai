@@ -54,7 +54,8 @@ export async function* trackClaudePoolSignatures(
     const anthropic = (part.providerMetadata as { anthropic?: { signature?: string } } | undefined)?.anthropic?.signature;
     const signature = anthropic ?? grabRoundTripSignature(part);
     if (part.type === 'tool-input-start') {
-      if (signature && part.id) starts.set(part.id, signature);
+      const id = part.id ?? part.toolCallId;
+      if (signature && id) starts.set(id, signature);
       yield { ...event, providerMetadata: undefined };
     } else if (part.type === 'tool-call' && owner) {
       const sig = signature ?? starts.get(part.toolCallId ?? '');

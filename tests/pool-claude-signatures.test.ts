@@ -17,7 +17,7 @@ const account = (id: string, npm = '@ai-sdk/google'): LocalProvider => ({ id, na
 }] });
 const revision = (p: LocalProvider) => poolEndpointRevision({ providerId: p.id, npm: p.models[0].npm!, baseURL: p.models[0].apiBaseUrl, upstreamModelId: 'm' });
 const member = (p: LocalProvider) => ({ providerId: p.id, modelId: 'm' });
-async function emit(p: LocalProvider, sig: string, thinking = false, stream = true, signedAt?: 'start' | 'call') {
+async function emit(p: LocalProvider, sig: string, thinking = false, stream = true, signedAt?: 'start' | 'call' | 'legacy') {
   const chunks: string[] = [];
   const events: PoolEvent[] = thinking ? [
     { type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', text: 'thought' },
@@ -25,10 +25,10 @@ async function emit(p: LocalProvider, sig: string, thinking = false, stream = tr
     { type: 'text-delta', text: 'OK' },
   ] : [{ type: 'tool-call', toolCallId: 'upstream_call', toolName: 'read', input: {}, providerMetadata: { google: { thoughtSignature: sig } } }];
   if (signedAt) {
-    if (signedAt === 'start') delete events[0]!.providerMetadata;
+    if (signedAt !== 'call') delete events[0]!.providerMetadata;
     events.unshift({
-      type: 'tool-input-start', id: 'upstream_call', toolName: 'read',
-      ...(signedAt === 'start' ? { providerMetadata: { google: { thoughtSignature: sig } } } : {}),
+      type: 'tool-input-start', [signedAt === 'legacy' ? 'toolCallId' : 'id']: 'upstream_call', toolName: 'read',
+      ...(signedAt !== 'call' ? { providerMetadata: { google: { thoughtSignature: sig } } } : {}),
     });
   }
   const result = await serveClaudePool({ pool: { members: [member(p)], effort: 'auto' }, routes: [{
@@ -73,7 +73,7 @@ describe('Claude pool signature provenance', () => {
       expect(tool).not.toHaveBeenCalled();
     } finally { tool.mockRestore(); }
   });
-  it.each(['start', 'call'] as const)('pairs start and final ids when the signature arrives at %s', async signedAt => {
+  it.each(['start', 'call', 'legacy'] as const)('pairs start and final ids when the signature arrives at %s', async signedAt => {
     for (const stream of [true, false]) {
       const owner = account('paired');
       const call = await emit(owner, 'SIGNED', false, stream, signedAt);

@@ -1774,7 +1774,8 @@ export async function startCodexProxy(
               const response = await opts.pool.respond(req.headers, body, socketAbort.signal, writer.write);
               wsKeepalive.stop();
               if (body.stream !== true && !socketClosing && !socket.destroyed) {
-                sendWsEvent('event: response.completed\ndata: ' + JSON.stringify({ type: 'response.completed', response }) + '\n\n');
+                const type = response.status === 'incomplete' ? 'response.incomplete' : 'response.completed';
+                sendWsEvent('event: ' + type + '\ndata: ' + JSON.stringify({ type, response }) + '\n\n');
               }
             } catch (err) {
               wsKeepalive.stop();
