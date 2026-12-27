@@ -1,9 +1,10 @@
+import { getEventListeners } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { poolErrorDetail } from '../src/pool/diagnostic.js';
-import { formatPoolActivityLine, describePoolFailure, poolRouteMember, readPoolActivity, recordPoolActivity, clearPoolActivity } from '../src/pool/activity.js';
+import { followPoolActivity, formatPoolActivityLine, describePoolFailure, poolRouteMember, readPoolActivity, recordPoolActivity, clearPoolActivity } from '../src/pool/activity.js';
 
 describe('pool activity log', () => {
   beforeEach(() => { process.env['RELAY_AI_HOME'] = mkdtempSync(join(tmpdir(), 'relay-activity-')); });
@@ -37,8 +38,22 @@ describe('pool activity log', () => {
 
 describe('following the log', () => {
   beforeEach(() => { process.env['RELAY_AI_HOME'] = mkdtempSync(join(tmpdir(), 'relay-activity-follow-')); });
+  it('retains only the current poll while idle and releases it on abort', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const done = followPoolActivity(() => {}, controller.signal);
+    try {
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
+    } finally {
+      controller.abort();
+      await done;
+      vi.useRealTimers();
+    }
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+  });
+
   it('delivers new entries as they are appended and ignores older ones', async () => {
-    const { followPoolActivity } = await import('../src/pool/activity.js');
     recordPoolActivity({ target: 'claude', event: 'served', providerId: 'old', modelId: 'old' });
     const seen: string[] = [];
     const controller = new AbortController();
