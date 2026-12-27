@@ -20,6 +20,18 @@ export function isStreamOnlyModel(model: unknown): boolean {
   return typeof model === 'object' && model !== null && streamOnlyModels.has(model);
 }
 
+/**
+ * Older implementations expose eager promises that reject independently on
+ * abort. The current SDK uses getters instead. Reading one starts another
+ * consumer of the response, even if nobody needs its value.
+ */
+export function guardEagerStreamPromises(result: object): void {
+  for (const key of ['text', 'toolCalls', 'toolResults', 'finishReason', 'usage', 'response']) {
+    const field = Object.getOwnPropertyDescriptor(result, key);
+    if (field && 'value' in field) Promise.resolve(field.value).catch(() => {});
+  }
+}
+
 type GenerateTextArgs = Parameters<typeof generateText>[0];
 type GenerateTextOutput = Awaited<ReturnType<typeof generateText>>;
 
@@ -41,7 +53,7 @@ export async function generateTextStreamingIfRequired(args: GenerateTextArgs, fo
     ...(args as Parameters<typeof streamText>[0]),
     onError: event => { firstStreamError ??= event; },
   });
-  Promise.resolve(result.toolResults).catch(() => {});
+  guardEagerStreamPromises(result);
 
   let collected: GeneratedText;
   try {

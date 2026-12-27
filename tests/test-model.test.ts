@@ -7,6 +7,15 @@ import { probeModel, testModel } from '../src/test-model.js';
 const parts = (...events: any[]) => ({ stream: (async function* () { yield* events; })() });
 beforeEach(() => { vi.clearAllMocks(); mocks.create.mockResolvedValue({}); });
 describe('context probe early stop', () => {
+ it('does not start extra consumers by reading lazy stream results', async () => {
+  const getter = vi.fn(() => { throw new Error('unexpected lazy result read'); });
+  const result = Object.create({ get response() { return getter(); } });
+  Object.defineProperty(result, 'text', { get: getter });
+  result.stream = parts({ type: 'text-delta', text: 'OK' }).stream;
+  mocks.stream.mockReturnValue(result);
+  expect(await probeModel('groq-2', 'test', AbortSignal.timeout(5_000))).toEqual({ chat: true });
+  expect(getter).not.toHaveBeenCalled();
+ });
  it('does not crash the process when aborting after the first text token', async () => {
   const aborted = new DOMException('This operation was aborted', 'AbortError');
   const reject = () => Promise.reject(aborted);

@@ -1,3 +1,4 @@
+import { guardEagerStreamPromises } from '../stream-only-model.js';
 import type { PoolHealthStore } from './health.js';
 import { poolFailure, type PoolFailure } from './errors.js';
 import { streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
@@ -34,10 +35,7 @@ export function sdkPoolRoute(
     const result = streamText({
       model, ...request, maxRetries: 0, abortSignal, onError: () => {},
     } as Parameters<typeof streamText>[0]);
-    // SDK promises can reject independently after stream cancellation.
-    for (const promise of [result.text, result.toolCalls, result.toolResults, result.finishReason, result.usage, result.response]) {
-      Promise.resolve(promise).catch(() => {});
-    }
+    guardEagerStreamPromises(result);
     return result.stream as AsyncIterable<PoolEvent>;
   }, health);
 }

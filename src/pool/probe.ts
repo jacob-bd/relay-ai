@@ -1,3 +1,4 @@
+import { guardEagerStreamPromises } from '../stream-only-model.js';
 import { streamText, tool, jsonSchema, type LanguageModel } from 'ai';
 import { poolFailure, type PoolFailure } from './errors.js';
 
@@ -30,7 +31,7 @@ export async function probePoolModel(
         }),
       }, onError: () => {},
     });
-    for (const promise of [response.text, response.toolCalls, response.finishReason, response.usage, response.response]) Promise.resolve(promise).catch(() => {});
+    guardEagerStreamPromises(response);
     let validTool = false;
     let finish = '';
     for await (const part of response.stream) {
@@ -74,9 +75,7 @@ export async function probePoolEffort(
       model, abortSignal, maxRetries: 0, maxOutputTokens: 32,
       prompt: 'Reply with exactly OK.', providerOptions: providerOptions as never, onError: () => {},
     });
-    for (const promise of [response.text, response.toolCalls, response.finishReason, response.usage, response.response]) {
-      Promise.resolve(promise).catch(() => {});
-    }
+    guardEagerStreamPromises(response);
     let text = '';
     let finish = '';
     for await (const part of response.stream) {

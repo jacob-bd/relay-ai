@@ -27,7 +27,7 @@ import {
 } from './provider-factory.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
 import { normalizeToolSchemaForNpm } from './tool-schema.js';
-import { generateTextStreamingIfRequired } from './stream-only-model.js';
+import { generateTextStreamingIfRequired, guardEagerStreamPromises } from './stream-only-model.js';
 
 export { silenceSdkWarnings };
 
@@ -1648,13 +1648,7 @@ export async function streamResponsesResponse(
     try {
       const { toolContext, ...sdkParams } = params;
       const result = streamText({ model, ...sdkParams, maxRetries: 0, abortSignal: signal, onError: () => {} } as Parameters<typeof streamText>[0]);
-      // Prevent unhandled promise rejections on stream properties:
-      Promise.resolve(result.text).catch(() => {});
-      Promise.resolve(result.toolCalls).catch(() => {});
-      Promise.resolve(result.toolResults).catch(() => {});
-      Promise.resolve(result.finishReason).catch(() => {});
-      Promise.resolve(result.usage).catch(() => {});
-      Promise.resolve(result.response).catch(() => {});
+      guardEagerStreamPromises(result);
 
       const watchedStream = (async function* () {
         try {
