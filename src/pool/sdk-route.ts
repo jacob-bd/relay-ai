@@ -33,7 +33,7 @@ export function sdkPoolRoute(
   }
   return poolRouteFromStream(evidence, abortSignal => {
     const { stream } = openSdkStream({
-      model, ...request, maxRetries: 0, abortSignal, onError: () => {},
+      model, ...request, maxRetries: 0, abortSignal,
     } as Parameters<typeof openSdkStream>[0]);
     return stream as AsyncIterable<PoolEvent>;
   }, health);

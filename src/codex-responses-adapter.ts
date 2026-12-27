@@ -1058,6 +1058,8 @@ function trackRepetition(current: string, prev: RepeatTracker): RepeatTracker {
 }
 
 export interface WriteResponsesStreamOptions {
+  /** Client cancellation is not a provider timeout. */
+  clientSignal?: AbortSignal;
   /** Called when the stream is force-stopped (repetition loop) BEFORE breaking out of
    *  fullStream. Breaking alone does not cancel the SDK's upstream request — the SDK
    *  keeps consuming internally to settle its own promises — so the caller must abort. */
@@ -1419,7 +1421,9 @@ export async function writeResponsesStream(
         // this case a timed-out request would finalize as status:"completed" and
         // Codex would treat dead-connection silence as a valid empty answer.
         const msg = `stream aborted: ${part.reason ?? 'no data received from provider'}`;
-        process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}\n`);
+        if (!options?.clientSignal?.aborted) {
+          process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}\n`);
+        }
         onDone?.({
           reasoningChars: reasoningText.length,
           reasoningPreview: reasoningText.slice(0, 200),
@@ -1647,7 +1651,7 @@ export async function streamResponsesResponse(
   return streamActivity.run(resetLiveness, async () => {
     try {
       const { toolContext, ...sdkParams } = params;
-      const { stream } = openSdkStream({ model, ...sdkParams, maxRetries: 0, abortSignal: signal, onError: () => {} } as Parameters<typeof openSdkStream>[0]);
+      const { stream } = openSdkStream({ model, ...sdkParams, maxRetries: 0, abortSignal: signal } as Parameters<typeof openSdkStream>[0]);
 
       const watchedStream = (async function* () {
         try {
@@ -1669,6 +1673,7 @@ export async function streamResponsesResponse(
       })();
 
       await writeResponsesStream(watchedStream, modelId, write, onDone, onProgress, {
+        clientSignal: params.abortSignal,
         onForceStop: reason => abort.abort(new Error(reason)),
         toolContext,
         disableDsml: !sdkParams.tools || sdkParams.toolChoice === 'none',

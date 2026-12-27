@@ -1,7 +1,7 @@
 import { WebSocket } from 'ws';
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { startProxyCatalog } from '../src/proxy.js';
 import { startCodexProxy } from '../src/codex-proxy.js';
 import { startGeminiProxy } from '../src/gemini-proxy.js';
@@ -103,6 +103,7 @@ it.each(['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 'Chat API',
   '%s stops the upstream after a terminal error without EOF', async name => {
     const { url, headers, body } = targets.get(name === 'Codex WS' ? 'Codex' : name)!;
     const client = name === 'Codex WS' ? new WebSocket(url.replace('http:', 'ws:'), { headers }) : undefined;
+    const sdkLog = vi.spyOn(console, 'error');
     const abort = new AbortController();
     try {
       if (client) await once(client, 'open');
@@ -122,6 +123,7 @@ it.each(['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 'Chat API',
       res.write('data: {"error":{"message":"upstream-crash","type":"server_error"}}\n\n');
       const [response] = await Promise.all([output, closed]);
       expect(response).toContain('upstream-crash');
+      expect(sdkLog).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ message: 'upstream-crash' }) }));
       expect(res.writableFinished).toBe(false);
       if (client) {
         const next = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
@@ -136,6 +138,7 @@ it.each(['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 'Chat API',
       }
     } finally {
       abort.abort();
+      sdkLog.mockRestore();
       client?.terminate();
       upstream.closeAllConnections();
     }

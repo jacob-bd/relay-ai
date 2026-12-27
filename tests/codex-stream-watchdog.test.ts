@@ -7,6 +7,27 @@ const params = { messages: [{ role: 'user', content: [{ type: 'text', text: 'hi'
 afterEach(() => vi.useRealTimers());
 
 describe('Codex stream liveness versus progress', () => {
+  it.each(['client', 'timeout'])('logs a provider timeout only when the watchdog fired (%s)', async source => {
+    const caller = new AbortController();
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const model = {
+      specificationVersion: 'v4', provider: 'test', modelId: 'test', supportedUrls: {},
+      doStream(options: { abortSignal: AbortSignal }) {
+        return new Promise((_resolve, reject) => {
+          options.abortSignal.addEventListener('abort', () => reject(options.abortSignal.reason));
+          if (source === 'client') caller.abort();
+        });
+      },
+    };
+    try {
+      await streamResponsesResponse(model as never, { ...params, abortSignal: caller.signal } as never,
+        'test', () => {}, undefined, undefined, { idleTimeoutMs: 75 });
+      const warnings = stderr.mock.calls.filter(([message]) => String(message).includes('stream aborted:'));
+      expect(warnings).toHaveLength(source === 'client' ? 0 : 1);
+    } finally {
+      stderr.mockRestore();
+    }
+  });
   it('bounds summary generation when the provider only sends keepalives', async () => {
     vi.useFakeTimers();
     const encoder = new TextEncoder();

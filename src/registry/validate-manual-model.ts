@@ -8,7 +8,7 @@ import type { RegistryProvider } from './types.js';
 /** Consume every event: HTTP 200 and a partial answer do not establish success. */
 async function completeStream(model: LanguageModel, params: SdkCallParams, signal: AbortSignal) {
   const { subagentRouting: _routing, ...call } = params;
-  const { result, stream } = openSdkStream({ model, ...call, maxRetries: 0, abortSignal: signal, onError: () => {} } as Parameters<typeof openSdkStream>[0]);
+  const { result, stream } = openSdkStream({ model, ...call, maxRetries: 0, abortSignal: signal } as Parameters<typeof openSdkStream>[0]);
   // Register handlers immediately for SDK promises; stream errors remain authoritative.
   const output = Promise.all([result.text, result.toolCalls, result.finishReason, result.responseMessages]);
   output.catch(() => {});

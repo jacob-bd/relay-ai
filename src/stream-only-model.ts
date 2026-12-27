@@ -38,7 +38,9 @@ function guardEagerStreamPromises(result: object): void {
 export function openSdkStream(options: Parameters<typeof streamText>[0]) {
   const attempt = new AbortController();
   const abortSignal = options.abortSignal ? AbortSignal.any([options.abortSignal, attempt.signal]) : attempt.signal;
-  const result = streamText({ ...options, abortSignal });
+  // Adapters handle error events. The SDK default also dumps the raw
+  // provider error (including response data) to the terminal.
+  const result = streamText({ onError: () => {}, ...options, abortSignal });
   guardEagerStreamPromises(result);
   return { result, stream: cancelOnReturn(result.stream, attempt) };
 }

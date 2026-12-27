@@ -426,7 +426,6 @@ export async function startGeminiProxy(
           const { stream } = openSdkStream({
             model: languageModel,
             abortSignal: signal,
-            onError: () => {}, // The stream surfaces the error to the client below.
             ...params,
           });
 

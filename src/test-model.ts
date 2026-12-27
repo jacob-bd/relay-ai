@@ -70,7 +70,7 @@ export async function probeModel(providerId: string, modelId: string, signal: Ab
   try {
     const model = await createRelayModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` });
     const { stream } = openSdkStream({ model, prompt: 'Reply with OK.', maxOutputTokens: CONTEXT_PROBE_MAX_TOKENS,
-      maxRetries: 0, abortSignal: AbortSignal.any([signal, controller.signal]), onError: () => {} });
+      maxRetries: 0, abortSignal: AbortSignal.any([signal, controller.signal]) });
     for await (const part of stream) {
       if (part.type === 'error') return inspect(part.error);
       if (part.type === 'text-delta') { controller.abort(); return { chat: true }; }
@@ -204,7 +204,6 @@ export async function testModel(
       }),
       maxRetries: 0,
       abortSignal,
-      onError: () => {},
     });
     let text = '';
     let finished = false;

@@ -29,7 +29,7 @@ export async function probePoolModel(
         relay_pool_probe: tool({ description: 'Harmless enrollment capability probe; it is never executed.',
           inputSchema: jsonSchema<{ value: string }>({ type: 'object', properties: { value: { type: 'string', enum: ['ok'] } }, required: ['value'], additionalProperties: false }),
         }),
-      }, onError: () => {},
+      },
     });
     let validTool = false;
     let finish = '';
@@ -72,7 +72,7 @@ export async function probePoolEffort(
     const abortSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     const { stream } = openSdkStream({
       model, abortSignal, maxRetries: 0, maxOutputTokens: 32,
-      prompt: 'Reply with exactly OK.', providerOptions: providerOptions as never, onError: () => {},
+      prompt: 'Reply with exactly OK.', providerOptions: providerOptions as never,
     });
     let text = '';
     let finish = '';

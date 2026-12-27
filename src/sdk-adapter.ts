@@ -608,7 +608,7 @@ export async function streamAnthropicResponse(
   estimatedInputTokens = 0,
 ): Promise<void> {
   const { subagentRouting, ...providerParams } = params;
-  const { stream } = openSdkStream({ model, ...providerParams, onError: () => {} } as Parameters<typeof openSdkStream>[0]);
+  const { stream } = openSdkStream({ model, ...providerParams } as Parameters<typeof openSdkStream>[0]);
 
   await writeAnthropicStream(
     stream as AsyncIterable<FullStreamPart>,
