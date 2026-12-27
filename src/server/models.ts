@@ -3,6 +3,7 @@ import { resolveContextWindow } from '../context-window.js';
 import { stripOneMContextSuffix } from '../context-model-id.js';
 import { aliasModelId } from '../proxy.js';
 import { maskGatewayModelId } from './vendor-mask.js';
+import { isClinePassOAuth } from '../cline-pass.js';
 import type { FreeStatus } from '../free-models.js';
 import {
   claudeModelFamily,
@@ -339,6 +340,8 @@ export function buildDedupedModelRows(
 
 export function supportsDirectOpenAIChatCompletions(model: ServerModelInfo): boolean {
   return model.modelFormat === 'openai'
+    // ClinePass login uses the SDK's WorkOS credential formatter and 401 retry.
+    && !isClinePassOAuth(model.providerId, model.authType)
     && (
       !!model.completionsUrl
       || model.sourceBackend === 'zen'
