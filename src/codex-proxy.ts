@@ -707,9 +707,12 @@ export function noteProviderOverflow(key: string, sentChars: number, message: st
  */
 export function createOverflowGate(write: (chunk: string) => void, armed: boolean) {
   let decided = !armed;
+  let ended = false;
   let held: { kind: RelayRetryKind; message: string } | undefined;
   return {
     write(chunk: string) {
+      if (ended) return;
+      ended = /^event: response\.(?:failed|completed|incomplete)\n/.test(chunk);
       if (decided) { write(chunk); return; }
       if (chunk.startsWith('event: response.failed')) {
         const data = chunk.split('\n').find(line => line.startsWith('data: '));
@@ -1254,6 +1257,7 @@ export async function startCodexProxy(
             // frame right away; a retried attempt reuses the same id.
             const responseId = newResponseId();
             if (!v2Compaction) writeResponsesCreated(modelId, responseId, rawWrite);
+            let write = rawWrite;
             try {
             for (let attempt = 0; attempt < 2; attempt++) {
               const prepared = await prepare(attempt);
@@ -1267,7 +1271,7 @@ export async function startCodexProxy(
               }
               const params = buildParams(prepared.body);
               const gate = createOverflowGate(rawWrite, attempt === 0 && !v2Compaction);
-              const write = gate.write;
+              write = gate.write;
               let streamFailure: ResponsesStreamSummary | undefined;
               let usage: ResponsesStreamSummary['usage'];
               let thrown: { status: number | string } | undefined;
@@ -1292,11 +1296,12 @@ export async function startCodexProxy(
                 const status = upstreamHttpStatus(err, msg);
                 thrown = { status };
                 if (debug) log(`sdk error: ${route.modelId}: ${msg}`);
-                writeResponsesErrorStream(modelId, msg, write, typeof status === 'number' ? status : 500);
+                writeResponsesErrorStream(modelId, msg, write, typeof status === 'number' ? status : 500, responseId);
               }
               if (signal.aborted) break;
               const held = gate.held();
               if (held) {
+                write = rawWrite;
                 retryKind = held.kind;
                 if (held.kind === 'context') noteProviderOverflow(budgetKey, prepared.sentChars, held.message);
                 if (debug) log(`${retryLogText(held.kind)} from provider; retrying once: model=${route.modelId}`);
@@ -1320,7 +1325,7 @@ export async function startCodexProxy(
                 provider: route.providerId ?? 'relay', routeModel: route.modelId,
                 upstreamModel: route.auditUpstreamModelId ?? route.upstreamModelId, outcome: 'error', status: 500,
               });
-              if (!res.writableEnded) writeResponsesErrorStream(modelId, msg, rawWrite, 500);
+              if (!res.writableEnded) writeResponsesErrorStream(modelId, msg, write, 500, responseId);
             }
             res.end();
           } else {
@@ -1967,6 +1972,8 @@ export async function startCodexProxy(
             externalActive = false;
             return;
           }
+          const responseId = newResponseId();
+          let write = sendWsEvent;
           try {
             const routedBody = await prepareExternalCodexBody(continuation.body, {
               relay: nativePayloadRelay,
@@ -1987,7 +1994,6 @@ export async function startCodexProxy(
             const budgetKey = conversationKey(conversationId, httpBudgetFallbackKey(routedBody));
             const label = routeLogLabel(modelId, route, relayDispatch);
             const v2Compaction = isCodexV2CompactionRequest(body);
-            const responseId = newResponseId();
             if (!v2Compaction) writeResponsesCreated(modelId, responseId, sendWsEvent);
             let retryKind: RelayRetryKind | undefined;
             for (let attempt = 0; attempt < 2; attempt++) {
@@ -2036,14 +2042,15 @@ export async function startCodexProxy(
               }
               params.abortSignal = socketAbort.signal;
               const gate = createOverflowGate(sendWsEvent, attempt === 0 && !v2Compaction);
+              write = gate.write;
               let usage: ResponsesStreamSummary['usage'];
               let thrown: { status: number | string } | undefined;
               streamFailure = undefined;
               try {
                 if (v2Compaction) {
-                  await streamCompactionResponse(languageModel, params, modelId, gate.write);
+                  await streamCompactionResponse(languageModel, params, modelId, write);
                 } else
-                await streamResponsesResponse(languageModel, params, modelId, gate.write, summary => {
+                await streamResponsesResponse(languageModel, params, modelId, write, summary => {
                   if (summary.errorMessage || summary.aborted || summary.incompleteReason) streamFailure = summary;
                   usage = summary.usage;
                   if (debug) {
@@ -2060,11 +2067,12 @@ export async function startCodexProxy(
                 const status = upstreamHttpStatus(err, msg);
                 thrown = { status };
                 if (debug) log(`WS sdk error: ${route.modelId}: ${msg}`);
-                writeResponsesErrorStream(modelId, msg, gate.write, typeof status === 'number' ? status : 500);
+                writeResponsesErrorStream(modelId, msg, write, typeof status === 'number' ? status : 500, responseId);
               }
               if (socketAbort.signal.aborted) break;
               const held = gate.held();
               if (held) {
+                write = sendWsEvent;
                 retryKind = held.kind;
                 if (held.kind === 'context') noteProviderOverflow(budgetKey, prepared.sentChars, held.message);
                 if (debug) log(`WS ${retryLogText(held.kind)} from provider; retrying once: model=${route.modelId}`);
@@ -2095,7 +2103,7 @@ export async function startCodexProxy(
               upstreamModel: route.auditUpstreamModelId ?? route.upstreamModelId, outcome: 'error', status,
             });
             if (debug) log(`WS sdk error: ${route.modelId}: ${msg}`);
-            writeResponsesErrorStream(modelId, msg, sendWsEvent, status);
+            writeResponsesErrorStream(modelId, msg, write, status, responseId);
           }
           externalActive = false;
           })().catch(err => {

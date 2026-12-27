@@ -1863,9 +1863,10 @@ export function responsesErrorBody(
   modelId: string,
   message: string,
   statusCode = 401,
+  responseId = newResponseId(),
 ): Record<string, unknown> {
   return {
-    id: newResponseId(),
+    id: responseId,
     object: 'response',
     model: modelId,
     created_at: Math.floor(Date.now() / 1000),
@@ -1882,9 +1883,9 @@ export function overflowError(message: string): { message: string; type: string;
     : undefined;
 }
 
-export function writeResponsesErrorStream(modelId: string, message: string, write: WriteFn, statusCode = 401): void {
+export function writeResponsesErrorStream(modelId: string, message: string, write: WriteFn, statusCode = 401, responseId?: string): void {
   write(sseChunk('response.failed', {
     type: 'response.failed',
-    response: responsesErrorBody(modelId, message, statusCode),
+    response: responsesErrorBody(modelId, message, statusCode, responseId),
   }));
 }

@@ -2,8 +2,8 @@ import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLanguageModel } from '../src/provider-factory.js';
-import { translateResponsesRequest } from '../src/codex-responses-adapter.js';
-import { startCodexProxy, type CodexProxyHandle } from '../src/codex-proxy.js';
+import { translateResponsesRequest, writeResponsesErrorStream } from '../src/codex-responses-adapter.js';
+import { createOverflowGate, startCodexProxy, type CodexProxyHandle } from '../src/codex-proxy.js';
 
 vi.mock('../src/provider-factory.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/provider-factory.js')>();
@@ -27,6 +27,9 @@ describe('stream path errors after headers (review fix)', () => {
     const text = await res.text();
     expect(text).toContain('event: response.failed');
     expect(text).toContain('translate exploded');
+    const events = text.split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)));
+    expect(events.map(e => e.type)).toEqual(['response.created', 'response.failed']);
+    expect(events[1].response.id).toBe(events[0].response.id);
   }, 10_000);
 });
 
@@ -72,12 +75,41 @@ describe('Codex request failures', () => {
   it('clears the busy flag on session failure and reuses the socket', async () => {
     const ws = await connect();
     vi.mocked(createLanguageModel).mockRejectedValueOnce(new Error('session model unavailable'));
-    const events: { type: string; response?: { error?: { message: string } } }[] = [];
+    const events: { type: string; response?: { id: string; error?: { message: string } } }[] = [];
     ws.on('message', data => events.push(JSON.parse(data.toString())));
     ws.send(JSON.stringify(request));
     await vi.waitFor(() => expect(events[0]?.response?.error?.message).toContain('session model unavailable'));
     ws.send(JSON.stringify(request));
     await vi.waitFor(() => expect(events.at(-1)?.response?.error?.message).toContain('translate exploded'));
     expect(events.map(e => e.type)).toEqual(['response.failed', 'response.created', 'response.failed']);
+    expect(events[2]?.response?.id).toBe(events[1]?.response?.id);
+  });
+});
+
+describe('Codex attempt boundaries', () => {
+  it('keeps the retry invisible even if cleanup throws after the provider overflows', () => {
+    const write = vi.fn();
+    const gate = createOverflowGate(write, true);
+    writeResponsesErrorStream('m', 'prompt is too long: 30000 tokens > 20000 maximum', gate.write, 400);
+    expect(gate.held()?.kind).toBe('context');
+    writeResponsesErrorStream('m', 'cleanup failed', gate.write, 500);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it.each(['completed', 'incomplete', 'failed'])('stops at response.%s even when retry is disabled', terminal => {
+    const write = vi.fn();
+    const gate = createOverflowGate(write, false);
+    gate.write(`event: response.${terminal}\ndata: {}\n\n`);
+    writeResponsesErrorStream('m', 'cleanup failed', gate.write, 500);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('never retries an overflow after output', () => {
+    const write = vi.fn();
+    const gate = createOverflowGate(write, true);
+    gate.write('event: response.output_item.added\ndata: {}\n\n');
+    writeResponsesErrorStream('m', 'prompt is too long: 30000 tokens > 20000 maximum', gate.write, 400);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(gate.held()).toBeUndefined();
   });
 });
