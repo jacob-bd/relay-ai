@@ -101,6 +101,21 @@ describe('listRelayModels', () => {
     expect(readFileSync(path, 'utf8')).toBe(original);
   });
 
+  it('reads a legacy Vertex catalog in place until the current profile takes precedence', () => {
+    writeRegistry([provider({ id: 'vertex-anthropic', templateId: 'vertex-anthropic' })]);
+    mkdirSync(getLegacyAppHome(), { recursive: true });
+    writeFileSync(join(getLegacyAppHome(), 'config.json'), '{}');
+    const vertex = (id: string) => JSON.stringify([{ id, display_name: id }]);
+    writeFileSync(join(getLegacyAppHome(), 'vertex-models.json'), vertex('legacy-id'));
+    const before = readdirSync(home, { recursive: true }).sort();
+    expect(listRelayModels().map(m => m.routeId)).toEqual(['vertex-anthropic::legacy-id']);
+    expect(readdirSync(home, { recursive: true }).sort()).toEqual(before);
+    writeConfig({});
+    expect(listRelayModels().map(m => m.routeId)).not.toContain('vertex-anthropic::legacy-id');
+    writeFileSync(join(home, 'vertex-models.json'), vertex('current-id'));
+    expect(listRelayModels().map(m => m.routeId)).toEqual(['vertex-anthropic::current-id']);
+  });
+
   it('maps pricing snake_case → camelCase and passes contextWindow through', () => {
     writeRegistry([provider({
       modelsCache: {
