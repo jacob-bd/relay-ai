@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { refreshProviderModels } from '../src/registry/refresh-models.js';
-import type { ProviderRegistry } from '../src/registry/types.js';
+import type { ProviderRegistry, RegistryProvider } from '../src/registry/types.js';
 
 vi.mock('../src/registry/fetch-template-models.js', () => ({
   fetchTemplateModels: vi.fn(),
@@ -9,19 +9,99 @@ vi.mock('../src/registry/fetch-anthropic-models.js', () => ({
   fetchAnthropicModels: vi.fn(),
 }));
 vi.mock('../src/registry/io.js', () => ({
-  loadRegistry: vi.fn(() => ({ version: 1, providers: [] })),
+  loadRegistry: vi.fn(),
   saveRegistry: vi.fn(),
+}));
+vi.mock('../src/registry/pricing.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/registry/pricing.js')>(),
+  enrichPricingAsync: vi.fn(),
 }));
 
 import { fetchTemplateModels } from '../src/registry/fetch-template-models.js';
 import { fetchAnthropicModels } from '../src/registry/fetch-anthropic-models.js';
-import { saveRegistry } from '../src/registry/io.js';
+import { loadRegistry, saveRegistry } from '../src/registry/io.js';
+import { enrichPricingAsync } from '../src/registry/pricing.js';
 import * as urlSecurity from '../src/registry/url-security.js';
 
 describe('refreshProviderModels', () => {
   beforeEach(() => {
     vi.mocked(fetchTemplateModels).mockReset();
-    vi.mocked(saveRegistry).mockClear();
+    vi.mocked(loadRegistry).mockReset();
+    vi.mocked(saveRegistry).mockReset();
+    vi.mocked(enrichPricingAsync).mockClear();
+  });
+
+  function gateway(id: string): RegistryProvider {
+    return {
+      id, templateId: 'custom-openai', name: id, enabled: true,
+      authRef: 'keyring:provider:' + id, authType: 'api',
+      api: { npm: '@ai-sdk/openai-compatible', url: 'http://127.0.0.1:8000/v1', headers: { 'X-Plan': 'old' } },
+      addedAt: '2026-01-01T00:00:00.000Z',
+    };
+  }
+
+  async function refreshDuring(edit: (current: ProviderRegistry) => void) {
+    let current: ProviderRegistry = { schemaVersion: 1, providers: [gateway('custom-one'), gateway('custom-two')] };
+    // Each load gets a separate snapshot, like reading providers.json from disk.
+    vi.mocked(loadRegistry).mockImplementation(() => structuredClone(current));
+    vi.mocked(saveRegistry).mockImplementation(next => { current = structuredClone(next); });
+    const snapshot = loadRegistry();
+    vi.mocked(fetchTemplateModels).mockImplementationOnce(async () => {
+      await Promise.resolve();
+      edit(current);
+      return {
+        baseUrl: snapshot.providers[0]!.api.url!,
+        models: [{ id: 'live', name: 'Live', upstreamModelId: 'live', modelFormat: 'openai' }],
+      };
+    });
+    const result = await refreshProviderModels('custom-one', 'fixture-key', snapshot);
+    expect(fetchTemplateModels).toHaveBeenCalledOnce();
+    return { current, snapshot, result };
+  }
+
+  it('merges only the downloaded catalog into the latest registry while preserving concurrent edits', async () => {
+    const { current, snapshot, result } = await refreshDuring(registry => {
+      const target = registry.providers[0]!;
+      target.name = 'Renamed';
+      target.enabled = false;
+      target.hiddenModelIds = ['live'];
+      target.modelDisplayNameOverrides = { live: 'Mine' };
+      target.manualModels = [{
+        id: 'manual', name: 'Manual', upstreamModelId: 'manual', modelFormat: 'openai',
+        source: 'manual', validatedAt: '2026-11-01T00:00:00Z',
+      }];
+      registry.providers = [gateway('custom-three'), target];
+      registry.pricingCacheAt = '2026-11-02T00:00:00Z';
+    });
+    expect(current.providers.map(p => p.id)).toEqual(['custom-three', 'custom-one']);
+    expect(current.pricingCacheAt).toBe('2026-11-02T00:00:00Z');
+    expect(current.providers[1]).toMatchObject({
+      name: 'Renamed', enabled: false, hiddenModelIds: ['live'],
+      modelDisplayNameOverrides: { live: 'Mine' }, manualModels: [{ id: 'manual' }],
+      modelsCache: { models: [{ id: 'live' }] },
+    });
+    expect(snapshot.providers[0]).toEqual(current.providers[1]);
+    expect(snapshot.providers.map(p => p.id)).toEqual(['custom-one', 'custom-two']);
+    expect(result).toMatchObject({ ok: true, name: 'Renamed', modelCount: 2 });
+    expect(saveRegistry).toHaveBeenCalledOnce();
+    expect(enrichPricingAsync).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['the registry is emptied', (r: ProviderRegistry) => { r.providers = []; }],
+    ['the id is reused', (r: ProviderRegistry) => { r.providers[0]!.addedAt = '2026-12-01T00:00:00Z'; }],
+    ['the template changes', (r: ProviderRegistry) => { r.providers[0]!.templateId = 'custom-anthropic'; }],
+    ['the URL changes', (r: ProviderRegistry) => { r.providers[0]!.api.url = 'http://127.0.0.1:9000/v1'; }],
+    ['account headers change', (r: ProviderRegistry) => { r.providers[0]!.api.headers = { 'X-Plan': 'new' }; }],
+    ['the credential reference changes', (r: ProviderRegistry) => { r.providers[0]!.authRef = 'env:NEW_KEY'; }],
+    ['the authentication type changes', (r: ProviderRegistry) => { r.providers[0]!.authType = 'oauth'; }],
+  ] as const)('discards an obsolete response when %s', async (_, edit) => {
+    const { result } = await refreshDuring(edit);
+    expect(loadRegistry).toHaveBeenLastCalledWith(undefined, { persist: false });
+    expect(saveRegistry).not.toHaveBeenCalled();
+    expect(enrichPricingAsync).not.toHaveBeenCalled();
+    expect(result.ok).toBe(false);
+    expect(result.reason).toMatch(/removed|changed|not found/i);
   });
 
   it('rejects restricted provider API URLs before refreshing models', async () => {
@@ -85,6 +165,7 @@ describe('refreshProviderModels', () => {
       }],
     });
 
+    vi.mocked(loadRegistry).mockReturnValue(registry);
     const first = await refreshProviderModels('groq', 'gsk-real-key', registry);
     const second = await refreshProviderModels('groq', 'gsk-real-key', registry);
 
@@ -116,6 +197,7 @@ describe('refreshProviderModels', () => {
       baseUrl: 'http://127.0.0.1:8000/v1',
     });
 
+    vi.mocked(loadRegistry).mockReturnValue(registry);
     const result = await refreshProviderModels('custom-olmx', 'sk-test', registry);
 
     expect(spy).toHaveBeenCalledWith(
@@ -176,6 +258,7 @@ describe('refreshProviderModels', () => {
       baseUrl: 'https://gw.example.com/v1',
     });
 
+    vi.mocked(loadRegistry).mockReturnValue(registry);
     await refreshProviderModels('custom-acme', 'sk-test', registry);
 
     expect(fetchTemplateModels).toHaveBeenCalledWith(
@@ -214,6 +297,7 @@ describe('refreshProviderModels', () => {
       baseUrl: 'https://claude-gw.example.com',
     });
 
+    vi.mocked(loadRegistry).mockReturnValue(registry);
     await refreshProviderModels('custom-claude-gw', 'sk-test', registry);
 
     expect(fetchAnthropicModels).toHaveBeenCalledWith(

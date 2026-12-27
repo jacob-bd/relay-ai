@@ -1,5 +1,6 @@
 // src/registry/refresh-models.ts — user-initiated model list refresh per modelSource
 
+import { isDeepStrictEqual } from 'node:util';
 import { providerKind } from './provider-kind.js';
 import { BACKENDS } from '../constants.js';
 import { localIsoTimestamp } from '../trace-log.js';
@@ -575,27 +576,22 @@ async function refreshApiListProvider(
   };
 }
 
-function updateProviderCache(
-  registry: ProviderRegistry,
-  providerId: string,
+function saveProviderCache(
+  provider: RegistryProvider,
   models: CachedModel[],
   baseUrl?: string,
-): void {
-  const idx = registry.providers.findIndex(p => p.id === providerId);
-  if (idx < 0) return;
+): RegistryProvider | undefined {
+  // Keep the read, identity check and save synchronous. A request can outlive
+  // edits to other providers or even the account that supplied its credentials.
+  const current = loadRegistry(undefined, { persist: false });
+  const idx = current.providers.findIndex(p => p.id === provider.id);
+  const existing = current.providers[idx];
+  if (!existing || existing.addedAt !== provider.addedAt || existing.templateId !== provider.templateId
+    || existing.authRef !== provider.authRef || existing.authType !== provider.authType
+    || !isDeepStrictEqual(existing.api, provider.api)) return undefined;
+
   const now = localIsoTimestamp();
-  // A UI add/remove may have completed while the catalog request was in flight.
-  const currentProviders = new Map(loadRegistry().providers.map(p => [p.id, p]));
-  for (const entry of registry.providers) {
-    const current = currentProviders.get(entry.id);
-    if (current) {
-      entry.manualModels = current.manualModels;
-      if (current.modelDisplayNameOverrides) entry.modelDisplayNameOverrides = current.modelDisplayNameOverrides;
-      else delete entry.modelDisplayNameOverrides;
-    }
-  }
-  const existing = registry.providers[idx]!;
-  registry.providers[idx] = {
+  const updated = {
     ...existing,
     refreshedAt: now,
     api: baseUrl ? { ...existing.api, url: baseUrl } : existing.api,
@@ -604,6 +600,9 @@ function updateProviderCache(
       models,
     },
   };
+  current.providers[idx] = updated;
+  saveRegistry(current);
+  return updated;
 }
 
 function compatibleCachedModels(provider: RegistryProvider, models: CachedModel[]): CachedModel[] {
@@ -797,15 +796,20 @@ export async function refreshProviderModels(
       };
     }
 
-    updateProviderCache(registry, providerId, enriched, baseUrl);
-    saveRegistry(registry);
+    const updated = saveProviderCache(provider, enriched, baseUrl);
+    if (!updated) {
+      return { id: provider.id, name: provider.name, ok: false, reason: 'Provider was removed or changed during refresh. Try again.' };
+    }
+    // Batch workers already resolved credentials for their original endpoints.
+    const idx = registry.providers.indexOf(provider);
+    if (idx >= 0) registry.providers[idx] = updated;
     enrichPricingAsync();
 
     return {
       id: provider.id,
-      name: provider.name,
+      name: updated.name,
       ok: true,
-      modelCount: getAgentProviderModels(registry.providers.find(p => p.id === providerId)!).length,
+      modelCount: getAgentProviderModels(updated).length,
       previousModelCount: provider.refreshedAt ? previousModelCount : undefined,
       reason: [oauthFallbackReason, incompleteReason].filter(Boolean).join(' ') || undefined,
       ...(refreshNotice ? { notice: refreshNotice } : {}),
@@ -845,9 +849,8 @@ export async function refreshProviderModelsBatch(
 export async function refreshAllProviderModels(
   resolveKey: (provider: RegistryProvider) => Promise<string | null>,
 ): Promise<RefreshModelsResult> {
-  const registry = loadRegistry();
-
   const opencodeKey = await readGlobalOpencodeCredential();
+  const registry = loadRegistry();
 
   if (opencodeKey) {
     let changed = false;
