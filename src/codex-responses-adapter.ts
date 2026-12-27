@@ -1463,8 +1463,9 @@ export async function writeResponsesStream(
 
   // Codex can execute the first output_item.done immediately. Validate the
   // whole batch before emitting any completion, even for delta-only providers.
-  const dsml = loopDetected || incompleteReason || toolStates.length ? null : parseDsmlToolCalls(textFull);
-  if (!incompleteReason && (invalidTool || !toolStates.every(hasCompleteInput) || dsml?.calls.some(call => !call.name.trim()))) {
+  const commitTools = !loopDetected && !incompleteReason;
+  const dsml = commitTools && !toolStates.length ? parseDsmlToolCalls(textFull) : null;
+  if (commitTools && (invalidTool || !toolStates.every(hasCompleteInput) || dsml?.calls.some(call => !call.name.trim()))) {
     return fail(new Error('Invalid or incomplete tool call'));
   }
 
@@ -1511,7 +1512,7 @@ export async function writeResponsesStream(
   // Codex executes output_item.done calls before the terminal response event.
   // Never commit a tool batch from an incomplete generation: partial custom
   // arguments otherwise parse as {} and become executable empty commands.
-  for (const tool of incompleteReason ? [] : toolStates) {
+  for (const tool of commitTools ? toolStates : []) {
     const normalizedArgs = normalizeCodexSubagentArguments(tool.name, tool.args);
     emit('response.function_call_arguments.done', {
       type: 'response.function_call_arguments.done',

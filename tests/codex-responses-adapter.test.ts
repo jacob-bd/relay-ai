@@ -963,6 +963,28 @@ describe('writeResponsesStream', () => {
     }
   });
 
+  it('does not execute queued tools after forcibly stopping a repetition loop', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    try {
+      const chunks: string[] = [];
+      async function* stream() {
+        yield { type: 'tool-call', toolCallId: 'c', toolName: 'write', input: {} };
+        for (let i = 1; i <= 10; i++) {
+          vi.setSystemTime(i * 3000);
+          yield { type: 'text-delta', text: 'A'.repeat(250) };
+        }
+      }
+      await writeResponsesStream(stream(), 'm', c => chunks.push(c));
+      const events = parseSseEvents(chunks.join(''));
+      expect(chunks.join('')).toContain('generation stopped after detecting a repetition loop');
+      expect(events.some(e => e.event === 'response.function_call_arguments.done')).toBe(false);
+      expect(events.some(e => e.event === 'response.output_item.done' && e.data.item.type === 'function_call')).toBe(false);
+      expect(events.at(-1)?.data.response.output.some((item: any) => item.type === 'function_call')).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('does not flag naturally short, non-repeating output as a loop', async () => {
     const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
     const chunks: string[] = [];
