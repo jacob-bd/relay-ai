@@ -5,7 +5,9 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateText, streamText, tool } from 'ai';
+import { generateText, simulateReadableStream, streamText, tool } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { z } from 'zod';
 
 vi.mock('@napi-rs/keyring', () => ({ Entry: class { constructor() { throw new Error('keyring unavailable in test'); } } }));
@@ -20,6 +22,8 @@ vi.mock('../src/provider-factory.js', async importOriginal => {
 
 const { listRelayModels } = await import('../src/core/catalog.js');
 const { createRelayModel } = await import('../src/core/model.js');
+const { createLanguageModel } = await import('../src/provider-factory.js');
+const { poolRouteKey } = await import('../src/pool/continuation.js');
 const { isRelayCoreError } = await import('../src/core/errors.js');
 const { RELAY_POOL_ROUTE_ID } = await import('../src/core/pool-model.js');
 const { poolEndpointRevision } = await import('../src/pool/capabilities.js');
@@ -96,6 +100,7 @@ function setup(urls: string[], options: Options = {}) {
   writeFileSync(join(home, 'config.json'), JSON.stringify({ freePool: {
     enabled: options.enabled ?? true, effort: 'auto',
     members: local.map(p => ({ providerId: p.id, modelId: 'm' })), receipts: options.noReceipts ? [] : receipts } }));
+  return receipts;
 }
 
 describe('Relay Free Pool in Core: catalog', () => {
@@ -301,6 +306,75 @@ describe('Relay Free Pool in Core: model', () => {
   });
 });
 
+describe('Relay Free Pool in Core: collected replies', () => {
+  const start: LanguageModelV4StreamPart = { type: 'stream-start', warnings: [{ type: 'unsupported', feature: 'seed' }] };
+  const finish: LanguageModelV4StreamPart = {
+    type: 'finish', finishReason: { unified: 'stop', raw: 'completed' },
+    usage: { inputTokens: { total: 4, noCache: 1, cacheRead: 3, cacheWrite: 0 }, outputTokens: { total: 3, text: 2, reasoning: 1 } },
+    providerMetadata: { example: { responseId: 'res' } },
+  };
+
+  async function collect(parts: LanguageModelV4StreamPart[]) {
+    const [receipt] = setup([(await upstream('unused')).url]);
+    const model = await createRelayModel(RELAY_POOL_ROUTE_ID) as LanguageModelV4;
+    const stream = simulateReadableStream({ chunks: [start, ...parts, finish], initialDelayInMs: null, chunkDelayInMs: null });
+    vi.mocked(createLanguageModel).mockResolvedValueOnce(new MockLanguageModelV4({ doStream: { stream } }));
+    const result = await model.doGenerate({ prompt: [] });
+    const route = poolRouteKey({ account: 'groq', endpointRevision: receipt!.endpointRevision, model: 'm' });
+    return { result, origin: { 'relay-pool': { route } } };
+  }
+
+  it('keeps tools, files and sources in place even when a block finishes later', async () => {
+    const call = { type: 'tool-call', toolCallId: 'c', toolName: 'read', input: '{}' } as const;
+    const source = { type: 'source', sourceType: 'url', id: 's', url: 'https://example.org' } as const;
+    const file = { type: 'file', mediaType: 'text/plain', data: { type: 'data', data: 'YQ==' } } as const;
+    const { result } = await collect([
+      { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'be' },
+      call, { type: 'text-delta', id: 't', delta: 'fore' }, { type: 'text-end', id: 't' },
+      source, { type: 'reasoning-start', id: 'r' }, file,
+      { type: 'reasoning-delta', id: 'r', delta: 'think' }, { type: 'reasoning-end', id: 'r' },
+      { type: 'text-delta', id: 'last', delta: 'after' },
+    ]);
+    expect(result.content).toEqual([
+      { type: 'text', text: 'before' }, call, source, { type: 'reasoning', text: 'think' }, file, { type: 'text', text: 'after' },
+    ]);
+  });
+
+  it('allows empty ids, concurrent text and reasoning with the same id, and reuse after end', async () => {
+    const { result } = await collect([
+      { type: 'text-start', id: '' }, { type: 'reasoning-start', id: '' },
+      { type: 'reasoning-delta', id: '', delta: 'r1' }, { type: 'text-delta', id: '', delta: 't1' },
+      { type: 'text-end', id: '' }, { type: 'text-start', id: '' },
+      { type: 'reasoning-delta', id: '', delta: 'r2' }, { type: 'reasoning-end', id: '' },
+      { type: 'text-delta', id: '', delta: 't2' }, { type: 'text-end', id: '' },
+    ]);
+    expect(result.content).toEqual([
+      { type: 'text', text: 't1' }, { type: 'reasoning', text: 'r1r2' }, { type: 'text', text: 't2' },
+    ]);
+  });
+
+  it('keeps the latest metadata and member tag per block, plus warnings, usage and finish details', async () => {
+    const { result, origin } = await collect([
+      { type: 'text-start', id: 't', providerMetadata: { example: { item: 'old' } } },
+      { type: 'text-delta', id: 't', delta: 'hi', providerMetadata: { example: { item: 'new' } } },
+      { type: 'text-end', id: 't' },
+      { type: 'reasoning-delta', id: 'r', delta: 'one', providerMetadata: { example: { signature: 'first' } } },
+      { type: 'reasoning-end', id: 'r' },
+      { type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', delta: 'two' },
+      { type: 'reasoning-end', id: 'r', providerMetadata: { example: { signature: 'second' } } },
+    ]);
+    expect(result).toEqual({
+      content: [
+        { type: 'text', text: 'hi', providerMetadata: { example: { item: 'new' }, ...origin } },
+        { type: 'reasoning', text: 'one', providerMetadata: { example: { signature: 'first' }, ...origin } },
+        { type: 'reasoning', text: 'two', providerMetadata: { example: { signature: 'second' }, ...origin } },
+      ],
+      warnings: start.warnings, usage: finish.usage, finishReason: finish.finishReason,
+      providerMetadata: { ...finish.providerMetadata, ...origin },
+    });
+  });
+});
+
 describe('Relay Free Pool in Core: provider state never crosses members', () => {
   const prompt = (origin: string | undefined) => [{ role: 'assistant' as const, content: [
     { type: 'reasoning' as const, text: 'thought', providerOptions: { anthropic: { signature: 'SIG' }, ...(origin ? { 'relay-pool': { route: origin } } : {}) } },
@@ -322,7 +396,7 @@ describe('Relay Free Pool in Core: origin tag on output', () => {
   it('marks parts that carry provider state with the member that produced them, and leaves other parts alone', () => {
     expect(tagPart({ type: 'reasoning-end', id: 'r', providerMetadata: { anthropic: { signature: 'S' } } }, 'k').providerMetadata)
       .toEqual({ anthropic: { signature: 'S' }, 'relay-pool': { route: 'k' } });
-    const bare = { type: 'text-delta', id: 't', delta: 'x' };
+    const bare: LanguageModelV4StreamPart = { type: 'text-delta', id: 't', delta: 'x' };
     expect(tagPart(bare, 'k')).toBe(bare);
   });
 });

@@ -419,50 +419,44 @@ async function* runPool(
 
 /** Collects a pool stream into one non-streaming result. */
 async function generateFromStream(parts: AsyncIterable<Part>): Promise<LanguageModelV4GenerateResult> {
-  const text = new Map<string, { text: string; meta?: Providers }>();
-  const reasoning = new Map<string, { text: string; meta?: Providers }>();
   const content: LanguageModelV4GenerateResult['content'] = [];
-  const order: Array<{ kind: 'text' | 'reasoning'; id: string }> = [];
+  type Block = Extract<typeof content[number], { type: 'text' | 'reasoning' }>;
+  const active = { text: new Map<string, Block>(), reasoning: new Map<string, Block>() };
   let warnings: LanguageModelV4GenerateResult['warnings'] = [];
-  let finishReason = undefined as unknown as LanguageModelV4GenerateResult['finishReason'];
-  let usage = undefined as unknown as LanguageModelV4GenerateResult['usage'];
-  let providerMetadata: Providers | undefined;
-  const open = (map: typeof text, kind: 'text' | 'reasoning', id: string, meta?: Providers) => {
-    if (!map.has(id)) { map.set(id, { text: '', ...(meta ? { meta } : {}) }); order.push({ kind, id }); }
-  };
+  // The coordinator rejects streams without a valid finish. Drain it fully so it records success.
+  let finish!: Extract<Part, { type: 'finish' }>;
   for await (const part of parts) {
-    const p = part as Part & { id?: string; delta?: string; providerMetadata?: Providers };
-    switch (p.type) {
-      case 'stream-start': warnings = (p as { warnings: typeof warnings }).warnings; break;
-      case 'text-start': open(text, 'text', p.id!, p.providerMetadata); break;
-      case 'text-delta': open(text, 'text', p.id!); text.get(p.id!)!.text += p.delta ?? ''; break;
-      case 'text-end': if (p.providerMetadata) { open(text, 'text', p.id!); text.get(p.id!)!.meta = p.providerMetadata; } break;
-      case 'reasoning-start': open(reasoning, 'reasoning', p.id!, p.providerMetadata); break;
-      case 'reasoning-delta': open(reasoning, 'reasoning', p.id!); reasoning.get(p.id!)!.text += p.delta ?? ''; break;
-      case 'reasoning-end': if (p.providerMetadata) { open(reasoning, 'reasoning', p.id!); reasoning.get(p.id!)!.meta = p.providerMetadata; } break;
+    switch (part.type) {
+      case 'stream-start': warnings = part.warnings; break;
+      case 'text-start': case 'text-delta': case 'text-end':
+      case 'reasoning-start': case 'reasoning-delta': case 'reasoning-end': {
+        const type = part.type.startsWith('text-') ? 'text' : 'reasoning';
+        const ending = part.type === 'text-end' || part.type === 'reasoning-end';
+        const existing = active[type].get(part.id);
+        if (!existing && ending && !part.providerMetadata) break;
+        const block: Block = existing ?? { type, text: '' };
+        if (!existing) {
+          // Reserve the first position even when the provider omits the start or interleaves other parts.
+          content.push(block);
+          active[type].set(part.id, block);
+        }
+        if ('delta' in part) block.text += part.delta ?? '';
+        if (part.providerMetadata) block.providerMetadata = part.providerMetadata;
+        if (ending) active[type].delete(part.id);
+        break;
+      }
       case 'tool-call': case 'file': case 'source':
-        order.push({ kind: 'text', id: '' });
-        content.push(p as never);
+        content.push(part);
         break;
-      case 'finish':
-        finishReason = (p as { finishReason: typeof finishReason }).finishReason;
-        usage = (p as { usage: typeof usage }).usage;
-        providerMetadata = p.providerMetadata;
-        break;
+      case 'finish': finish = part; break;
       default: break;
     }
   }
-  // Text and reasoning go ahead of tool calls and other parts, which is the order every provider emits.
-  const leading: LanguageModelV4GenerateResult['content'] = [];
-  for (const entry of order) {
-    if (entry.id === '') continue;
-    const source = (entry.kind === 'text' ? text : reasoning).get(entry.id)!;
-    leading.push({ type: entry.kind, text: source.text, ...(source.meta ? { providerMetadata: source.meta } : {}) } as never);
-  }
+  const { finishReason, usage, providerMetadata } = finish;
   return {
-    content: [...leading, ...content], finishReason, usage, warnings,
+    content, finishReason, usage, warnings,
     ...(providerMetadata ? { providerMetadata } : {}),
-  } as LanguageModelV4GenerateResult;
+  };
 }
 
 /** The pool as a LanguageModel. Pool settings are read on every call. */
