@@ -1123,6 +1123,39 @@ describe('cloud-code-gateway', () => {
     expect(text).not.toContain('node_modules');
   });
 
+  it('isolates reasoning by conversation, including nested sessions, and drops old entries', async () => {
+    const handle = await start();
+    const replay = [
+      { role: 'model', parts: [{ functionCall: { name: 'Read', args: {} } }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'Read', response: { content: 'ok' } } }] },
+    ];
+    async function turn(session?: string, thought?: string, requestId?: string) {
+      if (thought) vi.mocked(streamText).mockImplementationOnce(() => ({
+        stream: (async function* () {
+          yield { type: 'reasoning-delta', id: 'r', text: thought };
+          yield { type: 'tool-call', toolCallId: 't', toolName: 'Read', input: {} };
+          yield { type: 'finish', finishReason: 'tool-calls', totalUsage: {} };
+        })(),
+      }) as any);
+      const res = await postJson(handle, '/v1internal:streamGenerateContent?alt=sse', {
+        model: testRoutes[0]!.catalogId, requestId, session_id: requestId ? 'shared-client' : undefined,
+        request: { session_id: session, contents: thought ? [{ role: 'user', parts: [{ text: 'go' }] }] : replay },
+      });
+      expect(res.status, await res.text()).toBe(200);
+      return JSON.stringify(vi.mocked(streamText).mock.calls.at(-1)![0].messages);
+    }
+    await turn('first', 'private plan');
+    expect(await turn('first')).toContain('private plan');
+    expect(await turn('other')).not.toContain('private plan');
+    await turn(undefined, 'unscoped plan');
+    expect(await turn()).not.toContain('unscoped plan');
+    await turn(undefined, 'local only', 'agent/thread-one/turn-1');
+    expect(await turn(undefined, undefined, 'agent/thread-two/turn-2')).not.toContain('local only');
+    for (let i = 0; i < 64; i++) await turn(`session-${i}`, `plan ${i}`);
+    expect(await turn('first')).not.toContain('private plan');
+    expect(await turn('session-63')).toContain('plan 63');
+  });
+
   it('echoes DeepSeek reasoning back when Antigravity replays a tool-call turn without thought parts', async () => {
     let secondRequestArgs: any;
     vi.mocked(streamText)

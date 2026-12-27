@@ -22,6 +22,7 @@ import { silenceSdkWarnings } from '../sdk-adapter.js';
 import { formatUpstreamError, formatUpstreamErrorTrace } from '../codex/upstream-error.js';
 import { pipeResponseBody, readBody, responseAbortSignal } from '../http-utils.js';
 import { fetchWithOAuthRetry } from '../upstream-forward.js';
+import { RecentSessions } from '../session-cache.js';
 import {
   sanitizeUnsupportedInlineData,
   summarizeSdkRequestForTrace,
@@ -145,7 +146,7 @@ export async function startCloudCodeGateway(
   const selectedSlotRoutes = resolveRelayCatalogSlots(injectedCatalog, routes, templateKey, slotOptions);
   const selectedSlotIds = new Set<string>();
   const routeMap = new Map<string, AntigravityRoute>();
-  const reasoningEchoesByConversation = new Map<string, string[]>();
+  const reasoningEchoesByConversation = new RecentSessions<string[]>();
   for (const { slotId, route } of selectedSlotRoutes) {
     selectedSlotIds.add(slotId);
     routeMap.set(slotId, route);
@@ -326,8 +327,11 @@ export async function startCloudCodeGateway(
           const baseProviderOptions = providerOptionsCache.get(route.catalogId);
           if (trace) log(`[gateway]   provider options: ${JSON.stringify(baseProviderOptions ?? {})}`);
           const isStream = lowerUrl.includes('stream');
-          const conversationKey = conversationKeyFromRequest(parsed);
-          const conversationSessionId = antigravityConversationId(parsed, req.headers);
+          const thread = conversationKeyFromRequest(parsed);
+          const conversationSessionId = extractConversationId(req.headers, parsed) ?? thread;
+          // Tool loops can omit thought parts. Only replay from an identified
+          // conversation, never from another client's last anonymous request.
+          const conversationKey = thread ?? conversationSessionId ?? extractConversationId(undefined, parsed?.request);
           const optionsFor = (target: AntigravityRoute): TranslateRequestOptions => {
             const requestHeaders = openCodeGoHeaders(
               target.providerId,
@@ -336,13 +340,13 @@ export async function startCloudCodeGateway(
               target.headers,
             );
             return {
-              ...reasoningEchoOptionsForRoute(target, parsed, reasoningEchoesByConversation),
+              ...reasoningEchoOptionsForRoute(target, conversationKey, reasoningEchoesByConversation),
               ...(requestHeaders ? { requestHeaders } : {}),
             };
           };
           const requestOptions = optionsFor(route);
           const rememberReasoning = (reasoning: string, answeredBy?: AntigravityRoute) => {
-            if (!shouldEchoReasoningForRoute(answeredBy ?? route)) return;
+            if (!conversationKey || !shouldEchoReasoningForRoute(answeredBy ?? route)) return;
             rememberReasoningEcho(reasoningEchoesByConversation, conversationKey, reasoning);
           };
 
@@ -532,23 +536,9 @@ function reasoningOutputText(reasoning: unknown): string {
   return '';
 }
 
-function conversationKeyFromRequest(parsed: Record<string, unknown> | undefined): string {
-  const requestId = typeof parsed?.requestId === 'string' ? parsed.requestId : '';
-  const segments = requestId.split('/');
-  if (segments.length >= 2 && segments[0] && segments[1]) {
-    return `${segments[0]}/${segments[1]}`;
-  }
-  return 'global';
-}
-
 /** Cloud Code requestId is `agent/<conversation>/<turn>`; only the stable
  * conversation prefix is suitable for OpenCode's conversation header. */
-function antigravityConversationId(
-  parsed: Record<string, unknown> | undefined,
-  headers?: Record<string, string | string[] | undefined>,
-): string | undefined {
-  const explicit = extractConversationId(headers, parsed);
-  if (explicit) return explicit;
+function conversationKeyFromRequest(parsed: Record<string, unknown> | undefined): string | undefined {
   const requestId = typeof parsed?.requestId === 'string' ? parsed.requestId : '';
   const segments = requestId.split('/');
   if (segments.length >= 2 && segments[0] && segments[1]) return `${segments[0]}/${segments[1]}`;
@@ -571,15 +561,15 @@ function shouldEchoReasoningForRoute(route: AntigravityRoute): boolean {
 
 function reasoningEchoOptionsForRoute(
   route: AntigravityRoute,
-  parsed: Record<string, unknown> | undefined,
-  cache: Map<string, string[]>,
+  conversationKey: string | undefined,
+  cache: RecentSessions<string[]>,
 ): TranslateRequestOptions {
-  if (!shouldEchoReasoningForRoute(route)) return {};
-  const existing = cache.get(conversationKeyFromRequest(parsed));
+  if (!conversationKey || !shouldEchoReasoningForRoute(route)) return {};
+  const existing = cache.get(conversationKey);
   return existing?.length ? { fallbackAssistantReasoning: existing } : {};
 }
 
-function rememberReasoningEcho(cache: Map<string, string[]>, key: string, reasoning: string): void {
+function rememberReasoningEcho(cache: RecentSessions<string[]>, key: string, reasoning: string): void {
   const normalized = reasoning.trim();
   if (!normalized) return;
   const existing = cache.get(key) ?? [];
