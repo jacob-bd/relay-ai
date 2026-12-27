@@ -7,6 +7,7 @@ import { normalizeGoogleDisplayName, normalizeGoogleModelId } from './google-mod
 import type { CachedModel } from './types.js';
 import { makeTraceLogger, getProviderDebugLogPath } from '../trace-log.js';
 import { wireApiKey } from '../no-key-sentinel.js';
+import { mergeHeaders } from '../opencode-session.js';
 import { classifyFreeStatus, isFreeStatus } from '../free-models.js';
 import { clampModelTimeoutMs, endpointModelTimeoutMs } from './endpoint-timeout.js';
 import { isUntrustedCertificateError, untrustedCertificateMessage, UNTRUSTED_CERTIFICATE_CODE } from '../tls-trust.js';
@@ -272,8 +273,7 @@ export async function fetchTemplateModels(
   } else if (trimmedApiKey) {
     headers['Authorization'] = `Bearer ${trimmedApiKey}`;
   }
-  if (template.headers) Object.assign(headers, template.headers);
-  if (extraHeaders) Object.assign(headers, extraHeaders);
+  Object.assign(headers, mergeHeaders(template.headers, extraHeaders));
 
   try {
     const response = await fetch(url, {

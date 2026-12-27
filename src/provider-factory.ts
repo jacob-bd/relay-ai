@@ -35,6 +35,8 @@ import {
   type GatewayProtocol,
 } from './gateway-protocol.js';
 import { isProviderKind, providerKind } from './registry/provider-kind.js';
+import { getTemplateById } from './provider-templates.js';
+import { mergeHeaders } from './opencode-session.js';
 import { markStreamOnlyModel } from './stream-only-model.js';
 import { wireApiKey } from './no-key-sentinel.js';
 
@@ -499,11 +501,16 @@ async function createLanguageModelSingle(spec: ProviderModelSpec): Promise<Langu
     })(modelId);
   } else {
     const create = await loadSdkProviderFactory(npm);
+    // Accounts saved before Perplexity attribution shipped lack the template header.
+    const perplexity = npm === '@ai-sdk/perplexity' ? getTemplateById('perplexity') : undefined;
+    const headers = perplexity?.headers && (!baseURL || baseURL.replace(/\/$/, '') === perplexity.defaultBaseUrl)
+      ? mergeHeaders(perplexity.headers, spec.headers)
+      : spec.headers;
     const provider = create({
       fetch: activityFetch(),
       apiKey,
       ...(baseURL ? { baseURL } : {}),
-      ...(spec.headers ? { headers: spec.headers } : {}),
+      ...(headers ? { headers } : {}),
     });
     model = provider(modelId);
   }
