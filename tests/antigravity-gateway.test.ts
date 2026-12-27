@@ -83,10 +83,10 @@ async function fetchGateway(handle: CloudCodeGatewayHandle, path: string, opts: 
   return fetch(`http://127.0.0.1:${handle.port}${path}`, opts);
 }
 
-async function postJson(handle: CloudCodeGatewayHandle, path: string, body: unknown): Promise<Response> {
+async function postJson(handle: CloudCodeGatewayHandle, path: string, body: unknown, headers?: Record<string, string>): Promise<Response> {
   return fetchGateway(handle, path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -1159,7 +1159,7 @@ describe('cloud-code-gateway', () => {
       { role: 'model', parts: [{ functionCall: { name: 'Read', args: {} } }] },
       { role: 'user', parts: [{ functionResponse: { name: 'Read', response: { content: 'ok' } } }] },
     ];
-    async function turn(session?: string, thought?: string, requestId?: string, client?: string) {
+    async function turn(session?: string, thought?: string, requestId?: string, client?: string, header?: string) {
       if (thought) vi.mocked(streamText).mockImplementationOnce(() => ({
         stream: (async function* () {
           yield { type: 'reasoning-delta', id: 'r', text: thought };
@@ -1170,7 +1170,7 @@ describe('cloud-code-gateway', () => {
       const res = await postJson(handle, '/v1internal:streamGenerateContent?alt=sse', {
         model: testRoutes[0]!.catalogId, requestId, session_id: client,
         request: { session_id: session, contents: thought ? [{ role: 'user', parts: [{ text: 'go' }] }] : replay },
-      });
+      }, header ? { 'x-session-id': header } : undefined);
       expect(res.status, await res.text()).toBe(200);
       return JSON.stringify(vi.mocked(streamText).mock.calls.at(-1)![0].messages);
     }
@@ -1186,6 +1186,9 @@ describe('cloud-code-gateway', () => {
     expect(await turn('two', undefined, undefined, 'shared')).not.toContain('private to one');
     expect(await turn(undefined, undefined, undefined, 'agent/thread-one')).not.toContain('local only');
     expect(await turn('one', undefined, undefined, 'different')).not.toContain('private to one');
+    await turn(undefined, 'outer one only', undefined, 'outer-1', 'shared-header');
+    expect(await turn(undefined, undefined, undefined, 'outer-1', 'shared-header')).toContain('outer one only');
+    expect(await turn(undefined, undefined, undefined, 'outer-2', 'shared-header')).not.toContain('outer one only');
     for (let i = 0; i < 64; i++) await turn(`session-${i}`, `plan ${i}`);
     expect(await turn('first')).not.toContain('private plan');
     expect(await turn('session-63')).toContain('plan 63');
