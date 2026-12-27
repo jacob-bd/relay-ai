@@ -1,6 +1,7 @@
 // Run from the repo root after npm ci and npm run build, with no other jobs running:
 // node_modules/.bin/esbuild scripts/bench-relay.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.bench.mjs
-// node --expose-gc node_modules/.bench.mjs [timing|stress|smoke] [optional comma-separated route names]
+// node --expose-gc node_modules/.bench.mjs [timing|stress|smoke|inline] [optional comma-separated route names]
+// inline runs only the Gemini proxy with a 256 KiB synthetic file. Other modes accept a route filter.
 // JSON lines on stdout. One process = one trial. See STABILITY.md for the measurement protocol.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -15,7 +16,7 @@ const home = mkdtempSync(join(tmpdir(), 'relay-bench-'));
 delete process.env.OPENCODE_STARTER_HOME;
 Object.assign(process.env, { HOME: home, USERPROFILE: home, RELAY_AI_HOME: home, RELAY_AI_NO_UI: '1' });
 const mode = process.argv[2] ?? 'timing';
-const select = process.argv[3]?.split(',');
+const select = mode === 'inline' ? ['gemini'] : process.argv[3]?.split(',');
 const report = (data: object) => console.log(JSON.stringify(data));
 const round = (n: number) => +n.toFixed(3);
 const now = () => performance.now();
@@ -96,6 +97,10 @@ async function start() {
 }
 
 function payload(name: string, large = false) {
+  if (mode === 'inline') {
+    const inlineData = { mimeType: 'image/png', data: Buffer.alloc(256 * 1024, 120).toString('base64') };
+    return JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }, { inlineData }] }] });
+  }
   const history = Array.from({ length: large ? 80 : 1 }, (_, i) => ({
     role: i % 2 ? 'assistant' : 'user', content: large ? 'h'.repeat(1024) : 'hi',
   }));
@@ -160,6 +165,7 @@ async function measure(target: Target, direct: Target, concurrency: number, batc
   const body = payload(target.name, large);
   await request(target, body);
   const wire = captured;
+  if (mode === 'inline') assert(wire.includes(Buffer.alloc(256 * 1024, 120).toString('base64')), 'lost inline bytes');
   if (large) assert(wire.length > 330000 && wire.includes('read_95'), target.name + ' lost history or tools');
   const batch = (route: Target, data: string) => Promise.all(Array.from({ length: concurrency }, () => request(route, data)));
   const cpu = [0, 0];
@@ -229,8 +235,9 @@ try {
     report({ versionMs: stats(samples.slice(1)) });
   }
   const { targets, direct } = await start();
-  assert(targets.length && ['timing', 'smoke', 'stress'].includes(mode));
+  assert(targets.length && ['timing', 'smoke', 'stress', 'inline'].includes(mode));
   if (mode === 'stress') await stress(targets);
+  else if (mode === 'inline') await measure(targets[0]!, direct, 1, 32);
   else for (const target of targets) {
     chunks = 12;
     const quick = mode === 'smoke';
