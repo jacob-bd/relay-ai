@@ -1,3 +1,4 @@
+import { INVALID_THREAD_UNLOAD_DELAY, isThreadUnloadDelaySecs } from './codex/thread-unload.js';
 import { parseFreePool } from './pool/membership.js';
 import type { UserPreferences, FavoriteModel } from './types.js';
 import { dirname, join } from 'node:path';
@@ -109,6 +110,7 @@ export function loadPreferences(): UserPreferences {
     lastProvider,
     lastCodexProvider: config.lastCodexProvider,
     lastCodexModel: config.lastCodexModel,
+    codexAppThreadUnloadDelaySecs: config.codexAppThreadUnloadDelaySecs,
     lastGeminiProvider: config.lastGeminiProvider,
     lastGeminiModel: config.lastGeminiModel,
     lastAntigravityProvider: config.lastAntigravityProvider,
@@ -130,13 +132,19 @@ export function loadPreferences(): UserPreferences {
   };
 }
 
-export function savePreferences(prefs: Partial<Pick<UserPreferences, 'lastBackend' | 'lastModel' | 'lastProvider' | 'lastCodexProvider' | 'lastCodexModel' | 'lastGeminiProvider' | 'lastGeminiModel' | 'lastAntigravityProvider' | 'lastAntigravityModel' | 'antigravityAuthTier' | 'antigravityAuthProject' | 'lastClaudeAppProvider' | 'lastClaudeAppModel' | 'lastClaudeTransparentMode' | 'recentModelsByProvider' | 'favoriteModels' | 'freePool' | 'codexSubagentModels' | 'appPathOverrides' | 'recentLaunchFolders'>>): void {
+export function savePreferences(prefs: Partial<Pick<UserPreferences, 'lastBackend' | 'lastModel' | 'lastProvider' | 'lastCodexProvider' | 'lastCodexModel' | 'codexAppThreadUnloadDelaySecs' | 'lastGeminiProvider' | 'lastGeminiModel' | 'lastAntigravityProvider' | 'lastAntigravityModel' | 'antigravityAuthTier' | 'antigravityAuthProject' | 'lastClaudeAppProvider' | 'lastClaudeAppModel' | 'lastClaudeTransparentMode' | 'recentModelsByProvider' | 'favoriteModels' | 'freePool' | 'codexSubagentModels' | 'appPathOverrides' | 'recentLaunchFolders'>>): void {
   const config = readConfig();
   if (prefs.lastBackend !== undefined) config.lastBackend = prefs.lastBackend;
   if (prefs.lastModel !== undefined) config.lastModel = prefs.lastModel;
   if (prefs.lastProvider !== undefined) config.lastProvider = prefs.lastProvider;
   if (prefs.lastCodexProvider !== undefined) config.lastCodexProvider = prefs.lastCodexProvider;
   if (prefs.lastCodexModel !== undefined) config.lastCodexModel = prefs.lastCodexModel;
+  if (Object.hasOwn(prefs, 'codexAppThreadUnloadDelaySecs')) {
+    const delay = prefs.codexAppThreadUnloadDelaySecs;
+    if (delay === undefined) delete config.codexAppThreadUnloadDelaySecs;
+    else if (isThreadUnloadDelaySecs(delay)) config.codexAppThreadUnloadDelaySecs = delay;
+    else throw new Error(INVALID_THREAD_UNLOAD_DELAY);
+  }
   if (prefs.lastGeminiProvider !== undefined) config.lastGeminiProvider = prefs.lastGeminiProvider;
   if (prefs.lastGeminiModel !== undefined) config.lastGeminiModel = prefs.lastGeminiModel;
   if (prefs.lastAntigravityProvider !== undefined) config.lastAntigravityProvider = prefs.lastAntigravityProvider;

@@ -13,6 +13,7 @@ import {
   serverHelpText,
   modelsHelpText,
   main,
+  isToolLaunch,
   shouldRefreshModelsDev,
 } from '../src/cli.js';
 import { VERSION } from '../src/constants.js';
@@ -97,6 +98,23 @@ describe('parseArgs', () => {
       showHelp: true,
       claudeArgs: [],
     });
+  });
+
+  it('consumes the per-launch delay on both desktop commands', () => {
+    expect(parseArgs(['chatgpt', '--thread-unload-delay-secs=1800', '--config'])).toMatchObject({
+      codexAppThreadUnloadDelaySecs: 1800, claudeArgs: ['--config'],
+    });
+    expect(parseArgs(['codex-app', '--thread-unload-delay-secs', '30'])).toMatchObject({
+      codexAppThreadUnloadDelaySecs: 30, claudeArgs: [],
+    });
+  });
+
+  it.each(['--thread-unload-delay-secs', '--set-thread-unload-delay-secs'])('validates %s as whole seconds', flag => {
+    expect(parseArgs(['codex-app', flag]).error).toContain(flag);
+    for (const value of ['', '0', '-5', '2.5', '1e3', '0x20', '30m', 'NaN', '9007199254740992']) {
+      expect(parseArgs(['codex-app', `${flag}=${value}`]).error).toMatch(/positive.*seconds/i);
+    }
+    expect(parseArgs(['codex-app', flag, '10', '--restore']).error).toBeTruthy();
   });
 
   it('parses codex-app command', () => {
@@ -552,6 +570,8 @@ describe('help text', () => {
     }
 
     const codexApp = codexAppHelpText();
+    expect(codexApp).toContain('--thread-unload-delay-secs');
+    expect(codexApp).toContain('--set-thread-unload-delay-secs');
     for (const option of ['--vertex', '--with-native', '--relay-only', '--restore', '--config', '--help', '--version']) {
       expect(codexApp).toContain(option);
     }
@@ -564,6 +584,31 @@ describe('help text', () => {
 });
 
 describe('main routing', () => {
+  it('saves or clears the desktop preference without launching, refreshing models or touching Codex', async () => {
+    const args = ['codex-app', '--set-thread-unload-delay-secs', '1800'];
+    expect(isToolLaunch(parseArgs(args))).toBe(false);
+    expect(shouldRefreshModelsDev(parseArgs(args))).toBe(false);
+    const home = mkdtempSync(join(tmpdir(), 'relay-delay-'));
+    vi.stubEnv('RELAY_AI_HOME', home);
+    vi.stubEnv('CODEX_HOME', home);
+    const config = join(home, 'config.toml');
+    writeFileSync(config, 'thread_unload_delay_secs = 600\n');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const saved = () => JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
+    try {
+      expect(await main(args)).toBe(0);
+      expect(saved().codexAppThreadUnloadDelaySecs).toBe(1800);
+      expect([...log.mock.calls, ...warn.mock.calls].flat().join('\n')).toMatch(/switch.*thread not found/i);
+      expect(await main(['chatgpt', '--set-thread-unload-delay-secs=default'])).toBe(0);
+      expect(saved()).not.toHaveProperty('codexAppThreadUnloadDelaySecs');
+      expect(readFileSync(config, 'utf8')).toBe('thread_unload_delay_secs = 600\n');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('prints root help and returns 0 for no args', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
 

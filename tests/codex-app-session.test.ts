@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import {
   backupConfigToml,
   fileSha256,
   getCodexConfigPath,
+  recoverInterruptedCodexAppSession,
   restoreCodexAppOverlay,
   saveAppRestoreStateBeforePatch,
   writeAppSessionLock,
@@ -16,28 +17,18 @@ import type { CodexAppConfigSpec } from '../src/codex/app-profile.js';
 
 describe('codex app session', () => {
   let home: string;
-  let prevHome: string | undefined;
-  let prevUserProfile: string | undefined;
-  let prevRelayHome: string | undefined;
 
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'relay-codex-app-session-'));
-    prevHome = process.env.HOME;
-    prevUserProfile = process.env.USERPROFILE;
-    prevRelayHome = process.env.RELAY_AI_HOME;
-    process.env.HOME = home;
-    process.env.USERPROFILE = home;
-    process.env.RELAY_AI_HOME = join(home, '.relay-ai');
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('CODEX_HOME', join(home, '.codex'));
+    vi.stubEnv('RELAY_AI_HOME', join(home, '.relay-ai'));
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
-    if (prevHome === undefined) delete process.env.HOME;
-    else process.env.HOME = prevHome;
-    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
-    else process.env.USERPROFILE = prevUserProfile;
-    if (prevRelayHome === undefined) delete process.env.RELAY_AI_HOME;
-    else process.env.RELAY_AI_HOME = prevRelayHome;
   });
 
   function proxySpec(catalogPath: string): CodexAppConfigSpec {
@@ -54,6 +45,34 @@ describe('codex app session', () => {
       catalogPath,
     };
   }
+
+  it.each(['', 'thread_unload_delay_secs = 604800\n'])('restores %j after a crash, relaunch and concurrent edit', original => {
+    const configPath = getCodexConfigPath();
+    mkdirSync(join(home, '.codex'));
+    writeFileSync(configPath, original);
+    const catalogPath = join(home, '.relay-ai', 'codex', 'app-models-test.json');
+    function launch(threadUnloadDelaySecs: number) {
+      saveAppRestoreStateBeforePatch();
+      const backupPath = backupConfigToml()!;
+      applyAppConfigPatch({ ...proxySpec(catalogPath), threadUnloadDelaySecs });
+      expect(readFileSync(configPath, 'utf8')).toContain(`thread_unload_delay_secs = ${threadUnloadDelaySecs}\n`);
+      writeAppSessionLock({
+        pid: process.pid, startedAt: new Date().toISOString(), configPath, catalogPaths: [catalogPath],
+        restoreStatePath: getAppRestoreStatePath(), backupPath,
+        patchedConfigSha256: fileSha256(configPath), originalConfigSha256: fileSha256(backupPath),
+      });
+    }
+    launch(1800);
+    expect(recoverInterruptedCodexAppSession().recovered).toBe(true);
+    expect(readFileSync(configPath, 'utf8')).toBe(original);
+    launch(60);
+    writeFileSync(configPath, readFileSync(configPath, 'utf8') + 'sandbox_mode = "read-only"\n');
+    expect(restoreCodexAppOverlay().restored).toBe(true);
+    const restored = readFileSync(configPath, 'utf8');
+    expect(restored).toContain('sandbox_mode = "read-only"');
+    if (original) expect(restored).toContain(original);
+    else expect(restored).not.toContain('thread_unload_delay_secs');
+  });
 
   it('a second launch over an unrestored session keeps the original config as the restore target', () => {
     const configPath = getCodexConfigPath();

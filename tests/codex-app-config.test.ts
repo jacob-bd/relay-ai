@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import {
   isAppManagedConfig,
   restoreConfigFromState,
   previewAppConfigToml,
+  validateAppConfigText,
 } from '../src/codex/app-config.js';
 import { restoreCodexAppOverlay } from '../src/codex/app-session.js';
 import { getBackupsDir } from '../src/codex/session.js';
@@ -16,18 +17,17 @@ import type { CodexAppConfigSpec } from '../src/codex/app-profile.js';
 
 describe('app-config', () => {
   let home: string;
-  let prevHome: string | undefined;
 
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'relay-codex-app-'));
-    prevHome = process.env.HOME;
-    process.env.HOME = home;
-    process.env.USERPROFILE = home;
-    process.env.RELAY_AI_HOME = join(home, '.relay-ai');
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('CODEX_HOME', join(home, '.codex'));
+    vi.stubEnv('RELAY_AI_HOME', join(home, '.relay-ai'));
   });
 
   afterEach(() => {
-    if (prevHome) process.env.HOME = prevHome;
+    vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
   });
 
@@ -126,6 +126,45 @@ describe('app-config', () => {
     mkdirSync(join(home, '.codex'), { recursive: true });
     applyAppConfigPatch(proxySpec('/tmp/catalog.json'), configPath);
     expect(readFileSync(configPath, 'utf8')).toContain(`thread_unload_delay_secs = ${CODEX_APP_THREAD_UNLOAD_DELAY_SECS}`);
+  });
+
+  it.each([
+    [600, undefined, 172800],
+    [604800, undefined, 604800],
+    [604800, 1800, 1800],
+    [600, 3, 3],
+    [604800, 172800, 172800],
+  ])('previews and applies the same delay with TOML %i and Relay %s', (original, threadUnloadDelaySecs, expected) => {
+    const configPath = join(home, '.codex', 'config.toml');
+    mkdirSync(join(home, '.codex'));
+    const before = `thread_unload_delay_secs = ${original}\n`;
+    writeFileSync(configPath, before);
+    const spec = { ...proxySpec('/tmp/catalog.json'), threadUnloadDelaySecs };
+    expect(previewAppConfigToml(spec)).toContain(`thread_unload_delay_secs = ${expected}\n`);
+    expect(readFileSync(configPath, 'utf8')).toBe(before);
+    const state = captureRestoreState(before);
+    applyAppConfigPatch(spec, configPath);
+    expect(readFileSync(configPath, 'utf8')).toContain(`thread_unload_delay_secs = ${expected}\n`);
+    restoreConfigFromState(state, configPath);
+    expect(readFileSync(configPath, 'utf8')).toContain(`thread_unload_delay_secs = ${original}\n`);
+  });
+
+  it('rejects a missing or changed explicit delay at the final pre-launch check', () => {
+    const spec = { ...proxySpec('/tmp/catalog.json'), threadUnloadDelaySecs: 1800 };
+    const preview = previewAppConfigToml(spec);
+    for (const value of ['', 'thread_unload_delay_secs = 172800']) {
+      const changed = preview.replace('thread_unload_delay_secs = 1800', value);
+      expect(() => validateAppConfigText(changed, spec)).toThrow(/thread_unload_delay_secs/);
+    }
+  });
+
+  it('rejects invalid explicit delays before writing the overlay', () => {
+    const configPath = join(home, '.codex', 'config.toml');
+    for (const threadUnloadDelaySecs of [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      const spec = { ...proxySpec('/tmp/catalog.json'), threadUnloadDelaySecs };
+      expect(() => applyAppConfigPatch(spec, configPath)).toThrow(/positive.*seconds/i);
+    }
+    expect(existsSync(configPath)).toBe(false);
   });
 
   it('keeps a longer user-set thread_unload_delay_secs', () => {

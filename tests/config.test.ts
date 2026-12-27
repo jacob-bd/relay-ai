@@ -64,6 +64,23 @@ describe('app paths', () => {
 });
 
 describe('dotfolder config', () => {
+  it('keeps the saved Codex App delay across unrelated saves and can clear it', () => {
+    savePreferences({ codexAppThreadUnloadDelaySecs: 1800 });
+    savePreferences({ lastCodexModel: 'keep' });
+    expect(loadPreferences().codexAppThreadUnloadDelaySecs).toBe(1800);
+    savePreferences({ codexAppThreadUnloadDelaySecs: undefined });
+    expect(loadPreferences().codexAppThreadUnloadDelaySecs).toBeUndefined();
+    expect(loadPreferences().lastCodexModel).toBe('keep');
+  });
+
+  it('refuses to replace a valid Codex App delay with an invalid preference', () => {
+    savePreferences({ codexAppThreadUnloadDelaySecs: 120 });
+    for (const n of [0, -1, 1.2, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => savePreferences({ codexAppThreadUnloadDelaySecs: n })).toThrow(/positive.*seconds/i);
+    }
+    expect(loadPreferences().codexAppThreadUnloadDelaySecs).toBe(120);
+  });
+
   it('ignores a corrupt saved free pool without losing other preferences', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mkdirSync(dirname(getConfigPath()), { recursive: true });

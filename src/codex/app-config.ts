@@ -144,7 +144,7 @@ export function isAppManagedConfig(text: string): boolean {
 }
 
 function mergeAppConfig(existing: TomlRecord, spec: CodexAppConfigSpec): TomlRecord {
-  const patch = buildCodexAppRootConfig(spec);
+  const patch = buildCodexAppRootConfig(spec, existing.thread_unload_delay_secs);
   const out: TomlRecord = { ...existing };
   delete out.profile;
   out.model = patch.model;
@@ -155,11 +155,7 @@ function mergeAppConfig(existing: TomlRecord, spec: CodexAppConfigSpec): TomlRec
   // model's window here would follow that model only, so an in-app model switch
   // would keep the old value (a 200K model once compacted a 500K one at 180K).
   // Leave any user-set values alone; the catalog is the per-model source.
-  // Keep a longer delay the user set themselves; otherwise raise it.
-  const existingDelay = out.thread_unload_delay_secs;
-  if (typeof existingDelay !== 'number' || existingDelay < patch.thread_unload_delay_secs) {
-    out.thread_unload_delay_secs = patch.thread_unload_delay_secs;
-  }
+  out.thread_unload_delay_secs = patch.thread_unload_delay_secs;
   const features = asRecord(out.features);
   if (spec.multiAgentV2Enabled) {
     const existingV2 = features.multi_agent_v2;
@@ -233,6 +229,9 @@ export function validateAppConfigText(text: string, spec: CodexAppConfigSpec): v
   const catalog = rootString(config, 'model_catalog_json');
   if (catalog.value !== spec.catalogPath) {
     throw new Error('Generated config model_catalog_json mismatch');
+  }
+  if (spec.threadUnloadDelaySecs !== undefined && config.thread_unload_delay_secs !== spec.threadUnloadDelaySecs) {
+    throw new Error('Generated config thread_unload_delay_secs mismatch');
   }
   if (spec.multiAgentV2Enabled && !isMultiAgentV2Enabled(asRecord(config.features).multi_agent_v2)) {
     throw new Error('Generated config is missing multi_agent_v2 support');
@@ -328,7 +327,8 @@ export function restoreConfigFromState(state: CodexAppRestoreState, configPath =
 }
 
 export function previewAppConfigToml(spec: CodexAppConfigSpec): string {
-  const text = `${stringify(buildCodexAppRootConfig(spec))}\n`;
+  const existing = parseCodexConfig(readCodexConfigText());
+  const text = `${stringify(buildCodexAppRootConfig(spec, existing.thread_unload_delay_secs))}\n`;
   validateAppConfigText(text, spec);
   return text;
 }

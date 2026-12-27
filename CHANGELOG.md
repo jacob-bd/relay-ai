@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Adjust how long Codex holds idle threads.** Run `relay-ai codex-app --set-thread-unload-delay-secs 1800` to save 30 minutes, or use `--thread-unload-delay-secs 1800` for one launch. Shorter delays ease phone and desktop handoff but can cause “thread not found” on idle desktop threads. The default remains a 48-hour minimum.
 - **Windows and Linux support for keeping Send available on Relay models.** Launch ChatGPT Desktop in Native + Relay mode to keep using Relay models when your ChatGPT plan runs out. This also works with Microsoft Store installations. Native models still follow your plan limits. Keep the Relay terminal open for the session.
 
 ## [0.22.24] - 2026-12-27

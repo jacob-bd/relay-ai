@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -7,6 +7,7 @@ import {
   antigravityCliHelpText,
   antigravityIdeHelpText,
   claudeHelpText,
+  main,
 } from '../src/cli.js';
 import { claudeAppHelpText } from '../src/claude-app.js';
 import { codexHelpText } from '../src/codex.js';
@@ -120,6 +121,35 @@ describe('--pool across all supported tools', () => {
     const code = await runCodexAppCommand(['--config'], { pool: true });
     expect(code).toBe(0);
     expect(log.mock.calls.flat().join('\n')).toContain('Relay Free Pool');
+  });
+
+  it('previews the launch override, saved delay and default without persisting a launch flag', async () => {
+    writePoolFixture(home);
+    const path = join(home, 'config.json');
+    const prefs = JSON.parse(readFileSync(path, 'utf8'));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubEnv('CODEX_HOME', home);
+    const args = ['codex-app', '--pool', '--config'];
+    try {
+      expect(await main(args)).toBe(0);
+      expect(log.mock.calls.flat().join('\n')).toContain('thread_unload_delay_secs = 172800');
+      writeFileSync(path, JSON.stringify({ ...prefs, codexAppThreadUnloadDelaySecs: 1800 }));
+      log.mockClear();
+      expect(await main([...args, '--thread-unload-delay-secs', '30'])).toBe(0);
+      expect(log.mock.calls.flat().join('\n')).toMatch(/thread_unload_delay_secs = 30\b/);
+      expect(warn.mock.calls.flat().join('\n')).toMatch(/switch.*thread not found/i);
+      log.mockClear();
+      expect(await main(args)).toBe(0);
+      expect(log.mock.calls.flat().join('\n')).toContain('thread_unload_delay_secs = 1800');
+      writeFileSync(path, JSON.stringify({ ...prefs, codexAppThreadUnloadDelaySecs: 'oops' }));
+      expect(await main(args)).toBe(1);
+      expect(error.mock.calls.flat().join('\n')).toMatch(/positive.*seconds/i);
+      expect(await main([...args, '--thread-unload-delay-secs=300'])).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('supports gemini --pool and rejects unconfigured/unverified pools', async () => {
