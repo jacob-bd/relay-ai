@@ -34,6 +34,31 @@ describe('startGeminiProxy provider options', () => {
     handles.length = 0;
   });
 
+  it('evicts old sessions while retaining the active conversation and default model', async () => {
+    const handle = await startGeminiProxy([{
+      aliasId: 'test', realModelId: 'test', displayName: 'Test', apiKey: 'fake',
+      modelFormat: 'openai', npm: '@ai-sdk/openai-compatible', upstreamUrl: 'http://127.0.0.1',
+    }]);
+    handles.push(handle);
+    async function send(session?: string) {
+      const res = await fetch(`http://127.0.0.1:${handle.port}/v1beta/models/test:streamGenerateContent?alt=sse`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': handle.token, ...(session && { 'x-session-id': session }) },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hello' }] }] }),
+      });
+      expect(res.status, await res.text()).toBe(200);
+    }
+    await send();
+    for (let i = 0; i < 64; i++) await send(`s${i}`);
+    await send('s0');
+    await send('s64');
+    await send('s0');
+    await send();
+    expect(createLanguageModel).toHaveBeenCalledTimes(66);
+    await send('s1');
+    expect(createLanguageModel).toHaveBeenCalledTimes(67);
+  });
+
   it('adds Claude Code OAuth identity to Anthropic SDK requests', async () => {
     const cliUserID = 'a'.repeat(64);
     const accountUUID = '22222222-2222-4222-8222-222222222222';

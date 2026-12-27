@@ -5,7 +5,7 @@ The branch `codex/stability-20261227` starts at `376a800` on macOS arm64, Node 2
 ## Progress
 
 - The initial typecheck passed. Three tests expected the installed Antigravity IDE to have a profile even in an empty home. Creating an empty temporary `Library/Application Support/Antigravity IDE/User` directory satisfied that fixture. No test or assertion was changed. A full rerun passed typecheck, 3,511 tests with three existing skips (45.60 s), CLI build and Core build. The build reproduced tracked dist exactly.
-- Active agents and branches will be listed here. No other jobs run during measurements.
+- All five area audits and five isolated worker branches below are integrated. No Codex worker is currently editing files. Gemini is reviewing the cancellation and state changes. Next are conversation memory, stream integrity and repeat measurements. Measurements run alone.
 
 ## Measurement protocol
 
@@ -107,3 +107,8 @@ Rejected so far. Ordinary Claude lock reads are at launch, debug trace writes ar
 - Integration exposed three further failures. A delayed Copilot lookup could restore a deleted account or overwrite a replacement. Conversely a metadata-only update during token rotation could lose the newly issued refresh token. The final read now distinguishes changed credentials from changed metadata. All 78 focused tests passed.
 - A numbered ClinePass favorite lost its refresh callback, so a 401 ended the turn. The real SDK against a mocked 401 then 200 now sends the right WorkOS token on the second request, using the explicit callback or the matching account reference. Both failed before the fix. All 217 focused tests passed, including mixed launch.
 - Gemini challenged the rollback approach. A new test saw a provisional server URL during the probe. Discovery now runs in memory with the previous address still in use, then saves the models and address together if the target still matches. The UI rejects an unverified key on cached fallback. 101 related tests passed, including removal and supersession.
+
+### Session memory and request lifetime
+
+- Group 3 passed typecheck, 3,615 tests (three existing skips) and the CLI and Core builds. Zero blocked network attempts. The published Core declaration still matches the starting commit. Group 1's first Gemini review timed out and the focused retry passed, with two minor suggestions to check. Group 2 timed out and is retrying. Group 3 review started.
+- Both loopback tests retained the oldest idle session after 65 conversations. The API server and Gemini proxy now evict the least recently used session at 64, keeping an active conversation and all 65 ordinary models in the test catalog. 57 tests passed. Heap impact awaits isolated stress runs.

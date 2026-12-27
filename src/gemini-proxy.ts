@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { streamText, tool, jsonSchema } from 'ai';
 import type { LanguageModel } from 'ai';
+import { ModelCache } from './session-cache.js';
 import { readBody, responseAbortSignal, sendJson } from './http-utils.js';
 import {
   createLanguageModel,
@@ -235,7 +236,7 @@ export async function startGeminiProxy(
   }
 
   const defaultRoute = routes[0]!;
-  const models = new Map<string, LanguageModel>();
+  const models = new ModelCache();
   const plog = debug ? makeTraceLogger(getGeminiProxyDebugLogPath()) : () => {};
 
   const onRejection = (reason: unknown) => {
@@ -251,7 +252,8 @@ export async function startGeminiProxy(
       return createRelayPoolModel({ ...(sessionId ? { sessionId } : {}), ignoreEnabled: true });
     }
     const cacheKey = `${route.aliasId}\0${sessionId ?? ''}`;
-    let m = models.get(cacheKey);
+    const cache = sessionId ? models.sessions : models.routes;
+    let m = cache.get(cacheKey);
     if (!m) {
       m = await createLanguageModel({
         npm: route.npm || '@ai-sdk/openai-compatible',
@@ -267,7 +269,7 @@ export async function startGeminiProxy(
         refreshToken: route.refreshToken,
         onTokenRefreshed: refreshed => { route.apiKey = refreshed; },
       });
-      models.set(cacheKey, m);
+      cache.set(cacheKey, m);
     }
     return m;
   };

@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isAuthorized } from './auth.js';
+import { ModelCache } from '../session-cache.js';
 import {
   formatGatewayAnthropicModels,
   formatOpenAIModels,
@@ -114,7 +115,7 @@ function poolCatalogId(options: ServerOptions): string {
 
 export async function startServer(options: ServerOptions): Promise<ServerHandle> {
   silenceSdkWarnings();
-  const languageModelCache = new Map<string, LanguageModel>();
+  const languageModelCache = new ModelCache();
   const plog = makeServerLog(options.debugLogPath);
   const subagentRouteRegistry = new SubagentRouteRegistry();
 
@@ -150,7 +151,7 @@ async function routeRequest(
   req: IncomingMessage,
   res: ServerResponse,
   options: ServerOptions,
-  modelCache: Map<string, LanguageModel>,
+  modelCache: ModelCache,
   plog: PLog,
   subagentRouteRegistry: SubagentRouteRegistry,
 ): Promise<void> {
@@ -216,7 +217,7 @@ async function handleAnthropicMessages(
   req: IncomingMessage,
   res: ServerResponse,
   options: ServerOptions,
-  modelCache: Map<string, LanguageModel>,
+  modelCache: ModelCache,
   plog: PLog,
   subagentRouteRegistry: SubagentRouteRegistry,
 ): Promise<void> {
@@ -546,7 +547,7 @@ async function handleOpenAIChatCompletions(
   req: IncomingMessage,
   res: ServerResponse,
   options: ServerOptions,
-  modelCache: Map<string, LanguageModel>,
+  modelCache: ModelCache,
   plog: PLog,
 ): Promise<void> {
   const body = await readJson(req);
@@ -699,7 +700,7 @@ function backendFor(options: ServerOptions, model: ServerModelInfo): ServerBacke
 }
 
 async function getOrInitLanguageModel(
-  modelCache: Map<string, LanguageModel>,
+  modelCache: ModelCache,
   model: ServerModelInfo,
   npm: string,
   baseURL: string | undefined,
@@ -716,7 +717,8 @@ async function getOrInitLanguageModel(
     baseURL ?? '',
     sessionId ?? '',
   ].join('\x1f');
-  let languageModel = modelCache.get(cacheKey);
+  const cache = sessionId ? modelCache.sessions : modelCache.routes;
+  let languageModel = cache.get(cacheKey);
   if (!languageModel) {
     languageModel = await createLanguageModel({
       npm,
@@ -734,7 +736,7 @@ async function getOrInitLanguageModel(
       useResponsesLite: model.useResponsesLite,
       preferWebSockets: model.preferWebSockets,
     });
-    modelCache.set(cacheKey, languageModel);
+    cache.set(cacheKey, languageModel);
   }
   return languageModel;
 }

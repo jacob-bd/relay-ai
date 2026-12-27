@@ -468,6 +468,30 @@ describe('server router', () => {
     expect(upstream.requests[0]?.body).toMatchObject({ model: 'provider-long-model' });
   });
 
+  it('bounds conversation models without evicting the catalog or a recently reused session', async () => {
+    const entries = Array.from({ length: 65 }, (_, i) => ({
+      ...model(`test-${i}`, 'openai', 'go'), npm: '@ai-sdk/openai-compatible', apiKey: 'test-key',
+    }));
+    const server = await startTestServer({ catalog: createGatewayModelCatalog(entries) });
+    async function send(id: string, session?: string) {
+      const res = await fetch(`${server.url}/anthropic/v1/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(session && { 'x-claude-code-session-id': session }) },
+        body: JSON.stringify({ model: id, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(res.status, await res.text()).toBe(200);
+    }
+    for (const entry of entries) await send(entry.id);
+    for (let i = 0; i < 64; i++) await send('test-0', `s${i}`);
+    await send('test-0', 's0');
+    await send('test-0', 's64');
+    await send('test-0', 's0');
+    await send('test-0');
+    expect(createLanguageModel).toHaveBeenCalledTimes(65 + 65);
+    await send('test-0', 's1');
+    expect(createLanguageModel).toHaveBeenCalledTimes(65 + 66);
+  });
+
   it('caches SDK language models per provider-qualified route, not just raw model id', async () => {
     const duplicateCatalog = createGatewayModelCatalog([
       {
