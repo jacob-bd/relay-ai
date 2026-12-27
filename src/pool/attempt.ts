@@ -50,18 +50,20 @@ function meaningful(part: PoolEvent): boolean {
     || (part.type === 'tool-input-delta' && Boolean(part.delta))
     || part.type === 'tool-input-start' || part.type === 'tool-call';
 }
-async function bounded<T>(work: PromiseLike<T>, ms: number, signal: AbortSignal, code: string, budget = false): Promise<T> {
+async function bounded<T>(start: () => PromiseLike<T>, ms: number, signal: AbortSignal, code: string, budget = false): Promise<T> {
   signal.throwIfAborted();
   if (ms <= 0) throw new PoolCoordinatorError(code, budget);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: () => void = () => {};
-  const interrupted = new Promise<never>((_, reject) => {
-    onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-    timer = setTimeout(() => reject(new PoolCoordinatorError(code, budget)), Math.max(0, ms));
-  });
-  try { return await Promise.race([work, interrupted]); }
-  finally {
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      timer = setTimeout(() => reject(new PoolCoordinatorError(code, budget)), ms);
+      // Start only after the guards are in place. Observe even a late rejection after cancellation.
+      start().then(resolve, reject);
+    });
+  } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', onAbort);
   }
@@ -85,19 +87,28 @@ export async function* runPoolAttempts(
     if (opened >= limits.attempts) break;
     signal.throwIfAborted();
     if (Date.now() >= deadline) throw new PoolAttemptError('total-deadline', committed);
-    if (route.admit) {
-      let reason: string | undefined;
-      try {
-        reason = await route.admit(signal);
-      } catch (error) {
-        if (signal.aborted) throw signal.reason ?? error;
-        reason = 'could not be prepared: ' + (error instanceof Error ? error.message : String(error));
-      }
-      if (reason) { onSkip(route.id, reason); continue; }
-    }
-    opened += 1;
     const controller = new AbortController();
     const attemptSignal = AbortSignal.any([signal, controller.signal]);
+    if (route.admit) {
+      let reason: string | undefined;
+      let timedOut = false;
+      try {
+        reason = await bounded(() => route.admit!(attemptSignal), deadline - Date.now(), attemptSignal, 'total-deadline', true);
+      } catch (error) {
+        if (signal.aborted) throw signal.reason ?? error;
+        if (error instanceof PoolCoordinatorError) timedOut = true;
+        else reason = 'could not be prepared: ' + (error instanceof Error ? error.message : String(error));
+      }
+      // Synchronous preparation can consume the remaining budget before the timer gets to run.
+      signal.throwIfAborted();
+      if (timedOut || Date.now() >= deadline) {
+        const error = new PoolAttemptError('total-deadline', committed);
+        controller.abort(error);
+        throw error;
+      }
+      if (reason) { controller.abort(); onSkip(route.id, reason); continue; }
+    }
+    opened += 1;
     const attemptStart = Date.now();
     const firstDeadline = Math.min(deadline, attemptStart + limits.firstContentMs);
     // The request budget, not this member's own allowance, is what will end the wait.
@@ -119,13 +130,13 @@ export async function* runPoolAttempts(
     let terminalThrown = false;
     onAttempt(route.id);
     try {
-      const stream = await bounded(route.open(attemptSignal), firstDeadline - Date.now(), attemptSignal, 'first-content-timeout', firstBudget);
+      const stream = await bounded(() => route.open(attemptSignal), firstDeadline - Date.now(), attemptSignal, 'first-content-timeout', firstBudget);
       iterator = stream[Symbol.asyncIterator]();
       while (true) {
         const now = Date.now();
         const remaining = (committed ? Math.min(deadline, now + limits.idleMs) : firstDeadline) - now;
         const budget = committed ? deadline < now + limits.idleMs : firstBudget;
-        const next = await bounded(iterator.next(), remaining, attemptSignal, committed ? 'idle-or-total-timeout' : 'first-content-timeout', budget);
+        const next = await bounded(() => iterator!.next(), remaining, attemptSignal, committed ? 'idle-or-total-timeout' : 'first-content-timeout', budget);
         signal.throwIfAborted();
         if (next.done) throw new PoolCoordinatorError('missing-valid-finish');
         const part = next.value;
@@ -191,7 +202,7 @@ export async function* runPoolAttempts(
       // Abort before cleanup; refuse fallback if the transport will not close.
       if (iterator?.return) {
         try {
-          await bounded(iterator.return(), limits.cleanupMs, new AbortController().signal, 'cleanup-timeout');
+          await bounded(iterator.return.bind(iterator), limits.cleanupMs, new AbortController().signal, 'cleanup-timeout');
         } catch {
           // A completed attempt stays completed: a slow or uncooperative close
           // after the terminal event is transport cleanup, not a failed answer.
