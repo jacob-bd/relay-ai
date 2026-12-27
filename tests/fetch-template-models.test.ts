@@ -215,6 +215,20 @@ describe('fetchTemplateModels', () => {
     expect(models[1]?.cost?.output).toBe(4);
   });
 
+  it('does not let a zero alias conceal a positive price for the same rate', async () => {
+    const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'cache', pricing: { prompt: 0, completion: 0, cache_read: 0, cache_read_input_per_million: 3 } },
+      { id: 'alias', pricing: { prompt: 0, input: '0.000002', completion: 0 } },
+      { id: 'malformed', isFree: true, pricing: 'bad' },
+      { id: 'both', pricing: { prompt: 0, input_per_million: '0', completion: 0 } },
+    ] }));
+    const { models } = await fetchTemplateModels(openrouter, 'fake');
+    expect(models.map(m => m.freeStatus)).toEqual(['paid', 'paid', 'unknown', 'verified_free']);
+    expect(models[0]?.cost?.cache_read).toBe(3);
+    expect(models[1]?.cost?.input).toBe(2);
+  });
+
   it('keeps neighboring paid models when malformed entries occur in a model list', async () => {
     const groq = PROVIDER_TEMPLATES.find(t => t.id === 'groq')!;
     vi.mocked(fetch).mockResolvedValue(Response.json({ data: [

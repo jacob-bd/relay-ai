@@ -74,15 +74,23 @@ function perMillion(value: number | undefined): number | undefined {
 
 // null means malformed, distinct from a provider that doesn't publish a price.
 function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedModel['cost'] | null {
-  if (!pricing) return undefined;
+  if (pricing === undefined) return undefined;
+  if (!pricing || typeof pricing !== 'object' || Array.isArray(pricing)) return null;
 
   // Try all aliases in provider order. An omitted side can default to zero,
   // but an explicitly malformed price cannot establish free access.
   const price = (perToken: unknown[], perMillionFields: unknown[]) => {
-    const value = perMillion(perToken.map(toNumber).find(n => n !== undefined))
-      ?? perMillionFields.map(toNumber).find(n => n !== undefined);
-    if (value !== undefined && Number.isFinite(value)) return value;
-    return perToken.some(n => n !== undefined) || perMillionFields.some(n => n !== undefined) ? null : undefined;
+    let fallback: 0 | null | undefined;
+    for (const fields of [perToken, perMillionFields]) {
+      for (const raw of fields) {
+        if (raw === undefined) continue;
+        const value = fields === perToken ? perMillion(toNumber(raw)) : toNumber(raw);
+        if (value && Number.isFinite(value)) return value;
+        if (value === 0) fallback = 0;
+        else fallback ??= null;
+      }
+    }
+    return fallback;
   };
   const input = price(
     [pricing.prompt, pricing.input, pricing.input_cost_per_token, pricing.inputCostPerToken],
