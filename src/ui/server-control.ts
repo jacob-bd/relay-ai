@@ -144,10 +144,10 @@ function buildModelRows(models: ServerModelInfo[], gateway?: GatewayModelOptions
 
   // Collisions must be computed across the full exposed catalog, not per provider group,
   // or a cross-provider OpenAI id clash never gets scoped.
-  const { collisions, identities } = indexGatewayModels(models, gateway);
+  const index = indexGatewayModels(models, gateway);
   const rows: ServerModelRow[] = [];
   for (const [providerLabel, groupModels] of groups) {
-    for (const row of buildDedupedModelRows(groupModels, gateway, collisions, identities)) rows.push({ providerLabel, ...row });
+    for (const row of buildDedupedModelRows(groupModels, gateway, index)) rows.push({ providerLabel, ...row });
   }
   return rows.sort((a, b) => a.providerLabel.localeCompare(b.providerLabel) || a.name.localeCompare(b.name));
 }

@@ -105,6 +105,25 @@ describe('openAiIdCollisions / openAiExposedId', () => {
 });
 
 describe('formatOpenAIModels with collisions', () => {
+  it('keeps an exact provider/model id distinct from a generated scoped id', () => {
+    const literal = { ...collidingModels[2]!, id: 'xai/grok-4.5' };
+    const shared = collidingModels.slice(0, 2);
+    for (const models of [[literal, ...shared], [...shared, literal]]) {
+      const listed = formatOpenAIModels(models).data;
+      const rows = buildDedupedModelRows(models);
+      expect(new Set(listed.map(item => item.id)).size).toBe(models.length);
+      for (const catalog of [createModelCatalog(models), createGatewayModelCatalog(models)]) {
+        expect(catalog.get(literal.id)).toBe(literal);
+        for (const [i, model] of models.entries()) {
+          const id = listed[i]!.id;
+          expect(catalog.get(id)).toBe(model);
+          expect(rows.find(row => row.name === model.name)?.openaiId).toBe(id);
+          expect(gatewayModelIdentity(model, models).compatibilityIds).toContain(id);
+        }
+      }
+    }
+  });
+
   it('emits unique ids for every model, scoping only the collisions', () => {
     const result = formatOpenAIModels(collidingModels);
     const ids = result.data.map(m => m.id);

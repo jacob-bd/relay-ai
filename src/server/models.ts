@@ -92,13 +92,7 @@ export function formatAnthropicModelEntry(
 }
 
 export function createModelCatalog(models: ServerModelInfo[]): ModelCatalog {
-  const byId = new Map<string, ServerModelInfo>();
-  const collisions = openAiIdCollisions(models);
-  for (const model of models) {
-    if (!byId.has(model.id)) byId.set(model.id, model); // bare id: first-wins on collision
-    const scopedId = openAiExposedId(model, collisions);
-    if (scopedId !== model.id) byId.set(scopedId, model);
-  }
+  const { first: byId } = indexModelIds(models);
 
   return {
     get: (id: string) => byId.get(id),
@@ -155,6 +149,13 @@ function indexModelIds(models: ServerModelInfo[], opts?: GatewayModelOptions) {
     if (first.has(model.id)) collisions.add(model.id);
     else first.set(model.id, model);
   }
+  // A literal "provider/model" can already be registered by a different
+  // provider. Reserve the OpenAI spellings before deriving gateway aliases.
+  if (collisions.size) {
+    for (const model of models) {
+      if (collisions.has(model.id)) first.set(openAiExposedId(model, collisions, first), model);
+    }
+  }
   // Reserve exact ids first. A bare 1M compatibility alias belongs to the
   // first eligible entry only when no account actually registered that id.
   if (opts?.longContextDisplay === 'single-1m') {
@@ -184,8 +185,18 @@ export function openAiIdCollisions(models: ServerModelInfo[]): Set<string> {
  * means ids that already contain a `/` (e.g. an OpenRouter-style id) are still
  * unambiguous once scoped — no parsing is required to resolve them back.
  */
-export function openAiExposedId(model: ServerModelInfo, collisions: Set<string>): string {
-  return collisions.has(model.id) ? `${gatewayProviderId(model)}/${model.id}` : model.id;
+export function openAiExposedId(
+  model: ServerModelInfo, collisions: Set<string>, owners?: ReadonlyMap<string, ServerModelInfo>,
+): string {
+  if (!collisions.has(model.id)) return model.id;
+  const prefix = gatewayProviderId(model) + '/';
+  let id = prefix + model.id;
+  while (isOtherRoute(owners?.get(id), model)) id = prefix + id;
+  return id;
+}
+
+function isOtherRoute(owner: ServerModelInfo | undefined, model: ServerModelInfo): boolean {
+  return !!owner && owner !== model && (owner.id !== model.id || gatewayProviderId(owner) !== gatewayProviderId(model));
 }
 
 export interface GatewayModelIdentity {
@@ -223,10 +234,7 @@ function assignIdentity(
   const single = usesSingleOneMEntry(model, opts);
   const bare = single ? stripOneMContextSuffix(model.id) : model.id;
   const provider = gatewayProviderId(model);
-  const taken = (id: string) => {
-    const owner = owners.get(id);
-    return owner && owner !== model && (owner.id !== model.id || gatewayProviderId(owner) !== provider);
-  };
+  const taken = (id: string) => isOtherRoute(owners.get(id), model);
 
   // Claude may drop [1m] on a child request. Both spellings of an advertised
   // alias must reach the same account, even when a literal id looks like an alias.
@@ -238,7 +246,7 @@ function assignIdentity(
     const aliases = single ? [raw, raw + '[1m]', exposed, publicId] : [raw, exposed];
     if (aliases.some(taken)) continue;
 
-    const ids = new Set([model.id, openAiExposedId(model, collisions), publicId]);
+    const ids = new Set([model.id, openAiExposedId(model, collisions, owners), publicId]);
     if (single) {
       ids.add(bare);
       if (owners.get(bare + '[1m]') === model) ids.add(bare + '[1m]');
@@ -324,24 +332,24 @@ export interface ModelCatalogRow {
 }
 
 /**
- * Dedupe by (name, anthropicId, openaiId) — same model can appear twice in a provider's raw list.
- * Pass `collisions` when `models` is a subset (e.g. one provider's group) of a larger exposed
- * catalog — collisions must be computed across the *full* catalog, not just this subset, or a
- * cross-provider id clash (the whole reason to scope it) will never be detected.
+ * Keep one row per (name, anthropicId, openaiId). Grouped views must supply the
+ * full index so all groups use the same aliases. An OpenAI collision set alone
+ * is also accepted for callers that only know which bare IDs are shared.
  */
 export function buildDedupedModelRows(
   models: ServerModelInfo[],
   opts?: GatewayModelOptions,
-  collisions: Set<string> = openAiIdCollisions(models),
-  identities = indexGatewayModels(models, opts).identities,
+  catalog?: Set<string> | ReturnType<typeof indexGatewayModels>,
 ): ModelCatalogRow[] {
+  const index = !catalog || catalog instanceof Set ? indexGatewayModels(models, opts) : catalog;
+  const collisions = catalog instanceof Set ? catalog : index.collisions;
   const seen = new Set<string>();
   const rows: ModelCatalogRow[] = [];
   for (const model of [...models].sort((a, b) => a.name.localeCompare(b.name))) {
     const row: ModelCatalogRow = {
       name: model.name,
-      anthropicId: identities.get(model)!.publicId,
-      openaiId: openAiExposedId(model, collisions),
+      anthropicId: index.identities.get(model)!.publicId,
+      openaiId: openAiExposedId(model, collisions, index.byId),
     };
     const key = `${row.name}\u0000${row.anthropicId}\u0000${row.openaiId}`;
     if (seen.has(key)) continue;
@@ -361,11 +369,11 @@ export function supportsDirectOpenAIChatCompletions(model: ServerModelInfo): boo
 }
 
 export function formatOpenAIModels(models: ServerModelInfo[]) {
-  const collisions = openAiIdCollisions(models);
+  const { first, collisions } = indexModelIds(models);
   return {
     object: 'list',
     data: models.map(model => ({
-      id: openAiExposedId(model, collisions),
+      id: openAiExposedId(model, collisions, first),
       object: 'model',
       created: CREATED_AT_UNIX,
       owned_by: model.sourceBackend,
