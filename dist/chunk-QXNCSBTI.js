@@ -5,12 +5,12 @@ import {
   loadModelsDevCache,
   resolveModelsDevSlug,
   shouldHideModel
-} from "./chunk-XV6UMAJN.js";
+} from "./chunk-D5VXHRU4.js";
 import {
   classifyModelFormat,
   contextWindowFromHeuristics,
   resolveContextWindow
-} from "./chunk-FOIUB3EQ.js";
+} from "./chunk-6MKWHYFM.js";
 import {
   getTemplateById,
   init_provider_templates
@@ -354,4 +354,4 @@ export {
   normalizeCopilotModels,
   filterCachedCopilotModels
 };
-//# sourceMappingURL=chunk-XJRXQSP2.js.map
+//# sourceMappingURL=chunk-QXNCSBTI.js.map

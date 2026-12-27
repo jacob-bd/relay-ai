@@ -3,7 +3,7 @@ import {
   extractApiKey,
   readBody,
   sendJson
-} from "./chunk-KG363GHW.js";
+} from "./chunk-GOL7FHHR.js";
 import {
   COMMANDCODE_BASE_URL,
   addOpencodeCloudFromApiKey,
@@ -14,7 +14,7 @@ import {
   filterVertexModelsByAccess,
   refreshProviderModels,
   validateClinePassApiKey
-} from "./chunk-MJEFYQZ3.js";
+} from "./chunk-EPNSVYXT.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -30,7 +30,7 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-HAUFVTYN.js";
+} from "./chunk-5YQQDM6F.js";
 import {
   PoolHealthStore,
   describePoolFailure,
@@ -49,7 +49,7 @@ import {
   resolveLocalProviderApiKey,
   retryPoolFailure,
   toOAuthRegistryId
-} from "./chunk-KVDSCTKW.js";
+} from "./chunk-KJDVNA3L.js";
 import {
   SubagentRouteRegistry,
   anthropicEffortFromRequest,
@@ -59,7 +59,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-4M3NTTNW.js";
+} from "./chunk-RB6YDBRM.js";
 import {
   UpstreamUnreachableError,
   anthropicErrorType,
@@ -121,7 +121,7 @@ import {
   vertexAnthropicCachedModels,
   vertexAnthropicSetupError,
   writeSecureLogLine
-} from "./chunk-XV6UMAJN.js";
+} from "./chunk-D5VXHRU4.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -164,7 +164,7 @@ import {
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth,
   tokensToStoredCredential
-} from "./chunk-FOIUB3EQ.js";
+} from "./chunk-6MKWHYFM.js";
 import {
   getTemplateById,
   init_provider_templates,
@@ -4541,8 +4541,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-WCI7M6ZL.js"),
-      import("./pool-model-H6W7OQ35.js")
+      import("./model-IM4X6RX4.js"),
+      import("./pool-model-RRMJ36PN.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     const params = translateOpenAiRequest(body);
@@ -6747,7 +6747,7 @@ ${pc5.dim("OpenCode CLI configs: use")} relay-ai providers import${pc5.dim(" (op
 import { execFileSync as execFileSync3, execSync, spawn } from "child_process";
 import { copyFileSync, existsSync as existsSync3, mkdirSync as mkdirSync3, readdirSync as readdirSync2, realpathSync, statSync } from "fs";
 import { homedir } from "os";
-import { dirname as dirname2, join as join3, win32 as winPath } from "path";
+import { join as join3, posix, win32 as winPath } from "path";
 import * as p6 from "@clack/prompts";
 
 // src/linux-display.ts
@@ -6813,8 +6813,8 @@ function linuxCodexAppCandidates(home = homedir()) {
     "/usr/lib/chatgpt/ChatGPT",
     "/opt/chatgpt/ChatGPT",
     "/usr/local/lib/chatgpt/ChatGPT",
-    join3(home, ".local", "bin", "chatgpt"),
-    join3(home, ".local", "share", "chatgpt", "ChatGPT")
+    posix.join(home, ".local", "bin", "chatgpt"),
+    posix.join(home, ".local", "share", "chatgpt", "ChatGPT")
   ];
 }
 function linuxEmbeddedCodexCandidates(appPath) {
@@ -6826,8 +6826,8 @@ function linuxEmbeddedCodexCandidates(appPath) {
     }
   })();
   return [.../* @__PURE__ */ new Set([
-    join3(dirname2(resolvedPath), "resources", "codex"),
-    join3(dirname2(appPath), "resources", "codex")
+    posix.join(posix.dirname(resolvedPath), "resources", "codex"),
+    posix.join(posix.dirname(appPath), "resources", "codex")
   ])];
 }
 function winLocalAppData() {
@@ -6880,6 +6880,13 @@ function winCodexPackageInstallLocations() {
   } catch {
     return [];
   }
+}
+function windowsMainExecutableCandidates(appPath, packageInstallLocations) {
+  if (!appPath.startsWith("shell:AppsFolder\\")) return [appPath];
+  if (!appPath.startsWith("shell:AppsFolder\\OpenAI.Codex_")) return [];
+  return (packageInstallLocations ?? winCodexPackageInstallLocations()).flatMap(
+    (root) => WIN_APP_NAMES.map((name) => winPath.join(root, "app", `${name}.exe`))
+  );
 }
 function winCodexExeCandidates() {
   const local = winLocalAppData();
@@ -6997,7 +7004,7 @@ function pgrepExact(names) {
   return [...pids];
 }
 function darwinMainExecutableCandidates(appPath) {
-  return DARWIN_APP_NAMES.map((name) => join3(appPath, "Contents", "MacOS", name));
+  return DARWIN_APP_NAMES.map((name) => posix.join(appPath, "Contents", "MacOS", name));
 }
 function darwinMainPidsFromProcessList(processList, commands, currentPid = process.pid) {
   const pids = /* @__PURE__ */ new Set();
@@ -7584,7 +7591,9 @@ export {
   saveNativeOAuthCredential,
   authenticateProvider,
   providerAuthHelpText,
+  linuxLaunchEnv,
   codexAppSupported,
+  windowsMainExecutableCandidates,
   findCodexApp,
   findEmbeddedCodexBinary,
   darwinMainExecutableCandidates,
@@ -7604,4 +7613,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-CZ7B3PRC.js.map
+//# sourceMappingURL=chunk-7KQJHWNM.js.map

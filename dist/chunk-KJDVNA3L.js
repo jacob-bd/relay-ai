@@ -6,7 +6,7 @@ import {
   isLikelyPlaceholderKey,
   normalizeGoogleDisplayName,
   normalizeGoogleModelId
-} from "./chunk-XJRXQSP2.js";
+} from "./chunk-QXNCSBTI.js";
 import {
   EFFORT_RANK,
   NO_RECEIPT_EXPIRY,
@@ -33,7 +33,7 @@ import {
   resolveModelReasoningMetadata,
   shouldHideModel,
   upstreamHttpStatus
-} from "./chunk-XV6UMAJN.js";
+} from "./chunk-D5VXHRU4.js";
 import {
   BACKENDS,
   CLINE_PASS_LEGACY_DEFAULT_CONTEXT_WINDOW,
@@ -49,7 +49,7 @@ import {
   resolveProviderCredential,
   resolveProviderOAuthAccountId,
   resolveProviderOAuthProviderData
-} from "./chunk-FOIUB3EQ.js";
+} from "./chunk-6MKWHYFM.js";
 import {
   getTemplateById,
   init_provider_templates
@@ -2569,4 +2569,4 @@ export {
   poolDiagnostic,
   verifyConfiguredPoolMember
 };
-//# sourceMappingURL=chunk-KVDSCTKW.js.map
+//# sourceMappingURL=chunk-KJDVNA3L.js.map

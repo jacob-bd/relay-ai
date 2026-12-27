@@ -15,12 +15,12 @@ import {
   recordPoolActivity,
   resolveLocalProviderApiKey,
   retryPoolFailure
-} from "./chunk-KVDSCTKW.js";
+} from "./chunk-KJDVNA3L.js";
 import {
   copilotPlanTier,
   filterCachedCopilotModels,
   stripGoogleModelPrefix
-} from "./chunk-XJRXQSP2.js";
+} from "./chunk-QXNCSBTI.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -56,11 +56,11 @@ import {
   sseChunk,
   streamActivity,
   thinkingProviderOptions
-} from "./chunk-XV6UMAJN.js";
+} from "./chunk-D5VXHRU4.js";
 import {
   isProviderKind,
   resolveProviderOAuthProviderData
-} from "./chunk-FOIUB3EQ.js";
+} from "./chunk-6MKWHYFM.js";
 
 // src/core/pool-model.ts
 import { randomUUID as randomUUID2 } from "crypto";
@@ -2542,7 +2542,6 @@ function supportsMultiAgentV2(binaryPath, run = (path, args, env) => runCodexCom
 var CODEX_APP_PROVIDER_ID = "relay-ai-launch-codex-app";
 var PREVIEW_PROXY_PORT = 54321;
 var CODEX_APP_AUTO_COMPACT_RATIO = 0.9;
-var CODEX_APP_THREAD_UNLOAD_DELAY_SECS = 48 * 60 * 60;
 function codexAppModelSlug(rawModelId) {
   return rawModelId.startsWith("models/") ? rawModelId.slice("models/".length) : rawModelId;
 }
@@ -2556,7 +2555,6 @@ function buildCodexAppRootConfig(spec) {
     model_provider: "openai",
     openai_base_url: spec.proxyBaseUrl ?? `http://127.0.0.1:${spec.proxyPort}/v1`,
     model_catalog_json: spec.catalogPath,
-    thread_unload_delay_secs: CODEX_APP_THREAD_UNLOAD_DELAY_SECS,
     ...spec.multiAgentV2Enabled ? {
       features: { multi_agent_v2: CODEX_MULTI_AGENT_V2 }
     } : {}
@@ -3057,7 +3055,7 @@ function wrapPoolError(error) {
 }
 var sessions = new PoolSessionRoutes();
 async function memberModel(routeId, context) {
-  const { createRelayModel } = await import("./model-WCI7M6ZL.js");
+  const { createRelayModel } = await import("./model-IM4X6RX4.js");
   return createRelayModel(routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
@@ -3427,4 +3425,4 @@ export {
   parseRelayRouteId,
   loadCoreRegistry
 };
-//# sourceMappingURL=chunk-HAUFVTYN.js.map
+//# sourceMappingURL=chunk-5YQQDM6F.js.map

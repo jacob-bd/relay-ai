@@ -617,7 +617,7 @@ var package_default = {
     "test:reasoning": "vitest run tests/reasoning-coverage.test.ts",
     "test:live:reasoning": "vitest run tests/debug-reasoning-live.test.ts",
     "test:live:cache": "vitest run tests/debug-cache-live.test.ts",
-    "test:live:usage-unlock": "CODEX_USAGE_UNLOCK_LIVE=1 vitest run tests/codex-usage-unlock-live.test.ts",
+    "test:live:usage-unlock": "vitest run tests/codex-usage-unlock-live.test.ts",
     "test:live": "vitest run tests/debug-xai.test.ts tests/debug-openai-oauth.test.ts",
     "test:watch": "vitest",
     typecheck: "tsc --noEmit",
@@ -8405,9 +8405,6 @@ var CODEX_MULTI_AGENT_V2 = Object.freeze({
   expose_spawn_agent_model_overrides: true
 });
 
-// src/codex/app-profile.ts
-var CODEX_APP_THREAD_UNLOAD_DELAY_SECS = 48 * 60 * 60;
-
 // src/pool/catalog.ts
 var ALIASES = {
   codex: FREE_POOL_MODEL_ID,
@@ -8699,7 +8696,7 @@ function wrapPoolError(error) {
 }
 var sessions = new PoolSessionRoutes();
 async function memberModel(routeId, context) {
-  const { createRelayModel: createRelayModel2 } = await import("./model-4Z6VO4SV.js");
+  const { createRelayModel: createRelayModel2 } = await import("./model-EH5FRX6A.js");
   return createRelayModel2(routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
@@ -9300,4 +9297,4 @@ export {
   loadCoreRegistry,
   listRelayModels
 };
-//# sourceMappingURL=chunk-VV42SQUY.js.map
+//# sourceMappingURL=chunk-R2UXKLEQ.js.map

@@ -83,7 +83,7 @@ var package_default = {
     "test:reasoning": "vitest run tests/reasoning-coverage.test.ts",
     "test:live:reasoning": "vitest run tests/debug-reasoning-live.test.ts",
     "test:live:cache": "vitest run tests/debug-cache-live.test.ts",
-    "test:live:usage-unlock": "CODEX_USAGE_UNLOCK_LIVE=1 vitest run tests/codex-usage-unlock-live.test.ts",
+    "test:live:usage-unlock": "vitest run tests/codex-usage-unlock-live.test.ts",
     "test:live": "vitest run tests/debug-xai.test.ts tests/debug-openai-oauth.test.ts",
     "test:watch": "vitest",
     typecheck: "tsc --noEmit",
@@ -2451,4 +2451,4 @@ export {
   saveToCredentialStore,
   isSecretServiceAvailable
 };
-//# sourceMappingURL=chunk-FOIUB3EQ.js.map
+//# sourceMappingURL=chunk-6MKWHYFM.js.map

@@ -41,6 +41,7 @@ import {
   isFavorite,
   launchOrRestartClaudeApp,
   launchOrRestartCodexApp,
+  linuxLaunchEnv,
   localModelToRoute,
   logActiveModel,
   logConnected,
@@ -76,14 +77,15 @@ import {
   startServer,
   supportsClaudeTransparentMode,
   upstreamModelId,
-  waitForCodexAppQuit
-} from "./chunk-CZ7B3PRC.js";
+  waitForCodexAppQuit,
+  windowsMainExecutableCandidates
+} from "./chunk-7KQJHWNM.js";
 import {
   extractApiKey,
   readBody,
   sendJson,
   warnDisabledPoolMembers
-} from "./chunk-KG363GHW.js";
+} from "./chunk-GOL7FHHR.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
@@ -114,7 +116,7 @@ import {
   toggleProviderEnabled,
   updateCustomEndpointProvider,
   zenRegistryStub
-} from "./chunk-MJEFYQZ3.js";
+} from "./chunk-EPNSVYXT.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -175,7 +177,7 @@ import {
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-HAUFVTYN.js";
+} from "./chunk-5YQQDM6F.js";
 import {
   PoolHealthStore,
   buildAntigravityRoutes,
@@ -211,19 +213,19 @@ import {
   retryPoolFailure,
   routableModelsForTarget,
   toOAuthRegistryId
-} from "./chunk-KVDSCTKW.js";
+} from "./chunk-KJDVNA3L.js";
 import {
   effectiveProviderBaseUrl,
   isLikelyPlaceholderKey,
   resolveProviderTemplate,
   resolveRefreshCredential,
   syntheticTemplate
-} from "./chunk-XJRXQSP2.js";
+} from "./chunk-QXNCSBTI.js";
 import {
   addManualModel,
   removeManualModel
-} from "./chunk-NEGDDOQX.js";
-import "./chunk-4M3NTTNW.js";
+} from "./chunk-RLHKYQ35.js";
+import "./chunk-RB6YDBRM.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -303,7 +305,7 @@ import {
   vertexModelDisplayName,
   withAnthropicThinkingDisplay,
   writeSecureLogLine
-} from "./chunk-XV6UMAJN.js";
+} from "./chunk-D5VXHRU4.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -341,7 +343,7 @@ import {
   saveToCredentialStore,
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth
-} from "./chunk-FOIUB3EQ.js";
+} from "./chunk-6MKWHYFM.js";
 import {
   filterTemplates,
   getTemplateById,
@@ -3550,7 +3552,7 @@ async function runModelContextMenu(providerId, model) {
     if (choice === "test") {
       const spinner11 = p8.spinner();
       spinner11.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-TSQKDFTW.js");
+      const { testModel } = await import("./test-model-34UWLY7T.js");
       const result = await testModel(providerId, current.id);
       spinner11.stop("");
       if (!result.ok) {
@@ -13895,7 +13897,6 @@ function captureRestoreState(text7) {
   const reasoning = rootString(config, "model_reasoning_effort");
   const contextWindow = rootNumber(config, "model_context_window");
   const autoCompact = rootNumber(config, "model_auto_compact_token_limit");
-  const unloadDelay = rootNumber(config, "thread_unload_delay_secs");
   const features = asRecord(config.features);
   const multiAgentV2 = "multi_agent_v2" in features;
   return {
@@ -13916,8 +13917,6 @@ function captureRestoreState(text7) {
     hadModelAutoCompactTokenLimit: autoCompact.had,
     modelAutoCompactTokenLimit: autoCompact.value,
     managedModelContext: false,
-    hadThreadUnloadDelaySecs: unloadDelay.had,
-    threadUnloadDelaySecs: unloadDelay.value,
     hadMultiAgentV2: multiAgentV2,
     multiAgentV2: features.multi_agent_v2
   };
@@ -13938,10 +13937,6 @@ function mergeAppConfig(existing, spec) {
   out.model_provider = patch.model_provider;
   out.openai_base_url = patch.openai_base_url;
   out.model_catalog_json = patch.model_catalog_json;
-  const existingDelay = out.thread_unload_delay_secs;
-  if (typeof existingDelay !== "number" || existingDelay < patch.thread_unload_delay_secs) {
-    out.thread_unload_delay_secs = patch.thread_unload_delay_secs;
-  }
   const features = asRecord(out.features);
   if (spec.multiAgentV2Enabled) {
     const existingV2 = features.multi_agent_v2;
@@ -14076,7 +14071,9 @@ function restoreConfigFromState(state, configPath = getCodexConfigPath()) {
     applyRestoreNumber(config, "model_context_window", state.hadModelContextWindow ?? false, state.modelContextWindow);
     applyRestoreNumber(config, "model_auto_compact_token_limit", state.hadModelAutoCompactTokenLimit ?? false, state.modelAutoCompactTokenLimit);
   }
-  applyRestoreNumber(config, "thread_unload_delay_secs", state.hadThreadUnloadDelaySecs ?? false, state.threadUnloadDelaySecs);
+  if (state.hadThreadUnloadDelaySecs !== void 0) {
+    applyRestoreNumber(config, "thread_unload_delay_secs", state.hadThreadUnloadDelaySecs, state.threadUnloadDelaySecs);
+  }
   const sidecar = getCodexAppSidecarProfilePath();
   if (existsSync11(sidecar)) {
     try {
@@ -14332,7 +14329,7 @@ var BINDING = "__relayUsageNote";
 var RESET_TICK_MS = 5e3;
 var READY_TIMEOUT_MS = 1e4;
 function usageUnlockSupported(platform = process.platform) {
-  return platform === "darwin";
+  return platform === "darwin" || platform === "win32" || platform === "linux";
 }
 function installUsageHook(binding, tickMs) {
   const scope = globalThis;
@@ -14402,10 +14399,13 @@ function installUsageHook(binding, tickMs) {
   };
 }
 function openCodexAppWithUsageUnlock(appPath, options = {}) {
-  const executable = darwinMainExecutableCandidates(appPath).find((candidate) => existsSync13(candidate));
+  let candidates = [appPath];
+  if (process.platform === "win32") candidates = windowsMainExecutableCandidates(appPath);
+  if (process.platform === "darwin") candidates = darwinMainExecutableCandidates(appPath);
+  const executable = candidates.find((candidate) => existsSync13(candidate));
   if (!executable) throw new Error(`Could not find the ChatGPT program inside ${appPath}.`);
   const app = spawn7(executable, ["--remote-debugging-pipe", ...options.args ?? []], {
-    env: options.env ?? process.env,
+    env: process.platform === "linux" ? linuxLaunchEnv(options.env) : options.env ?? process.env,
     detached: true,
     stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"]
   });
@@ -14614,8 +14614,8 @@ ${pc9.bold("Usage:")}
 ${pc9.bold("Options:")}
   --vertex     Use Claude on Google Vertex AI (with the Vertex provider added, works with
                --with-native, favorites and --yes: relay-ai providers add vertex-anthropic)
-  --with-native Load native Codex models beside Relay models for this launch. On macOS, Relay
-               models stay usable when your ChatGPT plan runs out (see docs/CODEX.md)
+  --with-native Load native Codex models beside Relay models for this launch. On macOS, Windows
+               and Linux, keep Send available for Relay models if your ChatGPT plan runs out (see docs/CODEX.md)
   --relay-only Keep the current Relay-only launch behavior
   --pool       Launch the shared free-model pool (requires relay-ai pool verify)
   --yes, -y     Approve a fully specified launch and skip restart prompts
@@ -14629,6 +14629,7 @@ ${pc9.bold("Description:")}
   Picks a provider and model from ~/.relay-ai/providers.json, patches ~/.codex/config.toml
   (with backup + restore on Ctrl+C), starts a local Responses proxy, and opens the
   ChatGPT desktop app in Codex mode. Keep this terminal open while using Codex.
+  Codex controls when idle threads unload. Relay leaves your delay setting alone.
 
 ${pc9.bold("Platforms:")}
   macOS, Windows, and Linux (ChatGPT desktop app preview).
@@ -16372,7 +16373,7 @@ CODEX SUBAGENT / MIXED NATIVE MODE:
   Codex-marked child to the configured Codex SubAgent model.
   Enable native models alongside Relay with --with-native on codex/codex-app, or
   use the same option in the Relay UI launch card. Use --relay-only to opt out.
-  On macOS, codex-app --with-native keeps Send available for Relay models while the
+  On macOS, Windows and Linux, codex-app --with-native keeps Send available for Relay models while the
   signed-in ChatGPT plan is out of usage. The old --codex-usage-unlock flag is ignored.
 
 ================================================================================
@@ -19380,7 +19381,7 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-BONMZ2ZT.js");
+      const { stopUiServer } = await import("./ui-command-U25UEWZ4.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
@@ -19393,11 +19394,11 @@ Options:
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-BONMZ2ZT.js");
+    const { runUiCommand } = await import("./ui-command-U25UEWZ4.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-53TY46US.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-Z7AL22MA.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;
@@ -19452,7 +19453,7 @@ Options:
       return 0;
     }
     if (parsed.codexUsageUnlock) {
-      console.error(pc11.yellow("--codex-usage-unlock is no longer needed and is ignored. On macOS, Native + Relay (--with-native) now keeps Relay models usable automatically when your ChatGPT plan runs out."));
+      console.error(pc11.yellow("--codex-usage-unlock is no longer needed and is ignored. On macOS, Windows and Linux, Native + Relay (--with-native) keeps Relay models usable automatically when your ChatGPT plan runs out."));
     }
     return runCodexAppCommand(parsed.claudeArgs, { vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel, codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool });
   }
