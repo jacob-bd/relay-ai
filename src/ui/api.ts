@@ -1291,12 +1291,13 @@ async function handleEditServerUrl(req: IncomingMessage, res: ServerResponse): P
     const { setProviderServerUrl } = await import('../registry/crud.js');
     const previous = provider.api.url ?? '';
     if (previous.replace(/\/+$/, '') === newUrl) { sendJson(res, 200, { ok: true, unchanged: true }); return; }
-    setProviderServerUrl(provider.id, newUrl);
-    // Read the model list from the new server; if it cannot be reached, go back to the old address.
     const apiKey = await resolveProviderCredential(provider.id, provider.authRef);
-    const refreshed = await refreshProviderModels(provider.id, apiKey, loadRegistry());
-    if (!refreshed.ok) {
-      setProviderServerUrl(provider.id, previous);
+    const pending = setProviderServerUrl(provider.id, newUrl, provider);
+    const edited = pending.providers.find(p => p.id === provider.id)!;
+    const refreshed = await refreshProviderModels(provider.id, apiKey, pending);
+    if (!refreshed.ok || refreshed.skipped) {
+      // A newer edit may have finished while discovery was running.
+      setProviderServerUrl(provider.id, provider.api.url, edited);
       sendJson(res, 200, { ok: false, error: refreshed.reason ?? 'Could not read models from that address.' }); return;
     }
     sendJson(res, 200, { ok: true, count: refreshed.modelCount ?? 0 });

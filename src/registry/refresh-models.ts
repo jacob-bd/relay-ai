@@ -1,6 +1,6 @@
 // src/registry/refresh-models.ts — user-initiated model list refresh per modelSource
 
-import { isDeepStrictEqual } from 'node:util';
+import { sameProviderTarget } from './validate.js';
 import { providerKind } from './provider-kind.js';
 import { BACKENDS } from '../constants.js';
 import { localIsoTimestamp } from '../trace-log.js';
@@ -586,9 +586,7 @@ function saveProviderCache(
   const current = loadRegistry(undefined, { persist: false });
   const idx = current.providers.findIndex(p => p.id === provider.id);
   const existing = current.providers[idx];
-  if (!existing || existing.addedAt !== provider.addedAt || existing.templateId !== provider.templateId
-    || existing.authRef !== provider.authRef || existing.authType !== provider.authType
-    || !isDeepStrictEqual(existing.api, provider.api)) return undefined;
+  if (!existing || !sameProviderTarget(existing, provider)) return undefined;
 
   const now = localIsoTimestamp();
   const updated = {

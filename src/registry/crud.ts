@@ -16,6 +16,7 @@ import { providerKind } from './provider-kind.js';
 import { MODEL_KINDS, type ModelKind } from './model-kind.js';
 import { getModelDisplayNameOverride, getProviderModels, isValidContextWindow, modelIdError, normalizeModelDisplayName, MODEL_DISPLAY_NAME_MAX_LENGTH, MAX_CONTEXT_WINDOW_OVERRIDE, MIN_CONTEXT_WINDOW_OVERRIDE } from './provider-models.js';
 import { refreshProviderModels } from './refresh-models.js';
+import { sameProviderTarget } from './validate.js';
 import type { ModelTestResult, RegistryProvider, RegistrySubscriptionFilter } from './types.js';
 
 export interface RemoveProviderResult {
@@ -465,13 +466,17 @@ export function toggleProviderEnabled(id: string): { toggled: boolean; enabled?:
 }
 
 /** Point a provider (and its cached models) at a different server address. Id, credential and favorites are untouched. */
-export function setProviderServerUrl(id: string, baseUrl: string): void {
+export function setProviderServerUrl(id: string, baseUrl: string | undefined, expected?: RegistryProvider) {
   const registry = loadRegistry();
   const provider = registry.providers.find(p => p.id === id);
   if (!provider) throw new Error(`Provider not found: ${id}`);
+  if (expected && !sameProviderTarget(provider, expected)) {
+    throw new Error('Provider was changed during the edit. Try again.');
+  }
   provider.api = { ...provider.api, url: baseUrl };
   if (provider.modelsCache) {
     provider.modelsCache = { ...provider.modelsCache, models: provider.modelsCache.models.map(m => ({ ...m, apiUrl: baseUrl })) };
   }
   saveRegistry(registry);
+  return registry;
 }

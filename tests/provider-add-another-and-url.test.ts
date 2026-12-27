@@ -6,6 +6,7 @@ import { handleUiApiRequest } from '../src/ui/api.js';
 import * as env from '../src/env.js';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { setProviderServerUrl } from '../src/registry/crud.js';
+import * as refresh from '../src/registry/refresh-models.js';
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
 
 async function call(method: string, url: string, body?: unknown) {
@@ -68,6 +69,35 @@ describe('add another account and server address', () => {
   it('refuses an address edit for a provider without one', async () => {
     const result = await call('POST', '/api/providers/edit-url', { providerId: 'groq', baseUrl: 'http://10.0.0.5/v1' });
     expect(result.code).toBe(400);
+  });
+
+  it.each([false, true])('only reverts its own failed server edit (superseded=%s)', async superseded => {
+    const next = 'http://127.0.0.1:11435/v1';
+    const latest = 'http://127.0.0.1:11436/v1';
+    const lookup = vi.spyOn(refresh, 'refreshProviderModels').mockImplementationOnce(async () => {
+      if (superseded) setProviderServerUrl('ollama', latest);
+      return { id: 'ollama', name: 'ollama', ok: false, reason: 'offline' };
+    });
+    const result = await call('POST', '/api/providers/edit-url', { providerId: 'ollama', baseUrl: next });
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(result.json.ok).toBe(false);
+    const provider = loadRegistry().providers.find(p => p.id === 'ollama')!;
+    const expected = superseded ? latest : model.apiUrl;
+    expect(provider.api.url).toBe(expected);
+    expect(provider.modelsCache!.models[0]!.apiUrl).toBe(expected);
+  });
+
+  it('does not validate a second account with the original credential after replacement', async () => {
+    vi.mocked(env.resolveProviderCredential).mockImplementationOnce(async () => {
+      const replacement = { ...entry('ollama', 'ollama', model.apiUrl), addedAt: '2026-11-05T00:00:00Z' };
+      saveRegistry({ schemaVersion: 1, providers: [replacement] } as never);
+      return 'old-key';
+    });
+    const lookup = vi.spyOn(refresh, 'refreshProviderModels').mockResolvedValue({ id: 'ollama', name: 'ollama', ok: true });
+    const result = await call('POST', '/api/providers/edit-url', { providerId: 'ollama', baseUrl: 'http://127.0.0.1:11435/v1' });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(result.json.ok).toBe(false);
+    expect(loadRegistry().providers[0]!.api.url).toBe(model.apiUrl);
   });
 
   it('rewrites the provider and its cached models to the new address', () => {
