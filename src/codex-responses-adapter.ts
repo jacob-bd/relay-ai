@@ -16,6 +16,7 @@ import {
   grabRoundTripSignature,
   parseDsmlToolCalls,
   streamFinishError,
+  isToolInput,
   type FullStreamPart,
 } from './proxy-shared.js';
 import {
@@ -870,8 +871,16 @@ interface StreamingToolState {
   name: string;
   outputIndex: number;
   args: string;
+  ended?: boolean;
+  complete?: boolean;
   /** Resolved once at tool start so the item id prefix and final item type stay in lockstep. */
   kind: ToolOutputKind;
+}
+
+function hasCompleteInput(tool: StreamingToolState): boolean {
+  if (tool.complete) return true;
+  // Some providers emit only argument deltas, without a consolidated tool-call.
+  try { return isToolInput(JSON.parse(tool.args)); } catch { return false; }
 }
 
 const CODEX_SUBAGENT_TOOL_NAMES = new Set(['spawn_agent', 'multi_agent_v1__spawn_agent']);
@@ -1107,8 +1116,8 @@ export async function writeResponsesStream(
   let reasoningText = '';
   let reasoningBlockText = '';
   let reasoningOutputIndex = 0;
-  const reasoningItems: ResponsesReasoningItem[] = [];
   const outputItems: unknown[] = [];
+  let invalidTool = false;
   let reasoningRepeat = INITIAL_REPEAT_TRACKER;
   let textRepeat = INITIAL_REPEAT_TRACKER;
   let loopDetected: 'reasoning' | 'text' | undefined;
@@ -1155,7 +1164,7 @@ export async function writeResponsesStream(
       output_index: reasoningOutputIndex,
       item,
     });
-    reasoningItems.push(item);
+    outputItems[reasoningOutputIndex] = item;
     reasoningItemId = null;
     reasoningBlockText = '';
   };
@@ -1194,6 +1203,7 @@ export async function writeResponsesStream(
     name: string | undefined,
     signature: string | undefined,
   ): StreamingToolState => {
+    if (!name?.trim()) invalidTool = true;
     const kind = resolveOutputKind(name ?? '', options?.toolContext);
     const upstreamId = rawId ?? newItemId('call');
     const itemId = toolItemId(kind, upstreamId);
@@ -1222,7 +1232,7 @@ export async function writeResponsesStream(
 
   const findToolState = (part: FullStreamPart): StreamingToolState | null => {
     const key = part.id ?? part.toolCallId;
-    if (key) return toolStatesById.get(key) ?? currentToolState;
+    if (key) return toolStatesById.get(key) ?? null;
     return currentToolState;
   };
 
@@ -1318,13 +1328,26 @@ export async function writeResponsesStream(
 
       case 'tool-input-start': {
         const sig = grabRoundTripSignature(part);
-        createToolState(part.id ?? part.toolCallId, part.toolName, sig);
+        const id = part.id ?? part.toolCallId;
+        const existing = id ? toolStatesById.get(id) : undefined;
+        if (existing) {
+          if (part.toolName && part.toolName !== existing.name) invalidTool = true;
+          currentToolState = existing;
+        } else {
+          createToolState(id, part.toolName, sig);
+        }
         break;
       }
 
       case 'tool-input-delta': {
         const state = findToolState(part);
-        if (state) appendToolArgs(state, part.delta ?? part.text ?? '');
+        if (state && !state.ended) appendToolArgs(state, part.delta ?? part.text ?? '');
+        break;
+      }
+
+      case 'tool-input-end': {
+        const state = findToolState(part);
+        if (state) state.ended = true;
         break;
       }
 
@@ -1333,9 +1356,16 @@ export async function writeResponsesStream(
         const key = part.toolCallId ?? part.id;
         const state = (key ? toolStatesById.get(key) : undefined)
           ?? createToolState(key, part.toolName, sig);
-        if (!state.args) {
-          appendToolArgs(state, JSON.stringify(part.input ?? {}));
+        state.ended = true;
+        if (part.invalid || !isToolInput(part.input) || (part.toolName && state.name !== part.toolName)) {
+          invalidTool = true;
+          break;
         }
+        const args = JSON.stringify(part.input);
+        if (state.complete && args !== state.args) invalidTool = true;
+        if (!state.args) appendToolArgs(state, args);
+        else state.args = args;
+        state.complete = true;
         break;
       }
 
@@ -1431,7 +1461,12 @@ export async function writeResponsesStream(
     });
   }
 
-  const dsml = loopDetected || incompleteReason ? null : parseDsmlToolCalls(textFull);
+  // Codex can execute the first output_item.done immediately. Validate the
+  // whole batch before emitting any completion, even for delta-only providers.
+  if (!incompleteReason && (invalidTool || !toolStates.every(hasCompleteInput))) {
+    return fail(new Error('Invalid or incomplete tool call'));
+  }
+  const dsml = loopDetected || incompleteReason || toolStates.length ? null : parseDsmlToolCalls(textFull);
 
   if (dsml) {
     // The client already streamed the raw DSML markup live as ordinary text-delta events
@@ -1465,7 +1500,7 @@ export async function writeResponsesStream(
         output_index: textOutputIndex,
         item: textItem,
       });
-      outputItems.push(textItem);
+      outputItems[textOutputIndex] = textItem;
     }
     for (const call of dsml.calls) {
       const itemId = newItemId('fc');
@@ -1485,7 +1520,7 @@ export async function writeResponsesStream(
       });
       const fcItem = { type: 'function_call', id: itemId, call_id: callId, name: call.name, arguments: args, status: 'completed' };
       emit('response.output_item.done', { type: 'response.output_item.done', output_index: idx, item: fcItem });
-      outputItems.push(fcItem);
+      outputItems[idx] = fcItem;
     }
   } else if (textItemId) {
     emit('response.output_text.done', {
@@ -1514,11 +1549,10 @@ export async function writeResponsesStream(
       output_index: textOutputIndex,
       item: textItem,
     });
-    outputItems.push(textItem);
+    outputItems[textOutputIndex] = textItem;
   }
 
   closeReasoningBlock();
-  outputItems.unshift(...reasoningItems);
 
   // Codex executes output_item.done calls before the terminal response event.
   // Never commit a tool batch from an incomplete generation: partial custom
@@ -1537,7 +1571,7 @@ export async function writeResponsesStream(
       output_index: tool.outputIndex,
       item: fcItem,
     });
-    outputItems.push(fcItem);
+    outputItems[tool.outputIndex] = fcItem;
   }
 
   if (outputItems.length === 0 && !incompleteReason) {
@@ -1567,7 +1601,7 @@ export async function writeResponsesStream(
       created_at: createdAt,
       status: incompleteReason ? 'incomplete' : 'completed',
       ...(incompleteReason ? { incomplete_details: { reason: incompleteReason } } : {}),
-      output: outputItems,
+      output: outputItems.filter(Boolean),
       usage,
     },
   });
@@ -1672,6 +1706,7 @@ export async function generateResponsesResponse(
 ): Promise<Record<string, unknown>> {
   const { toolContext, ...sdkParams } = params;
   const r = await generateTextStreamingIfRequired({ model, ...sdkParams, maxRetries: 0 } as Parameters<typeof generateText>[0]);
+  if (r.finishReason === 'error') throw new Error('Upstream generation failed');
   const incompleteReason = incompleteReasonForFinish(r.finishReason);
   const createdAt = Math.floor(Date.now() / 1000);
   const responseId = newResponseId();
@@ -1692,6 +1727,7 @@ export async function generateResponsesResponse(
   }
 
   for (const tc of incompleteReason ? [] : r.toolCalls) {
+    if (tc.invalid || !tc.toolName?.trim() || !isToolInput(tc.input)) throw new Error('Invalid tool call');
     const encodedId = encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc as FullStreamPart), false);
     const argsStr = JSON.stringify(tc.input ?? {});
     const kind = resolveOutputKind(tc.toolName, toolContext);

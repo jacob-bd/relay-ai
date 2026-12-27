@@ -1213,6 +1213,70 @@ describe('streamResponsesResponse idle timeout', () => {
 });
 
 describe('Responses incomplete finishes', () => {
+  async function toolEvents(parts: import('../src/proxy-shared.js').FullStreamPart[]) {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() { yield* parts; yield { type: 'finish', finishReason: 'tool-calls' }; }
+    await writeResponsesStream(stream(), 'm', chunk => chunks.push(chunk));
+    return parseSseEvents(chunks.join(''));
+  }
+
+  it('deduplicates input starts and prefers the completed call to partial and late argument deltas', async () => {
+    const start = { type: 'tool-input-start', id: 'a', toolName: 'Read' };
+    const events = await toolEvents([
+      start, start,
+      { type: 'tool-input-delta', id: 'a', delta: '{"path":' },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'Read', input: { path: 'a' } },
+      { type: 'tool-input-delta', id: 'a', delta: 'late' },
+    ]);
+    expect(events.filter(e => e.event === 'response.output_item.added')).toHaveLength(1);
+    expect(events.filter(e => e.event === 'response.output_item.done')).toHaveLength(1);
+    expect(events.at(-1)!.data.response.output).toMatchObject([{ arguments: '{"path":"a"}' }]);
+  });
+
+  it('never mixes an unknown explicit id into the current tool', async () => {
+    const events = await toolEvents([
+      { type: 'tool-input-start', id: 'a', toolName: 'Read' },
+      { type: 'tool-input-delta', id: 'other', delta: '{"wrong":true}' },
+      { type: 'tool-input-delta', id: 'a', delta: '{"path":"a"}' },
+      { type: 'tool-input-end', id: 'a' },
+      { type: 'tool-input-delta', id: 'a', delta: 'late' },
+    ]);
+    expect(events.at(-1)!.data.response.output).toMatchObject([{ arguments: '{"path":"a"}' }]);
+  });
+
+  it.each([
+    { type: 'tool-input-delta', id: 'b', delta: '{"cmd":' },
+    { type: 'tool-input-delta', id: 'b', delta: '[]' },
+    { type: 'tool-call', toolCallId: 'b', toolName: 'Bash', input: {}, invalid: true },
+  ])('validates the entire tool batch before completing even the first call (#%#)', async bad => {
+    const events = await toolEvents([
+      { type: 'tool-call', toolCallId: 'a', toolName: 'Write', input: { file: 'a' } },
+      { type: 'tool-input-start', id: 'b', toolName: 'Bash' },
+      bad,
+    ]);
+    expect(events.at(-1)?.event).toBe('response.failed');
+    expect(events.some(e => e.event.endsWith('.done'))).toBe(false);
+  });
+
+  it('orders terminal items by the indices actually streamed', async () => {
+    const events = await toolEvents([
+      { type: 'text-delta', text: 'Checking...' },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'Read', input: {} },
+      { type: 'reasoning-delta', text: 'think' }, { type: 'reasoning-end' },
+    ]);
+    const output = events.at(-1)!.data.response.output;
+    for (const { data } of events.filter(e => e.event === 'response.output_item.done')) {
+      expect(output[data.output_index]).toEqual(data.item);
+    }
+  });
+
+  it('does not invent a name for a malformed tool', async () => {
+    const events = await toolEvents([{ type: 'tool-call', toolCallId: 'a', input: {} }]);
+    expect(events.at(-1)?.event).toBe('response.failed');
+    expect(events.some(e => e.event === 'response.output_item.done')).toBe(false);
+  });
+
   it.each(['error', 'unterminated'])('fails an %s turn without releasing a tool', async ending => {
     const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
     const chunks: string[] = [];
@@ -1310,6 +1374,16 @@ describe('Responses incomplete finishes', () => {
 });
 
 describe('generateResponsesResponse', () => {
+  it('rejects an invalid nonstreaming tool even with parseable input', async () => {
+    const { generateResponsesResponse } = await import('../src/codex-responses-adapter.js');
+    const model = new MockLanguageModelV4({ doGenerate: {
+      content: [{ type: 'tool-call', toolCallId: 'call', toolName: 'unavailable', input: '{}' }],
+      finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+      usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+      warnings: [],
+    } });
+    await expect(generateResponsesResponse(model, { messages: [{ role: 'user', content: 'hi' }] }, 'test')).rejects.toThrow(/tool/i);
+  });
   it('preserves a unary token-limit finish', async () => {
     vi.resetModules();
     vi.doMock('ai', () => ({
