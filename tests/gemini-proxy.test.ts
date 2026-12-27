@@ -1,5 +1,6 @@
 // tests/gemini-proxy.test.ts
 import { describe, it, expect } from 'vitest';
+import { translateRequest } from '../src/antigravity/request-adapter.js';
 import { 
   translateGeminiRequest, 
   sanitizeModelSwitchTurns, 
@@ -7,6 +8,21 @@ import {
 } from '../src/gemini-proxy.js';
 
 describe('translateGeminiRequest', () => {
+  it.each(['Gemini', 'Cloud Code'])('filters %s ANY declarations before the provider limit', surface => {
+    const translate = (allowedFunctionNames: string[]) => {
+      const request = {
+        contents: [], tools: [{ functionDeclarations: [{ name: 'write' }] }, { functionDeclarations: [{ name: 'read' }] }],
+        toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames } },
+      };
+      return surface === 'Gemini' ? translateGeminiRequest(request, { maxTools: 1 })
+        : translateRequest({ model: 'test', request }, { maxTools: 1 });
+    };
+    expect(Object.keys(translate(['read', 'other']).tools)).toEqual(['read']);
+    expect(translate(['read']).toolChoice).toBe('required');
+    expect(Object.keys(translate([]).tools)).toEqual(['write']);
+    expect(() => translate(['missing'])).toThrow(/allowed/i);
+  });
+
   it('omits declarations when the caller disables tools', () => {
     const params = translateGeminiRequest({
       contents: [], tools: [{ functionDeclarations: [{ name: 'read' }] }],

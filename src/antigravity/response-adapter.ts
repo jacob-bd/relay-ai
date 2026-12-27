@@ -63,7 +63,7 @@ export class GeminiToolCalls {
   private pending: GeminiPart[] = [];
   private invalid?: string;
 
-  constructor(private readonly send?: (part: GeminiPart) => void) {}
+  constructor(private readonly send?: (part: GeminiPart) => void, private readonly allowed?: ReadonlySet<string>) {}
 
   /** Stream the prefix immediately. Hold only prose following a completed
    * call, so its position survives the final batch validation. */
@@ -107,7 +107,8 @@ export class GeminiToolCalls {
     const buffer = this.inputs.get(id);
     this.inputs.delete(id);
     const name = part.toolName ?? buffer?.name;
-    if (part.invalid || !name?.trim() || !id.trim() || this.seen.has(id) || (buffer?.name && buffer.name !== name)) {
+    if (part.invalid || !name?.trim() || !id.trim() || this.seen.has(id) || (buffer?.name && buffer.name !== name)
+        || (this.allowed && !this.allowed.has(name))) {
       this.invalid = 'Invalid or duplicate tool call';
       return;
     }

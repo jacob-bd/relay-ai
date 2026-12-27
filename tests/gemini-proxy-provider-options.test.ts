@@ -40,7 +40,7 @@ describe('startGeminiProxy provider options', () => {
     handles.length = 0;
   });
 
-  async function request(parts: object[], providerId = 'test', prompt = 'hi', unary?: object, debug = false) {
+  async function request(parts: object[], providerId = 'test', prompt = 'hi', unary?: object, debug = false, extra = {}) {
     const handle = await startGeminiProxy([{
       aliasId: 'test', realModelId: 'test', displayName: 'Test', apiKey: 'fake', providerId,
       modelFormat: 'openai', npm: '@ai-sdk/openai-compatible', upstreamUrl: 'http://127.0.0.1',
@@ -51,7 +51,7 @@ describe('startGeminiProxy provider options', () => {
     const method = unary ? 'generateContent' : 'streamGenerateContent?alt=sse';
     const res = await fetch(`http://127.0.0.1:${handle.port}/v1beta/models/test:${method}`, {
       method: 'POST', headers: { 'x-goog-api-key': handle.token },
-      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], ...extra }),
       signal: AbortSignal.timeout(3_000),
     });
     const raw = await res.text();
@@ -59,6 +59,17 @@ describe('startGeminiProxy provider options', () => {
     const output = candidates.flatMap(c => c.content?.parts ?? []);
     return { raw, status: res.status, output, text: output.map(p => p.text).join(''), finishes: candidates.flatMap(c => c.finishReason ?? []) };
   }
+
+  it.each([true, false])('does not return a restricted Gemini function call (stream=%s)', async stream => {
+    const call = { type: 'tool-call', toolName: 'write', toolCallId: 'a', input: {} };
+    const { raw } = await request([call, { type: 'finish', finishReason: 'tool-calls' }], 'test', 'hi',
+      stream ? undefined : { toolCalls: [call], finishReason: 'tool-calls' }, false, {
+        tools: [{ functionDeclarations: [{ name: 'write' }, { name: 'read' }] }],
+        toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['read'] } },
+      });
+    expect(raw).not.toContain('"functionCall"');
+    expect(raw).toContain('⚠');
+  });
 
   it.each([false, true])('only formats request and response trace data when enabled (debug=%s)', async debug => {
     const log = vi.fn();

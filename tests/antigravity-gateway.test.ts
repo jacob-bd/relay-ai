@@ -1033,6 +1033,31 @@ describe('cloud-code-gateway', () => {
   }
 
   const readTool = { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: { path: 'ok' } };
+  it('does not recover plain JSON as a call outside allowedFunctionNames', async () => {
+    const text = '{"name":"write","arguments":{}}';
+    const candidates = await readCandidates((async function* () {
+      yield { type: 'text-delta', text };
+      yield { type: 'finish', finishReason: 'stop' };
+    })(), {
+      ...requestBody.request, tools: [{ functionDeclarations: [{ name: 'write' }, { name: 'read' }] }],
+      toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['read'] } },
+    });
+    expect(candidates[0].content.parts).toEqual([{ text }]);
+    expect(Object.keys(vi.mocked(streamText).mock.calls.at(-1)![0].tools!)).toEqual(['read']);
+  });
+
+  it('rejects a disallowed structured call even when its arguments parse', async () => {
+    const candidates = await readCandidates((async function* () {
+      yield { type: 'text-delta', text: 'prefix' };
+      yield readTool;
+      yield { type: 'finish', finishReason: 'tool-calls' };
+    })(), {
+      ...requestBody.request, tools: [{ functionDeclarations: [{ name: 'read' }] }],
+      toolConfig: { functionCallingConfig: { mode: 'NONE' } },
+    });
+    expect(candidates.at(-1).finishReason).toBe('OTHER');
+    expect(JSON.stringify(candidates)).not.toContain('"functionCall"');
+  });
   it.each(['tool-calls', 'length', 'error'])('keeps text and thoughts between structured calls on %s', async ending => {
     const json = '{"name":"read","arguments":{}}';
     const candidates = await readCandidates((async function* () {

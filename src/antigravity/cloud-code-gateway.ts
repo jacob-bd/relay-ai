@@ -24,6 +24,8 @@ import { fetchWithOAuthRetry, routeTokenRefresh } from '../upstream-forward.js';
 import { RecentSessions } from '../session-cache.js';
 import {
   sanitizeUnsupportedInlineData,
+  geminiToolGroups,
+  geminiToolNames,
   summarizeSdkRequestForTrace,
   translateRequest,
   UNSUPPORTED_VOICE_MESSAGE,
@@ -852,7 +854,7 @@ async function handleStreamingRequest(
     headers: sdkParams.headers,
   });
 
-  await writeCloudCodeStream(stream, res, route, { log, options, toolNames: new Set(Object.keys(sdkParams.tools ?? {})) });
+  await writeCloudCodeStream(stream, res, route, { log, options, toolNames: geminiToolNames(sdkParams) });
 }
 
 function clientMaxOutputTokens(parsed: any): number | undefined {
@@ -876,16 +878,16 @@ async function handlePoolRequest(
     respondJson(res, 502, { error: { code: 502, message: 'Free pool is not available in this gateway' } });
     return;
   }
+  const request = parsed?.request ?? {};
+  const requestHasTools = !!geminiToolGroups(request)?.some(group => group.functionDeclarations?.length);
+  const toolNames = requestHasTools || request.toolConfig?.functionCallingConfig?.mode === 'NONE'
+    ? new Set<string>() : undefined;
   // A client that goes away must cancel the attempt and release any recovery claim.
   const abort = new AbortController();
   const onClose = () => { if (!res.writableFinished) abort.abort(new Error('client disconnected')); };
   res.on('close', onClose);
   const started = { at: Date.now() };
   let answering: AntigravityRoute | undefined;
-  const toolNames = new Set<string>();
-  const requestHasTools = parsed?.request?.toolConfig?.functionCallingConfig?.mode !== 'NONE'
-    && ((parsed?.request?.tools ?? []) as Array<{ functionDeclarations?: unknown[] }>)
-      .some(group => (group.functionDeclarations?.length ?? 0) > 0);
   const failed = new Set<string>();
   const skips: Array<{ member: AntigravityRoute; reason: string }> = [];
   const requestStart = Date.now();
@@ -905,6 +907,7 @@ async function handlePoolRequest(
             if (round === 0) skips.push({ member, reason });
           },
           onBuilt: (_member, built) => {
+            if (!toolNames) return;
             toolNames.clear();
             for (const name of Object.keys(built.tools ?? {})) toolNames.add(name);
           },
@@ -981,7 +984,7 @@ async function handlePoolRequest(
           if (completed) noteServed();
           else if (!abort.signal.aborted) recordPoolActivity({ target: 'antigravity', event: 'gave-up', providerId: 'relay-free-pool', modelId: row.modelId, requestId });
         } else {
-          const response = await collectCloudCodeResponse(events, row, poolOptions);
+          const response = await collectCloudCodeResponse(events, row, poolOptions, toolNames);
           noteServed();
           respondJson(res, 200, { response, traceId: 'relay-trace', metadata: {} });
         }
@@ -1045,9 +1048,10 @@ function unaryCloudResponse(
 /** Forward prose immediately. A tool batch becomes executable only on a clean finish. */
 async function readCloudStream(
   events: AsyncIterable<unknown>, send: (part: GeminiPart) => void,
+  toolNames?: ReadonlySet<string>,
   callbacks?: { beforeTool: () => void; onErrorPart?: () => void },
 ): Promise<CloudFinish> {
-  const tools = new GeminiToolCalls(send);
+  const tools = new GeminiToolCalls(send, toolNames);
   const filter = createThinkFilter();
   const append = (chunk: string, final = false) => {
     const { thought, text } = filter(chunk, final);
@@ -1092,13 +1096,14 @@ async function readCloudStream(
 
 async function collectCloudCodeResponse(
   events: AsyncIterable<unknown>, route: AntigravityRoute, options: RequestHandlerOptions,
+  toolNames?: ReadonlySet<string>,
 ) {
   const parts: GeminiPart[] = [];
   const finish = await readCloudStream(events, part => {
     const last = parts.at(-1);
     if (last && 'text' in last && 'text' in part && part.thought === last.thought) last.text += part.text;
     else parts.push(part);
-  });
+  }, toolNames);
   return unaryCloudResponse(route, options, parts, finish);
 }
 
@@ -1107,7 +1112,7 @@ async function writeCloudCodeStream(
   stream: AsyncIterable<unknown>,
   res: http.ServerResponse,
   route: AntigravityRoute,
-  ctx: { log: (msg: string) => void; options: RequestHandlerOptions; toolNames: ReadonlySet<string>; pool?: boolean; cancelled?: () => boolean },
+  ctx: { log: (msg: string) => void; options: RequestHandlerOptions; toolNames?: ReadonlySet<string>; pool?: boolean; cancelled?: () => boolean },
 ): Promise<boolean> {
   const { log, options } = ctx;
   const responseId = 'relay-' + Date.now();
@@ -1138,7 +1143,7 @@ async function writeCloudCodeStream(
   const onText = (text: string) => {
     if (options.trace) log('[gateway] text-delta: ' + JSON.stringify(text.slice(0, 500)));
     // A JSON example may span deltas. Only a standalone, complete object can be a call.
-    if (!sentProse && ctx.toolNames.size && (textBuffer || text.trimStart().startsWith('{'))) {
+    if (!sentProse && ctx.toolNames?.size && (textBuffer || text.trimStart().startsWith('{'))) {
       textBuffer += text;
     } else {
       sentProse = true;
@@ -1154,7 +1159,7 @@ async function writeCloudCodeStream(
         reasoning += part.text;
         emit({ thought: part.text });
       } else onText(part.text);
-    }, { beforeTool: flushJson, onErrorPart: ctx.pool ? undefined : startSse });
+    }, ctx.toolNames, { beforeTool: flushJson, onErrorPart: ctx.pool ? undefined : startSse });
   } catch (error) {
     if (res.destroyed || ctx.cancelled?.()) return false;
     // The IDE expects provider error parts in-band. Thrown setup errors,
@@ -1172,7 +1177,7 @@ async function writeCloudCodeStream(
 
   const { reason, usage } = finish;
   if (textBuffer) {
-    const pseudo = reason === 'STOP' && parsePseudoToolCall(textBuffer, ctx.toolNames);
+    const pseudo = reason === 'STOP' && ctx.toolNames && parsePseudoToolCall(textBuffer, ctx.toolNames);
     if (pseudo) onCall(pseudo);
     else emit({ text: textBuffer });
   }
@@ -1230,7 +1235,7 @@ async function handleUnaryRequest(
   const { thought, text } = createThinkFilter()(result.text ?? '', true);
   const reasoning = reasoningOutputText(result.reasoning) + thought;
   const reason = mapFinishReason(result.finishReason ?? '');
-  const tools = new GeminiToolCalls();
+  const tools = new GeminiToolCalls(undefined, geminiToolNames(sdkParams));
   if (reason === 'STOP') for (const call of result.toolCalls ?? []) tools.complete(call);
   const parts: GeminiPart[] = [];
   if (reasoning) parts.push({ text: reasoning, thought: true });

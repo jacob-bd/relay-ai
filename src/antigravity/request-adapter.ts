@@ -42,6 +42,7 @@ export interface CloudCodeGenerateRequest {
     toolConfig?: {
       functionCallingConfig?: {
         mode?: string;
+        allowedFunctionNames?: string[];
       };
     };
   };
@@ -241,9 +242,24 @@ export function normalizeJsonSchema(value: unknown): unknown {
   );
 }
 
-/**
- * Translate Cloud Code tool declarations into Vercel AI SDK tool objects.
- */
+/** Apply Gemini's required-function selection before either gateway caps the declarations. */
+export function geminiToolGroups(request: CloudCodeGenerateRequest['request']) {
+  const config = request.toolConfig?.functionCallingConfig;
+  if (config?.mode === 'NONE') return undefined;
+  if (config?.mode !== 'ANY' || !config.allowedFunctionNames?.length) return request.tools;
+  const allowed = new Set(config.allowedFunctionNames);
+  const groups = request.tools?.map(group => ({
+    functionDeclarations: group.functionDeclarations?.filter(fd => allowed.has(fd.name)),
+  }));
+  if (!groups?.some(group => group.functionDeclarations?.length)) throw new Error('No allowed function was declared');
+  return groups;
+}
+
+export function geminiToolNames(params: Pick<SdkRequest, 'tools' | 'toolChoice'>) {
+  return params.tools || params.toolChoice === 'none' ? new Set(Object.keys(params.tools ?? {})) : undefined;
+}
+
+/** Translate Cloud Code tool declarations into Vercel AI SDK tool objects. */
 function translateTools(
   ccTools?: CloudCodeGenerateRequest['request']['tools'],
   options: TranslateRequestOptions = {},
@@ -397,7 +413,7 @@ export function translateRequest(
 
   // 3. Tools translation
   const mode = request.toolConfig?.functionCallingConfig?.mode;
-  const tools = mode === 'NONE' ? undefined : translateTools(request.tools, options);
+  const tools = translateTools(geminiToolGroups(request), options);
 
   // 4. Tool choice
   let toolChoice: SdkRequest['toolChoice'];

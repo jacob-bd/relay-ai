@@ -25,6 +25,7 @@ import { extractConversationId, openCodeGoHeaders } from './opencode-session.js'
 import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 import { createRelayPoolModel, RELAY_POOL_PROVIDER_ID } from './core/pool-model.js';
 import { mapFinishReason, GeminiToolCalls } from './antigravity/response-adapter.js';
+import { geminiToolGroups, geminiToolNames } from './antigravity/request-adapter.js';
 
 function lookupGeminiRoute(routes: ProxyRoute[], requestedModel: string): ProxyRoute | undefined {
   const ids = [requestedModel, ...routeLookupIds(requestedModel)];
@@ -174,10 +175,11 @@ export function translateGeminiRequest(body: any, options: TranslateGeminiReques
   // 3. Tools translation
   let tools: any;
   const mode = body.toolConfig?.functionCallingConfig?.mode;
-  if (body.tools && mode !== 'NONE') {
+  const groups = geminiToolGroups(body);
+  if (groups) {
     tools = {};
     let toolCount = 0;
-    for (const t of body.tools) {
+    for (const t of groups) {
       if (t.functionDeclarations) {
         for (const fd of t.functionDeclarations) {
           if (options.maxTools !== undefined && toolCount >= options.maxTools) break;
@@ -446,7 +448,7 @@ export async function startGeminiProxy(
               closeThinking();
               writeParts([part]);
             }
-          });
+          }, geminiToolNames(params));
           bufferedTools = tools;
           let finish: FullStreamPart | undefined;
           for await (const part of stream) {
@@ -514,7 +516,7 @@ export async function startGeminiProxy(
           if (result.text) parts.push({ text: result.text });
           const reason = mapFinishReason(result.finishReason);
           if (reason === 'STOP') {
-            const tools = new GeminiToolCalls();
+            const tools = new GeminiToolCalls(undefined, geminiToolNames(params));
             for (const tc of result.toolCalls ?? []) tools.complete(tc);
             for (const functionCall of tools.finish(reason)) parts.push({ functionCall });
           }
