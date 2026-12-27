@@ -496,6 +496,9 @@ export async function enrichGithubCopilotOAuthProviderData(
   if (!credential?.refresh) return credential?.providerData;
   try {
     const summary = await fetchCopilotAccount(credential.refresh);
+    invalidateKeyringReadCache(parsed.account);
+    const current = await readKeyringAccount(parsed.account, diag);
+    if (current !== raw) return parseStoredOAuthCredential(current)?.providerData;
     const providerData = { ...credential.providerData, copilot: summary };
     await writeKeyringAccount(
       parsed.account,
@@ -558,8 +561,15 @@ async function refreshOAuthKeyringAccount(
     const current = await readKeyringAccount(account, diag);
     if (current !== locked) {
       const replacement = parseStoredOAuthCredential(current);
-      if (replacement && replacement.expires <= Date.now()) return null;
-      return decodeProviderSecret(current, true);
+      if (!replacement) return decodeProviderSecret(current, true);
+      if (replacement.access !== cred.access || replacement.refresh !== cred.refresh || replacement.accountId !== cred.accountId) {
+        return replacement.expires <= Date.now() ? null : replacement.access;
+      }
+      // A plan lookup can update metadata without replacing this sign-in.
+      // The old refresh token may already be spent, so retain the rotation.
+      if (!('error' in result) && replacement.providerData) {
+        result.providerData = { ...replacement.providerData, ...result.providerData };
+      }
     }
 
     if ('error' in result) {

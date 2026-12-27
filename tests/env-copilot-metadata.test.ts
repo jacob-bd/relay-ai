@@ -31,12 +31,13 @@ vi.mock('../src/oauth/github.js', async importOriginal => ({
   fetchCopilotAccount: vi.fn(),
 }));
 
-import { enrichGithubCopilotOAuthProviderData } from '../src/env.js';
+import { enrichGithubCopilotOAuthProviderData, invalidateKeyringReadCache } from '../src/env.js';
 import { fetchCopilotAccount } from '../src/oauth/github.js';
 
 describe('Copilot OAuth metadata enrichment', () => {
   beforeEach(() => {
     state.passwords.clear();
+    invalidateKeyringReadCache();
     vi.clearAllMocks();
   });
 
@@ -67,6 +68,21 @@ describe('Copilot OAuth metadata enrichment', () => {
     expect(stored.providerData).toEqual(providerData);
     expect(stored.access).toBe('copilot-session');
     expect(stored.refresh).toBe('ghu_refresh');
+  });
+
+  it.each(['sign-out', 'replacement'])('discards late plan data after %s', async change => {
+    const key = 'relay-ai:oauth:provider:github-copilot';
+    const old = { type: 'oauth', access: 'old', refresh: 'old-refresh', expires: 1000 };
+    const next = { ...old, access: 'new', refresh: 'new-refresh', providerData: { plan: 'new' } };
+    state.passwords.set(key, JSON.stringify(old));
+    vi.mocked(fetchCopilotAccount).mockImplementationOnce(async () => {
+      if (change === 'sign-out') state.passwords.delete(key);
+      else state.passwords.set(key, JSON.stringify(next));
+      return { lookup_status: 'known', is_free_plan: true };
+    });
+    const metadata = await enrichGithubCopilotOAuthProviderData('keyring:oauth:provider:github-copilot');
+    expect(state.passwords.get(key)).toBe(change === 'sign-out' ? undefined : JSON.stringify(next));
+    expect(metadata).toEqual(change === 'sign-out' ? undefined : next.providerData);
   });
 
   it('keeps existing metadata when the account lookup is temporarily unavailable', async () => {

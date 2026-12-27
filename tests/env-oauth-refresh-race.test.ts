@@ -121,6 +121,16 @@ describe('OAuth refresh across processes', () => {
     expect(state.store.has(ACCOUNT)).toBe(false);
   });
 
+  it('does not discard a rotated token when only metadata changed during refresh', async () => {
+    const expired = cred('A1', 'R1', -10_000);
+    state.store.set(ACCOUNT, expired);
+    state.duringRefresh = () => {
+      state.store.set(ACCOUNT, JSON.stringify({ ...JSON.parse(expired), providerData: { plan: 'new' } }));
+    };
+    expect(await resolveProviderCredential('openai-oauth', AUTH_REF)).toBe('REFRESHED');
+    expect(JSON.parse(state.store.get(ACCOUNT)!)).toMatchObject({ refresh: 'R-NEXT', providerData: { plan: 'new' } });
+  });
+
   it.each(refreshOutcomes)('keeps a new sign-in during a %s for the previous one', async (_case, error) => {
     state.store.set(ACCOUNT, cred('A1', 'R1', -10_000));
     const replacement = cred('A2', 'R2', 3_600_000);
