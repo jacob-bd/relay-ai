@@ -123,6 +123,7 @@ export function anthropicEffortFromRequest(body: AnthropicRequest): string | und
 }
 
 export interface SdkCallParams {
+  abortSignal?: AbortSignal;
   instructions?: string;
   messages: ModelMessage[];
   tools?: Record<string, ReturnType<typeof tool>>;

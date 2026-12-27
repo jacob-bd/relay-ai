@@ -20,7 +20,7 @@ import {
 } from '../provider-factory.js';
 import { silenceSdkWarnings } from '../sdk-adapter.js';
 import { formatUpstreamError, formatUpstreamErrorTrace } from '../codex/upstream-error.js';
-import { readBody } from '../http-utils.js';
+import { readBody, responseAbortSignal } from '../http-utils.js';
 import {
   sanitizeUnsupportedInlineData,
   summarizeSdkRequestForTrace,
@@ -863,10 +863,13 @@ async function handleStreamingRequest(
     providerOptions,
     sdkParams.providerOptions,
   );
+  const signal = responseAbortSignal(res);
   const langModel = await createRouteLanguageModel(route, options.sessionId);
+  if (signal.aborted) return;
 
   const { stream } = streamText({
     model: langModel,
+    abortSignal: signal,
     instructions: sdkParams.instructions,
     messages: sdkParams.messages,
     tools: sdkParams.tools,
@@ -1279,11 +1282,14 @@ async function handleUnaryRequest(
     providerOptions,
     sdkParams.providerOptions,
   );
+  const signal = responseAbortSignal(res);
   const langModel = await createRouteLanguageModel(route, options.sessionId);
+  if (signal.aborted) return;
   const responseId = `relay-${Date.now()}`;
 
   const result = await generateTextStreamingIfRequired({
     model: langModel,
+    abortSignal: signal,
     instructions: sdkParams.instructions,
     messages: sdkParams.messages,
     tools: sdkParams.tools,

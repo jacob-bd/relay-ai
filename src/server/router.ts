@@ -19,7 +19,7 @@ import {
   streamOpenAiResponse,
   type OpenAiRequest,
 } from '../openai-adapter.js';
-import { sendJson, readBody } from '../http-utils.js';
+import { sendJson, readBody, responseAbortSignal } from '../http-utils.js';
 import { ANTHROPIC_SSE_PING, GENERIC_SSE_KEEPALIVE, startPoolSseKeepalive } from '../pool/keepalive.js';
 import { relayAnthropicMessages } from '../upstream-forward.js';
 import { resolveProviderCredential } from '../env.js';
@@ -301,6 +301,7 @@ async function handleAnthropicMessages(
     }
     const apiKey = model.apiKey ?? options.apiKey;
     const sessionId = extractClaudeSessionId(req.headers, body);
+    const signal = responseAbortSignal(res);
     const languageModel = await getOrInitLanguageModel(
       modelCache,
       model,
@@ -326,6 +327,7 @@ async function handleAnthropicMessages(
         subagentRouteRegistry.register(sessionId, modelId)
       );
     }
+    if (signal.aborted) return;
     const params = sdkTranslateRequest(body as unknown as AnthropicRequest, model.npm!, {
       defaultEffort: anthropicEffortFromRequest(body as AnthropicRequest) ? undefined : model.defaultEffort,
       fixedEffort: model.fixedEffort,
@@ -354,6 +356,7 @@ async function handleAnthropicMessages(
       })(),
     });
     const clientWantsStream = Boolean(body.stream);
+    params.abortSignal = signal;
     // Use the display name in the response model field when masking is on — Claude
     // Desktop shows the response model field in its status bar chip, so this surfaces
     // human-readable names ("Grok 4.3 (xAI)") instead of the reversed gateway IDs.
@@ -413,8 +416,7 @@ async function serveAnthropicPool(
   const pool = options.pool;
   if (!pool) return;
 
-  const abort = new AbortController();
-  res.once('close', () => { if (!res.writableFinished) abort.abort(); });
+  const signal = responseAbortSignal(res);
   const keepalive = body.stream === true
     ? startPoolSseKeepalive(res, { frame: ANTHROPIC_SSE_PING })
     : undefined;
@@ -432,7 +434,7 @@ async function serveAnthropicPool(
         });
       }
       res.write(chunk);
-    }, abort.signal, sessionId);
+    }, signal, sessionId);
     keepalive?.stop();
 
     if (result.ok) {
@@ -486,8 +488,7 @@ async function serveOpenAiPool(
   const responseModelId = String(body.model ?? poolCatalogId(options));
   const isStream = body.stream === true;
   plog(() => `openai-chat-completions pool stream=${isStream}`);
-  const abort = new AbortController();
-  res.once('close', () => { if (!res.writableFinished) abort.abort(); });
+  const signal = responseAbortSignal(res);
   const keepalive = isStream
     ? startPoolSseKeepalive(res, { frame: GENERIC_SSE_KEEPALIVE })
     : undefined;
@@ -499,7 +500,9 @@ async function serveOpenAiPool(
       import('../core/pool-model.js'),
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
+    if (signal.aborted) return;
     const params = translateOpenAiRequest(body as unknown as OpenAiRequest);
+    params.abortSignal = signal;
     if (isStream) {
       await streamOpenAiResponse(languageModel, params, responseModelId, chunk => {
         keepalive?.stop();
@@ -513,7 +516,7 @@ async function serveOpenAiPool(
           });
         }
         res.write(chunk);
-      }, plog, abort.signal);
+      }, plog);
       keepalive?.stop();
       if (!res.writableEnded) res.end();
     } else {
@@ -623,6 +626,7 @@ async function handleOpenAIChatCompletions(
   const apiKey = model.apiKey ?? options.apiKey;
   const baseURL = model.modelFormat === 'anthropic' ? model.baseUrl : model.apiBaseUrl;
   const conversationId = extractConversationId(req.headers, body);
+  const signal = responseAbortSignal(res);
   const languageModel = await getOrInitLanguageModel(
     modelCache,
     model,
@@ -639,7 +643,9 @@ async function handleOpenAIChatCompletions(
     conversationId,
     model.headers,
   );
+  if (signal.aborted) return;
   const params = translateOpenAiRequest(body as unknown as OpenAiRequest, requestHeaders);
+  params.abortSignal = signal;
   const clientWantsStream = Boolean(body.stream);
   const responseModelId = getResponseModelId(body.model, model, options);
 

@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import { WebSocket } from 'ws';
 import type { LanguageModel } from 'ai';
-import { readBody, extractApiKey, sendJson } from './http-utils.js';
+import { readBody, extractApiKey, responseAbortSignal, sendJson } from './http-utils.js';
 import { routeLookupIds } from './context-model-id.js';
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
@@ -1114,6 +1114,7 @@ export async function startCodexProxy(
             return;
           }
         }
+        const signal = responseAbortSignal(res);
         const sessionId = extractConversationId(req.headers, body);
         if (debug) log(`HTTP session identity: model=${modelId} session=${sessionId ? 'yes' : 'none'}`);
         const resolveRoute = (requested: string) => resolveModel(
@@ -1163,8 +1164,6 @@ export async function startCodexProxy(
           );
           const budgetKey = conversationKey(conversationId, httpBudgetFallbackKey(routedBody));
           const label = routeLogLabel(modelId, route, relayDispatch);
-          const abort = new AbortController();
-          res.once('close', () => { if (!res.writableEnded) abort.abort(new Error('client disconnected')); });
           // remote compaction v2: the trigger carries no prompt, so ask the model for a
           // summary and return it as the single `compaction` item Codex requires.
           const v2Compaction = isCodexV2CompactionRequest(body);
@@ -1206,11 +1205,12 @@ export async function startCodexProxy(
               const effort = (body as { reasoning?: { effort?: string } }).reasoning?.effort;
               log(`model=${route.modelId} effort=${effort ?? '(none)'} maxOutputTokens=${String(params.maxOutputTokens ?? '(omitted)')} providerOptions=${JSON.stringify(params.providerOptions)}`);
             }
+            params.abortSignal = signal;
             return params;
           };
           let retryKind: RelayRetryKind | undefined;
           const prepare = (attempt: number) => prepareRelayBody(routedBody, {
-            route, languageModel, key: budgetKey, label, log, signal: abort.signal,
+            route, languageModel, key: budgetKey, label, log, signal,
             force: attempt > 0 && retryKind === 'context', forceImages: attempt > 0 && retryKind === 'image',
                 stripImages: attempt > 0 && retryKind === 'no-image',
           });
@@ -1243,7 +1243,7 @@ export async function startCodexProxy(
             try {
             for (let attempt = 0; attempt < 2; attempt++) {
               const prepared = await prepare(attempt);
-              if (abort.signal.aborted) {
+              if (signal.aborted) {
                 audit({
                   transport: 'http', requestedModel: modelId, dispatch: relayDispatch, phase: 'complete',
                   provider: route.providerId ?? 'relay', routeModel: route.modelId,
@@ -1280,6 +1280,7 @@ export async function startCodexProxy(
                 if (debug) log(`sdk error: ${route.modelId}: ${msg}`);
                 writeResponsesErrorStream(modelId, msg, write, typeof status === 'number' ? status : 500);
               }
+              if (signal.aborted) break;
               const held = gate.held();
               if (held) {
                 retryKind = held.kind;
@@ -1311,7 +1312,7 @@ export async function startCodexProxy(
           } else {
             for (let attempt = 0; attempt < 2; attempt++) {
               const prepared = await prepare(attempt);
-              if (abort.signal.aborted) break;
+              if (signal.aborted) break;
               const params = buildParams(prepared.body);
               try {
                 const response = v2Compaction
@@ -1340,6 +1341,7 @@ export async function startCodexProxy(
                 break;
               } catch (err) {
                 const msg = formatUpstreamError(err);
+                if (signal.aborted) break;
                 const kind = attempt === 0 && !v2Compaction ? relayRetryKind(msg) : undefined;
                 if (kind) {
                   retryKind = kind;
@@ -1566,6 +1568,7 @@ export async function startCodexProxy(
       const closeSocket = (code = 1000) => {
         if (socketClosing || socket.destroyed) return;
         socketClosing = true;
+        socketAbort.abort();
         socket.write(wsCloseFrame(code));
         socket.end();
       };
@@ -2006,6 +2009,7 @@ export async function startCodexProxy(
                 const effort = (body as { reasoning?: { effort?: string } }).reasoning?.effort;
                 log(`WS model=${route.modelId} effort=${effort ?? '(none)'} maxOutputTokens=${String(params.maxOutputTokens ?? '(omitted)')} providerOptions=${JSON.stringify(params.providerOptions)}`);
               }
+              params.abortSignal = socketAbort.signal;
               const gate = createOverflowGate(sendWsEvent, attempt === 0 && !v2Compaction);
               let usage: ResponsesStreamSummary['usage'];
               let thrown: { status: number | string } | undefined;
@@ -2033,6 +2037,7 @@ export async function startCodexProxy(
                 if (debug) log(`WS sdk error: ${route.modelId}: ${msg}`);
                 writeResponsesErrorStream(modelId, msg, gate.write, typeof status === 'number' ? status : 500);
               }
+              if (socketAbort.signal.aborted) break;
               const held = gate.held();
               if (held) {
                 retryKind = held.kind;
@@ -2073,7 +2078,9 @@ export async function startCodexProxy(
       };
 
       socket.on('error', () => socket.destroy());
-      socket.once('close', () => { externalResponseStates.clear(); socketAbort.abort(new Error('client disconnected')); });
+      // Upgraded HTTP sockets are half-open. A peer can disappear without a WS close frame.
+      socket.once('end', () => socket.destroy());
+      socket.once('close', () => { externalResponseStates.clear(); socketAbort.abort(); });
       socket.on('data', onData);
       onData(head);
     });

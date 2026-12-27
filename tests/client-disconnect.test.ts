@@ -1,0 +1,116 @@
+import { WebSocket } from 'ws';
+import { once } from 'node:events';
+import { createServer, type ServerResponse } from 'node:http';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { startProxyCatalog } from '../src/proxy.js';
+import { startCodexProxy } from '../src/codex-proxy.js';
+import { startGeminiProxy } from '../src/gemini-proxy.js';
+import { startCloudCodeGateway } from '../src/antigravity/cloud-code-gateway.js';
+import { startServer } from '../src/server/router.js';
+import { createModelCatalog } from '../src/server/models.js';
+
+// Exercise real SDK fetches. In both cases the client has finished sending the request.
+const host = '127.0.0.1';
+const model = 'anthropic-test';
+const messages = [{ role: 'user', content: 'hello' }];
+const contents = [{ role: 'user', parts: [{ text: 'hello' }] }];
+const handles: { close(): void | Promise<void> }[] = [];
+const upstream = createServer(req => req.resume());
+const targets = new Map<string, { url: string; headers?: Record<string, string>; body: object }>();
+
+beforeAll(async () => {
+  upstream.listen(0, host);
+  await once(upstream, 'listening');
+  const origin = (s: { port: number }) => 'http://' + host + ':' + s.port;
+  const baseURL = origin(upstream.address() as { port: number }) + '/v1';
+  const completionsUrl = baseURL + '/chat/completions';
+  const route = {
+    apiKey: 'test', modelId: model, upstreamModelId: model, providerId: 'local', baseURL,
+    npm: '@ai-sdk/openai-compatible', contextWindow: 8192, displayName: model, modelFormat: 'openai' as const,
+  };
+  const alias = { ...route, aliasId: model, realModelId: model, upstreamUrl: completionsUrl };
+  const info = { ...route, id: model, name: model, apiBaseUrl: baseURL, sourceBackend: 'local', brand: 'test', isFree: false };
+  const codex = await startCodexProxy([route]);
+  const claude = await startProxyCatalog([alias], model);
+  const gemini = await startGeminiProxy([alias]);
+  const agy = await startCloudCodeGateway([{ ...route, catalogId: model, providerName: 'Local' }]);
+  const server = await startServer({
+    host, port: 0, serverPassword: null, apiKey: route.apiKey,
+    catalog: createModelCatalog([info, { ...info, id: 'raw', completionsUrl }]),
+    backends: { go: { baseUrl: baseURL }, zen: { baseUrl: baseURL } },
+  });
+  handles.push(codex, claude, gemini, agy, server);
+  targets.set('Codex', { url: origin(codex) + '/v1/responses', headers: { authorization: 'Bearer proxy-local' }, body: { model, input: messages } });
+  targets.set('Claude', { url: origin(claude) + '/v1/messages', headers: { 'x-api-key': claude.token }, body: { model, messages, max_tokens: 100 } });
+  targets.set('Gemini', { url: origin(gemini) + '/v1beta/models/' + model + ':', headers: { 'x-goog-api-key': gemini.token }, body: { contents } });
+  targets.set('Antigravity', { url: origin(agy) + '/v1internal:', body: { model, request: { contents } } });
+  targets.set('Messages API', { url: server.url + '/anthropic/v1/messages', body: { model, messages, max_tokens: 100 } });
+  targets.set('Chat API', { url: server.url + '/openai/v1/chat/completions', body: { model, messages } });
+  targets.set('Raw API', { url: server.url + '/openai/v1/chat/completions', body: { model: 'raw', messages } });
+});
+
+afterAll(async () => {
+  upstream.closeAllConnections();
+  upstream.close();
+  await Promise.all(handles.map(h => h.close()));
+});
+
+for (const name of ['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 'Chat API', 'Raw API']) {
+  it.each([false, true])(name + ' cancels an abandoned generation (stream=%s)', async stream => {
+    const { url, body, headers } = targets.get(name)!;
+    const abort = new AbortController();
+    const request = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
+    const method = url.endsWith(':') ? (stream ? 'streamGenerateContent?alt=sse' : 'generateContent') : '';
+    const client = fetch(url + method, {
+      method: 'POST', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(4000)]),
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ ...body, stream }),
+    });
+    try {
+      const [, res] = await request as [unknown, ServerResponse];
+      if (stream) {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        const delta = { role: 'assistant', content: 'first-marker' };
+        res.write('data: ' + JSON.stringify({ id: 'x', model, created: 1, object: 'chat.completion.chunk',
+          choices: [{ index: 0, delta, finish_reason: null }] }) + '\n\n');
+        const reply = await client;
+        expect(reply.status).toBe(200);
+        const reader = reply.body!.getReader();
+        let text = '';
+        while (!text.includes('first-marker')) {
+          const next = await reader.read();
+          expect(next.done).toBe(false);
+          text += Buffer.from(next.value!).toString();
+        }
+        reader.releaseLock();
+      }
+      const closed = once(res, 'close', { signal: AbortSignal.timeout(750) });
+      abort.abort();
+      await client.catch(() => {});
+      await closed;
+      expect(res.writableFinished).toBe(false);
+    } finally {
+      abort.abort();
+      await client.catch(() => {});
+      upstream.closeAllConnections();
+    }
+  });
+}
+
+it.each(['close', 'terminate'] as const)('cancels a Codex stream after a WebSocket %s', async action => {
+  const { url, headers, body } = targets.get('Codex')!;
+  const socket = new WebSocket(url.replace('http:', 'ws:'), { headers });
+  try {
+    await once(socket, 'open');
+    const request = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
+    socket.send(JSON.stringify({ type: 'response.create', ...body }));
+    const [, res] = await request as [unknown, ServerResponse];
+    const closed = once(res, 'close', { signal: AbortSignal.timeout(750) });
+    socket[action]();
+    await closed;
+    expect(res.writableFinished).toBe(false);
+  } finally {
+    socket.terminate();
+    upstream.closeAllConnections();
+  }
+});

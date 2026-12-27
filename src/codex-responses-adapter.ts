@@ -226,6 +226,7 @@ export function createCodexToolContext(): CodexToolContext {
 }
 
 export interface CodexSdkCallParams {
+  abortSignal?: AbortSignal;
   instructions?: string;
   messages: ModelMessage[];
   tools?: ToolSet;
@@ -1591,6 +1592,7 @@ export async function streamResponsesResponse(
   const idleTimeoutMs = options?.idleTimeoutMs ?? configuredTimeout('RELAY_AI_STREAM_IDLE_TIMEOUT_MS', STREAM_IDLE_TIMEOUT_MS);
   const progressTimeoutMs = options?.progressTimeoutMs ?? configuredTimeout('RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS', 600_000);
   const abort = new AbortController();
+  const signal = params.abortSignal ? AbortSignal.any([params.abortSignal, abort.signal]) : abort.signal;
   let idleTimer = setTimeout(
     () => abort.abort(new Error(`no data received from provider for ${Math.round(idleTimeoutMs / 1000)}s`)),
     idleTimeoutMs,
@@ -1611,7 +1613,7 @@ export async function streamResponsesResponse(
   return streamActivity.run(resetLiveness, async () => {
     try {
       const { toolContext, ...sdkParams } = params;
-      const result = streamText({ model, ...sdkParams, maxRetries: 0, abortSignal: abort.signal, onError: () => {} } as Parameters<typeof streamText>[0]);
+      const result = streamText({ model, ...sdkParams, maxRetries: 0, abortSignal: signal, onError: () => {} } as Parameters<typeof streamText>[0]);
       // Prevent unhandled promise rejections on stream properties:
       Promise.resolve(result.text).catch(() => {});
       Promise.resolve(result.toolCalls).catch(() => {});
@@ -1631,8 +1633,8 @@ export async function streamResponsesResponse(
             yield part;
           }
         } catch (error) {
-          if (!abort.signal.aborted) throw error;
-          yield { type: 'abort', reason: String(abort.signal.reason) };
+          if (!signal.aborted) throw error;
+          yield { type: 'abort', reason: String(signal.reason) };
         } finally {
           clearTimeout(idleTimer);
           clearTimeout(progressTimer);

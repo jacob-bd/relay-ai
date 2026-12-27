@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { streamText, tool, jsonSchema } from 'ai';
 import type { LanguageModel } from 'ai';
-import { readBody, sendJson } from './http-utils.js';
+import { readBody, responseAbortSignal, sendJson } from './http-utils.js';
 import {
   createLanguageModel,
   deepMergeProviderOptions,
@@ -319,6 +319,7 @@ export async function startGeminiProxy(
 
       // 3. POST Generate content (streaming or non-streaming)
       if (req.method === 'POST' && url.includes(':')) {
+        const signal = responseAbortSignal(res);
         const isStream = url.includes('streamGenerateContent');
         const rawBody = await readBody(req);
         plog(`Request body:\n${rawBody}`);
@@ -403,8 +404,7 @@ export async function startGeminiProxy(
         }
         plog(`Translated SDK params:\n${JSON.stringify(params, null, 2)}`);
 
-        const abort = new AbortController();
-        res.once('close', () => { if (!res.writableFinished) abort.abort(); });
+        if (signal.aborted) return;
 
         if (isStream) {
           const ensureSseHeaders = () => {
@@ -425,7 +425,7 @@ export async function startGeminiProxy(
           plog('Starting streamText...');
           const { stream } = streamText({
             model: languageModel,
-            abortSignal: abort.signal,
+            abortSignal: signal,
             ...params,
           });
 
@@ -520,7 +520,7 @@ export async function startGeminiProxy(
           plog('Starting generateText...');
           const result = await generateTextStreamingIfRequired({
             model: languageModel,
-            abortSignal: abort.signal,
+            abortSignal: signal,
             ...params,
           });
           plog('generateText finished.');
