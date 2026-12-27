@@ -372,6 +372,9 @@ describe('Codex MCP namespace tool round-trip (relay-ai/relay-ai#21)', () => {
     await writeResponsesStream(stream(), 'test-model', write, undefined, undefined, { toolContext: params.toolContext });
     const events = parseSseEvents(chunks.join(''));
     const completed = events.find(e => e.event === 'response.completed')!.data.response;
+    expect(events.find(e => e.event === 'response.output_item.added')!.data.item).toMatchObject({
+      type: 'function_call', namespace: 'mcp__context7', name: 'resolve_library_id', id: completed.output[0].id,
+    });
     expect(completed.output).toEqual([
       expect.objectContaining({
         type: 'function_call',
@@ -541,6 +544,13 @@ describe('Codex custom tool (apply_patch) round-trip (relay-ai/relay-ai#21)', ()
     const completed = parseSseEvents(chunks.join('')).find(e => e.event === 'response.completed')!.data.response;
     expect(completed.output[0]).toMatchObject({ type: 'custom_tool_call', name: 'exec', input: code });
     expect(completed.output[0].id).toMatch(/^ctc_/);
+    const events = parseSseEvents(chunks.join(''));
+    expect(events.find(e => e.event === 'response.output_item.added')!.data.item).toMatchObject({
+      type: 'custom_tool_call', name: 'exec', input: '', id: completed.output[0].id,
+    });
+    expect(events.filter(e => e.event === 'response.custom_tool_call_input.delta').map(e => e.data.delta).join('')).toBe(code);
+    expect(events.find(e => e.event === 'response.custom_tool_call_input.done')!.data.input).toBe(code);
+    expect(events.some(e => e.event.startsWith('response.function_call_arguments.'))).toBe(false);
     const replay = translateResponsesRequest({ model: 'm', tools, input: [
       completed.output[0],
       { type: 'custom_tool_call_output', call_id: 'call_exec', output: '/workspace' },
@@ -698,6 +708,10 @@ describe('Codex native tool_search round-trip (relay-ai/relay-ai#21, defensive/u
     ]);
     // Native Codex validates item id prefixes when history is replayed — tsc_ for tool searches.
     expect(completed.output[0].id).toMatch(/^tsc_/);
+    expect(events.find(e => e.event === 'response.output_item.added')!.data.item).toMatchObject({
+      type: 'tool_search_call', execution: 'client', id: completed.output[0].id,
+    });
+    expect(events.some(e => e.event.startsWith('response.function_call_arguments.'))).toBe(false);
   });
 
   it('ingests deferred namespaced tools surfaced by a tool_search_output history item so they become callable', () => {
@@ -1131,6 +1145,21 @@ describe('writeResponsesStream', () => {
     expect(toolCall.id).not.toBe(toolCall.call_id);
     expect(toolCall.call_id).toBe('call_1');
     expect(toolCall.call_id.length).toBeLessThanOrEqual(64);
+  });
+
+  it('keeps late provider signatures only for confirmed calls', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const { splitToolUseId } = await import('../src/proxy-shared.js');
+    const metadata = { google: { thoughtSignature: 'LATE' } };
+    async function* stream(id: string, complete: boolean) {
+      yield { type: 'tool-input-start', id, toolName: 'Read', providerMetadata: complete ? undefined : metadata };
+      yield { type: 'tool-call', toolCallId: id, toolName: 'Read', input: {}, providerMetadata: metadata };
+      yield { type: 'finish', finishReason: complete ? 'tool-calls' : 'error' };
+    }
+    await writeResponsesStream(stream('sig-incomplete', false), 'm', () => {});
+    await writeResponsesStream(stream('sig-complete', true), 'm', () => {});
+    expect(splitToolUseId('sig-incomplete').thoughtSignature).toBeUndefined();
+    expect(splitToolUseId('sig-complete').thoughtSignature).toBe('LATE');
   });
 
   it('emits each parallel function call instead of overwriting the first one', async () => {

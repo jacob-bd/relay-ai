@@ -5,7 +5,7 @@ The branch `codex/stability-20261227` starts at `376a800` on macOS arm64, Node 2
 ## Progress
 
 - The initial typecheck passed. Three tests expected the installed Antigravity IDE to have a profile even in an empty home. Creating an empty temporary `Library/Application Support/Antigravity IDE/User` directory satisfied that fixture. No test or assertion was changed. A full rerun passed typecheck, 3,511 tests with three existing skips (45.60 s), CLI build and Core build. The build reproduced tracked dist exactly.
-- All five audits and seven isolated fixes are integrated. No workers are editing files. Six groups passed full verification. Group seven covers incomplete streams, tool calls and summaries. Next are Codex transport lifetimes, Gemini and Antigravity, then timed experiments and cleanup.
+- All five audits and seven isolated fixes are integrated. No workers are editing files. Seven groups passed full verification. Group eight covers session setup, WebSocket lifetimes, tool batches and summary safeguards. Gemini, Antigravity and server checks are next, followed by timed performance experiments, cleanup and final reviews.
 
 ## Measurement protocol
 
@@ -170,3 +170,4 @@ Rejected so far. Ordinary Claude lock reads are at launch, debug trace writes ar
 - A valid tool followed by repeated text reached executable completion without a provider finish. The regression test failed, then 242 tests passed. Preserved the loop notice and synthetic text completion, which Free Pool history handling tests require.
 - Seven failing cases showed an example in prose, unclosed sibling or broken argument could become executable. Require one unquoted terminal batch with every invocation and parameter consumed. Kept both marker dialects, leading prose and the invalid JSON string fallback. 129 tests passed including duplicate arguments.
 - Five red tests caught a phantom message index, leaked markup and recovery of disabled or capped tools. Hold only a possible marker suffix, restore rejected text verbatim, and check the translated tool choice and catalog. 327 tests passed including single-character splits. Typecheck passed.
+- Four tests failed when the start event contradicted the final item or an incomplete call changed replay state. Checked the installed OpenAI SDK event shapes. Custom tools now send unwrapped input on confirmation, and tool search uses client execution. Save late signatures only on confirmation and normalize subagent arguments once. 348 tests and typecheck passed.

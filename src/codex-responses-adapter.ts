@@ -873,6 +873,7 @@ function usageFromPart(part: FullStreamPart): ResponsesUsage {
 interface StreamingToolState {
   itemId: string;
   callId: string;
+  signature?: string;
   name: string;
   outputIndex: number;
   args: string;
@@ -950,32 +951,33 @@ function toolItemId(kind: ToolOutputKind, upstreamId: string): string {
 }
 
 /**
- * Build the Codex-facing output item for a completed tool call, per resolveOutputKind.
+ * Build the same Codex-facing tool item for both opening and completion events.
  * This is the fix for relay-ai/relay-ai#21: Codex's own MCP dispatcher only recognizes
  * the {namespace, name} shape, not the flat joined name we ask the model to call —
  * a plain `function_call{name:"mcp__server__tool"}` reply gets rejected with
  * "unsupported call: mcp__server__tool" (confirmed against a live Codex session).
  */
-function buildFinalToolItem(
+function buildToolItem(
   kind: ToolOutputKind,
   flatName: string,
   callId: string,
   itemId: string,
-  argsStr: string,
+  completedArgs?: string,
 ): Record<string, unknown> {
-  argsStr = normalizeCodexSubagentArguments(flatName, argsStr);
+  const status = completedArgs === undefined ? 'in_progress' : 'completed';
+  const argsStr = completedArgs === undefined ? '' : normalizeCodexSubagentArguments(flatName, completedArgs);
   switch (kind.kind) {
     case 'namespace':
-      return { type: 'function_call', id: itemId, call_id: callId, namespace: kind.namespace, name: kind.name, arguments: argsStr, status: 'completed' };
+      return { type: 'function_call', id: itemId, call_id: callId, namespace: kind.namespace, name: kind.name, arguments: argsStr, status };
     case 'tool_search': {
       const args = parseToolArguments(argsStr);
       if (typeof args.limit === 'string' && /^-?\d+$/.test(args.limit)) args.limit = Number(args.limit);
-      return { type: 'tool_search_call', id: itemId, call_id: callId, execution: 'client', arguments: args, status: 'completed' };
+      return { type: 'tool_search_call', id: itemId, call_id: callId, execution: 'client', arguments: args, status };
     }
     case 'custom':
-      return { type: 'custom_tool_call', id: itemId, call_id: callId, name: flatName, input: customToolInputFromArgs(flatName, parseToolArguments(argsStr)), status: 'completed' };
+      return { type: 'custom_tool_call', id: itemId, call_id: callId, name: flatName, input: completedArgs === undefined ? '' : customToolInputFromArgs(flatName, parseToolArguments(argsStr)), status };
     default:
-      return { type: 'function_call', id: itemId, call_id: callId, name: flatName, arguments: argsStr, status: 'completed' };
+      return { type: 'function_call', id: itemId, call_id: callId, name: flatName, arguments: argsStr, status };
   }
 }
 
@@ -1248,7 +1250,8 @@ export async function writeResponsesStream(
     const itemId = toolItemId(kind, upstreamId);
     const state = rememberToolState({
       itemId,
-      callId: encodeToolUseId(upstreamId, signature, false),
+      callId: upstreamId,
+      signature,
       name: name ?? 'unknown',
       outputIndex: outputIndex++,
       args: '',
@@ -1257,14 +1260,7 @@ export async function writeResponsesStream(
     emit('response.output_item.added', {
       type: 'response.output_item.added',
       output_index: state.outputIndex,
-      item: {
-        type: 'function_call',
-        id: state.itemId,
-        call_id: state.callId,
-        name: state.name,
-        arguments: '',
-        status: 'in_progress',
-      },
+      item: buildToolItem(kind, state.name, state.callId, state.itemId),
     });
     return state;
   };
@@ -1278,6 +1274,8 @@ export async function writeResponsesStream(
   const appendToolArgs = (state: StreamingToolState, delta: string): void => {
     if (!delta) return;
     state.args += delta;
+    // A custom tool's wire input is the unwrapped string, not the SDK JSON.
+    if (state.kind.kind === 'custom' || state.kind.kind === 'tool_search') return;
     emit('response.function_call_arguments.delta', {
       type: 'response.function_call_arguments.delta',
       item_id: state.itemId,
@@ -1383,6 +1381,7 @@ export async function writeResponsesStream(
         const state = (key ? toolStatesById.get(key) : undefined)
           ?? createToolState(key, part.toolName, sig);
         state.ended = true;
+        state.signature ??= sig;
         if (part.invalid || !isToolInput(part.input) || (part.toolName && state.name !== part.toolName)) {
           invalidTool = true;
           break;
@@ -1537,14 +1536,21 @@ export async function writeResponsesStream(
   // Never commit a tool batch from an incomplete generation: partial custom
   // arguments otherwise parse as {} and become executable empty commands.
   for (const tool of commitTools ? toolStates : []) {
-    const normalizedArgs = normalizeCodexSubagentArguments(tool.name, tool.args);
-    emit('response.function_call_arguments.done', {
-      type: 'response.function_call_arguments.done',
-      item_id: tool.itemId,
-      output_index: tool.outputIndex,
-      arguments: normalizedArgs,
-    });
-    const fcItem = buildFinalToolItem(tool.kind, tool.name, tool.callId, tool.itemId, normalizedArgs);
+    const id = encodeToolUseId(tool.callId, tool.signature, false);
+    const fcItem = buildToolItem(tool.kind, tool.name, id, tool.itemId, tool.args);
+    const index = { item_id: tool.itemId, output_index: tool.outputIndex };
+    if (tool.kind.kind === 'custom') {
+      emit('response.custom_tool_call_input.delta', {
+        type: 'response.custom_tool_call_input.delta', ...index, delta: fcItem.input,
+      });
+      emit('response.custom_tool_call_input.done', {
+        type: 'response.custom_tool_call_input.done', ...index, input: fcItem.input,
+      });
+    } else if (tool.kind.kind !== 'tool_search') {
+      emit('response.function_call_arguments.done', {
+        type: 'response.function_call_arguments.done', ...index, arguments: fcItem.arguments,
+      });
+    }
     emit('response.output_item.done', {
       type: 'response.output_item.done',
       output_index: tool.outputIndex,
@@ -1713,7 +1719,7 @@ export async function generateResponsesResponse(
     const encodedId = encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc as FullStreamPart), false);
     const argsStr = JSON.stringify(tc.input ?? {});
     const kind = resolveOutputKind(tc.toolName, toolContext);
-    output.push(buildFinalToolItem(
+    output.push(buildToolItem(
       kind,
       tc.toolName,
       encodedId,
