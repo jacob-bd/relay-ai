@@ -1,7 +1,7 @@
 import type { LanguageModel } from 'ai';
 import { poolFreeStatus } from '../free-models.js';
 import type { FavoriteModel, LocalProvider, PoolCapabilityReceipt } from '../types.js';
-import { NO_RECEIPT_EXPIRY, poolEndpointRevision } from './capabilities.js';
+import { NO_RECEIPT_EXPIRY, poolModelRevision } from './capabilities.js';
 import type { PoolFailure } from './errors.js';
 import { type PoolProbeResult } from './probe.js';
 
@@ -82,10 +82,7 @@ export async function verifyPoolMember(
       if (result) effortLevels.push(level);
     }
   }
-  const revision = poolEndpointRevision({
-    providerId: provider.id, authRef: provider.authRef, npm: model.npm,
-    baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
-  });
+  const revision = poolModelRevision(provider, model);
   return {
     member,
     status: 'verified',

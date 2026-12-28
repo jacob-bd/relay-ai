@@ -4,7 +4,7 @@ import pc from 'picocolors';
 import { loadPreferences } from '../config.js';
 import type { FavoriteModel, FreePoolPreferences, LocalProvider, PoolCapabilityReceipt } from '../types.js';
 import { sameMember } from './membership.js';
-import { poolMemberModel, poolEndpointRevision } from './capabilities.js';
+import { poolMemberModel, poolModelRevision } from './capabilities.js';
 import type { PoolFailure } from './errors.js';
 import { PoolHealthStore, poolEndpointScope, type VerificationGuard } from './health.js';
 
@@ -15,10 +15,7 @@ export function disabledMessage(note: string): string {
 function revisionFor(provider: LocalProvider, modelId: string): string | undefined {
   const model = poolMemberModel(provider, modelId);
   if (!model?.npm) return undefined;
-  return poolEndpointRevision({
-    providerId: provider.id, authRef: provider.authRef, npm: model.npm,
-    baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
-  });
+  return poolModelRevision(provider, model);
 }
 
 export function memberEndpointRevision(

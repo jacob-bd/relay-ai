@@ -11,7 +11,13 @@ import { recordModelTestResult, removeProviderFromRegistry, setContextWindowOver
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { materializeRegistry } from '../src/registry/materialize.js';
 import { handleUiApiRequest } from '../src/ui/api.js';
-import { checkUiPoolMember, verifyUiPoolMember } from '../src/ui/pool-api.js';
+import { checkUiPoolMember, poolView, verifyUiPoolMember } from '../src/ui/pool-api.js';
+import { currentCatalogReceipts } from '../src/pool/catalog.js';
+import { prepareClaudePoolRoutes } from '../src/pool/claude-prepare.js';
+import { prepareCodexPoolRoutes } from '../src/pool/codex-prepare.js';
+import { buildAntigravityPoolRoutes } from '../src/pool/antigravity.js';
+import { servableMembers } from '../src/core/pool-model.js';
+import { poolEndpointRevision } from '../src/pool/capabilities.js';
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
 
 const test = vi.hoisted(() => vi.fn());
@@ -156,6 +162,65 @@ it.each([['ui', true], ['ui', false], ['cli', true], ['cli', false]] as const)(
 );
 
 const verified = { text: 'passed', tools: 'passed' } as const;
+
+function configureTransport(preferWebSockets = false, useResponsesLite = false, authType: 'api' | 'oauth' = 'oauth') {
+  const registry = loadRegistry();
+  const provider = registry.providers[0];
+  provider.authType = authType;
+  provider.api.npm = '@ai-sdk/openai';
+  provider.freeModelIds = [member.modelId];
+  Object.assign(provider.modelsCache!.models[0], { preferWebSockets, useResponsesLite, contextWindow: 256000 });
+  saveRegistry(registry);
+}
+
+it('distinguishes each active OAuth transport, preserving ordinary and key-based revisions', () => {
+  const revisions = new Set<string>();
+  configureTransport();
+  const [provider] = catalog();
+  const original = poolEndpointRevision({ providerId: provider.id, authRef: provider.authRef, npm: '@ai-sdk/openai',
+    baseURL: provider.models[0].apiBaseUrl, upstreamModelId: member.modelId, headers: provider.headers });
+  expect(memberEndpointRevision([provider], member)).toBe(original);
+  for (const ws of [true, false]) for (const lite of [true, false]) {
+    configureTransport(ws, lite);
+    revisions.add(memberEndpointRevision(catalog(), member)!);
+    configureTransport(ws, lite, 'api');
+    expect(memberEndpointRevision(catalog(), member)).toBe(original);
+  }
+  expect(revisions.size).toBe(4);
+});
+
+it.each([true, false])('ignores a pending HTTP result when the transport changes (passed=%s)', async passed => {
+  configureTransport();
+  savePreferences({ freePool: pool });
+  probe.mockImplementationOnce(async () => {
+    configureTransport(passed, !passed);
+    return passed ? verified : { text: 'failed', tools: 'failed', poolFailure: { kind: 'disabled' } };
+  });
+  await runPoolCommand(['verify']);
+  expect(probe).toHaveBeenCalledOnce();
+  expect(loadPreferences().freePool?.receipts).toEqual([]);
+  expect((await disabledPoolMembers(catalog(), pool)).size).toBe(0);
+});
+
+it('checks the tested transport at discovery and admission on all pool paths', async () => {
+  configureTransport(true, true);
+  savePreferences({ freePool: pool });
+  const signal = new AbortController().signal;
+  expect((await verifyUiPoolMember(member.providerId, member.modelId, signal, { evidence: verified }))?.ok).toBe(true);
+  const saved = loadPreferences().freePool!;
+  for (const active of [true, false]) {
+    configureTransport(active, true);
+    const options = { pool: saved, providers: catalog(), receipts: saved.receipts, signal, health: new PoolHealthStore() };
+    const expected = active ? 1 : 0;
+    expect.soft(poolView(options.providers, saved).members[0].status).toBe(active ? 'Ready' : 'Needs test');
+    expect.soft(currentCatalogReceipts(saved, options.providers, 'claude')).toHaveLength(expected);
+    expect.soft(servableMembers(options, Date.now())).toHaveLength(expected);
+    expect.soft(await prepareClaudePoolRoutes({ ...options, body: { messages: [] } })).toHaveLength(expected);
+    expect.soft(await prepareCodexPoolRoutes({ ...options, body: { input: 'Hi' } })).toHaveLength(expected);
+    expect.soft(buildAntigravityPoolRoutes({ ...options, apiKeys: new Map([[member.providerId, 'fake']]),
+      effortMode: 'rows', maxRows: 1 })).toHaveLength(expected);
+  }
+});
 
 it.each([true, false])('clears only the deleted account’s proof, including Test before Add (member=%s)', async added => {
   const other = { ...member, providerId: 'custom-local-2' };

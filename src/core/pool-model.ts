@@ -21,7 +21,7 @@ import { materializeRegistry } from '../registry/materialize.js';
 import type { ProviderRegistry } from '../registry/types.js';
 import { sameProviderTarget } from '../registry/validate.js';
 import { PoolAttemptError, type PoolEvent, MAX_POOL_ATTEMPTS } from '../pool/attempt.js';
-import { currentPoolReceipt, poolEndpointRevision } from '../pool/capabilities.js';
+import { currentPoolReceipt, poolModelRevision } from '../pool/capabilities.js';
 import { poolCatalogEntry } from '../pool/catalog.js';
 import { poolRequestFitsWindow } from '../pool/context.js';
 import { poolRouteKey } from '../pool/continuation.js';
@@ -139,10 +139,7 @@ export function servableMembers(state: Pick<PoolState, 'pool' | 'providers'>, no
     const planPending = !planKnown && isProviderKind(provider.id, 'github-copilot');
     if (!planPending && poolFreeStatus({ model, providerId: provider.id }) !== 'verified_free') continue;
     if (!planPending && poolRoutingProblem(provider, model)) continue;
-    const revision = poolEndpointRevision({
-      providerId: provider.id, authRef: provider.authRef, npm: model.npm,
-      baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
-    });
+    const revision = poolModelRevision(provider, model);
     const receipt = currentPoolReceipt(state.pool.receipts, member, revision, now, model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes('core')) continue;
     found.push({ member, provider, model, revision, receipt, routeId: `${provider.id}::${model.registryModelId ?? model.id}` });

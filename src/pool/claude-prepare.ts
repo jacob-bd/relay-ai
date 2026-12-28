@@ -2,7 +2,7 @@ import { resolveLocalProviderApiKey } from '../provider-catalog.js';
 import { poolFreeStatus } from '../free-models.js';
 import type { FreePoolPreferences, LocalProvider } from '../types.js';
 import { translateRequest, type AnthropicRequest, type SdkCallParams } from '../sdk-adapter.js';
-import { currentPoolReceipt, poolMemberModel, poolEndpointRevision, type PoolCapabilityReceipt } from './capabilities.js';
+import { currentPoolReceipt, poolMemberModel, poolModelRevision, type PoolCapabilityReceipt } from './capabilities.js';
 import { lazyPoolRoute } from './lazy-route.js';
 import { sdkPoolRoute } from './sdk-route.js';
 import type { DispatchRoute } from './dispatch.js';
@@ -58,10 +58,7 @@ export async function prepareClaudePoolRoutes(options: ClaudeRouteOptions): Prom
     const provider = options.providers.find(item => item.id === member.providerId);
     const model = poolMemberModel(provider, member.modelId);
     if (!provider || !model || !model.npm || model.modelFormat === 'cloud-code') { skip('not available in the registry'); continue; }
-    const revision = poolEndpointRevision({
-      providerId: provider.id, authRef: provider.authRef, npm: model.npm,
-      baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
-    });
+    const revision = poolModelRevision(provider, model);
     const receipt = currentPoolReceipt(options.receipts, member, revision, Date.now(), model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes('claude')) { skip('no fresh verification for Claude (run Test)'); continue; }
     const freeStatus = poolFreeStatus({ model, providerId: provider.id });

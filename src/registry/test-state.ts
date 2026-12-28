@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { poolFreeStatus } from '../free-models.js';
-import { poolEndpointRevision } from '../pool/capabilities.js';
+import { poolModelRevision } from '../pool/capabilities.js';
 import type { FavoriteModel } from '../types.js';
 import { recordModelTestResult } from './crud.js';
 import { customEndpointKind } from './custom-endpoint.js';
@@ -52,10 +52,9 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
     if (!provider) return; // Catalog-only providers have no local test log.
     const cached = providerModelsById(provider).get(modelId);
     const model = cached && cachedModelToLocal(cached, provider, undefined, 'codex');
-    const revision = model?.npm ? poolEndpointRevision({
-      providerId, authRef: provider.authRef, npm: model.npm, baseURL: model.apiBaseUrl,
-      upstreamModelId: model.upstreamModelId, headers: provider.api.headers,
-    }) : undefined;
+    const revision = model?.npm ? poolModelRevision({
+      id: providerId, authRef: provider.authRef, authType: provider.authType, headers: provider.api.headers,
+    }, model) : undefined;
     return {
       provider, row: cached?.id, revision, result: provider.modelTestResults?.[modelId],
       eligibility: {

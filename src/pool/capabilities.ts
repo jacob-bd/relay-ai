@@ -28,12 +28,30 @@ export const NO_RECEIPT_EXPIRY = Number.MAX_SAFE_INTEGER;
 export function poolEndpointRevision(config: {
   providerId: string; authRef?: string; npm: string; baseURL?: string;
   upstreamModelId: string; headers?: Record<string, string>;
+  preferWebSockets?: boolean; useResponsesLite?: boolean;
 }): string {
   const headers = Object.entries(config.headers ?? {}).sort(([a], [b]) => a.localeCompare(b));
   return createHash('sha256').update(JSON.stringify([
     config.providerId, config.authRef, config.npm, config.baseURL, config.upstreamModelId, headers,
+    // Preserve existing revisions on every route still using ordinary HTTP.
+    ...(config.preferWebSockets || config.useResponsesLite
+      ? [!!config.preferWebSockets, !!config.useResponsesLite] : []),
   ])).digest('hex');
 }
+
+/** Test, selection, health and dispatch must all identify the same transport.
+ * Only OpenAI OAuth consumes these two capabilities in the SDK factory. */
+export function poolModelRevision(
+  provider: Pick<LocalProvider, 'id' | 'authRef' | 'authType' | 'headers'>, model: LocalProviderModel,
+): string {
+  const oauth = model.npm === '@ai-sdk/openai' && provider.authType === 'oauth';
+  return poolEndpointRevision({
+    providerId: provider.id, authRef: provider.authRef, npm: model.npm!,
+    baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
+    preferWebSockets: oauth && model.preferWebSockets, useResponsesLite: oauth && model.useResponsesLite,
+  });
+}
+
 /**
  * A receipt is the record of the Test a member passed when it was added. It stays in force until the member's
  * endpoint changes (the revision is part of the match) or the member is removed; it never lapses with time.

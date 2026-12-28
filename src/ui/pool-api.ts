@@ -12,7 +12,7 @@ import { guessModelKindFromName, nameKindOutranksChatTest, type ModelKind } from
 import { modelsDevModelKind } from '../registry/models-dev.js';
 import { groupPoolActivity, readPoolActivity, summarizePoolEvents } from '../pool/activity.js';
 import { addFreePoolMember, memberUnchanged, moveFreePoolMemberTo, parseFreePool, removeFreePoolMember } from '../pool/membership.js';
-import { currentPoolReceipt, poolEndpointRevision } from '../pool/capabilities.js';
+import { currentPoolReceipt, poolModelRevision } from '../pool/capabilities.js';
 import {
   clearDisabledPoolMember,
   clearPoolMemberHealth,
@@ -27,11 +27,6 @@ import type { FavoriteModel, FreePoolPreferences, LocalProvider, LocalProviderMo
 
 const verifying = new Set<string>();
 const memberKey = (member: FavoriteModel) => JSON.stringify([member.providerId, member.modelId]);
-
-function revision(provider: LocalProvider, model: LocalProviderModel) {
-  return poolEndpointRevision({ providerId: provider.id, authRef: provider.authRef, npm: model.npm!,
-    baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers });
-}
 
 /** Kept in step with the Providers table's model-kind precedence. */
 function candidateKind(providerId: string, modelId: string): { kind?: ModelKind | 'not-chat'; kindSource?: string } {
@@ -182,7 +177,7 @@ export async function verifyUiPoolMember(
     if (options.evidence?.tools === 'failed') {
       signal.throwIfAborted();
       if (!memberUnchanged(member, initial, loadPreferences().freePool)
-        || !sameTest.canRetire(provider && model?.npm ? revision(provider, model) : undefined)) {
+        || !sameTest.canRetire(provider && model?.npm ? poolModelRevision(provider, model) : undefined)) {
         return { ok: false, status: 'skipped', reason: 'pool-member-changed' };
       }
       invalidateUiPoolMember(providerId, modelId);
@@ -543,7 +538,7 @@ export async function handlePoolApi(req: IncomingMessage, res: ServerResponse): 
           if (res.destroyed || disconnected.aborted) return;
           const model = provider?.models.find(item => item.id === member.modelId);
           if (!provider || !model) throw new Error('Model is unavailable or hidden');
-          if (!sameTest.canVerify(revision(provider, model))) throw new Error('Pool member changed during verification');
+          if (!sameTest.canVerify(poolModelRevision(provider, model))) throw new Error('Pool member changed during verification');
           const reasoning = body.reasoning === true;
           const signal = AbortSignal.any([disconnected, AbortSignal.timeout(reasoning ? 100_000 : 20_000)]);
           const result = await verifyUiPoolMember(member.providerId, member.modelId, signal, { reasoning, initial: pool, providers: catalog });
@@ -587,7 +582,7 @@ export function poolView(providers: LocalProvider[], pool: FreePoolPreferences, 
       status: 'Unavailable', reason: 'Model is unavailable or hidden', targets: [], effortLevels: [] };
     const membershipProblem = poolMembershipProblem(provider, model);
     const routingProblem = poolRoutingProblem(provider, model);
-    const receipt = routingProblem ? undefined : currentPoolReceipt(pool.receipts, raw, revision(provider, model), Date.now(), model);
+    const receipt = routingProblem ? undefined : currentPoolReceipt(pool.receipts, raw, poolModelRevision(provider, model), Date.now(), model);
     const off = membershipProblem ? undefined : disabled.get(raw.providerId + '/' + raw.modelId);
     const lastTest = testResultFor(provider.id, model.id);
     const noToolsNote = !receipt && lastTest?.ok && lastTest.toolsPassed === false

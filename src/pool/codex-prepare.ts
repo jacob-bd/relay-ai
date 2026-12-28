@@ -5,7 +5,7 @@ import { poolFreeStatus } from '../free-models.js';
 import type { FreePoolPreferences, LocalProvider } from '../types.js';
 import type { CodexSdkCallParams } from '../codex-responses-adapter.js';
 import { preparePoolHistory, poolHistoryOrigins } from './continuation.js';
-import { currentPoolReceipt, poolEndpointRevision, type PoolCapabilityReceipt } from './capabilities.js';
+import { currentPoolReceipt, poolModelRevision, type PoolCapabilityReceipt } from './capabilities.js';
 import { lazyPoolRoute } from './lazy-route.js';
 import { sdkPoolRoute } from './sdk-route.js';
 import { poolMemberEffort } from './effort.js';
@@ -105,8 +105,7 @@ export async function prepareCodexPoolRoutes(options: {
     const provider = options.providers.find(item => item.id === member.providerId);
     const model = provider?.models.find(item => item.id === member.modelId);
     if (!provider || !model || !model.npm || model.modelFormat === 'cloud-code') { skip('not available in the registry'); continue; }
-    const revision = poolEndpointRevision({ providerId: provider.id, authRef: provider.authRef,
-      npm: model.npm, baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers });
+    const revision = poolModelRevision(provider, model);
     const receipt = currentPoolReceipt(options.receipts, member, revision, Date.now(), model);
     if (!receipt) { skip('no fresh verification (run Test)'); continue; }
     const freeStatus = poolFreeStatus({ model, providerId: provider.id });

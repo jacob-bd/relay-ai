@@ -20,7 +20,7 @@ import { buildAntigravityRoutes, type AntigravityEffortMode } from '../antigravi
 import { meetsContextFloor } from '../target-compatibility.js';
 import { poolFreeStatus } from '../free-models.js';
 import type { FreePoolPreferences, LocalProvider, PoolCapabilityReceipt } from '../types.js';
-import { currentPoolReceipt, poolEndpointRevision } from './capabilities.js';
+import { currentPoolReceipt, poolModelRevision } from './capabilities.js';
 
 /**
  * The pool may spend at most one picker model plus this many effort rows. A long
@@ -236,10 +236,7 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
     // Enrollment only mints a receipt for a known provider-declared window.
     // Never substitute a presumed floor for an unknown one.
     if (!Number.isSafeInteger(model.contextWindow)) continue;
-    const revision = poolEndpointRevision({
-      providerId: provider.id, authRef: provider.authRef, npm: model.npm,
-      baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
-    });
+    const revision = poolModelRevision(provider, model);
     const receipt = currentPoolReceipt(opts.receipts, member, revision, now, model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes('antigravity')) continue;
     if (!meetsContextFloor('antigravity', receipt.contextWindow)) continue;

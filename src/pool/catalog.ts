@@ -3,7 +3,7 @@ import type { FreePoolPreferences, LocalProvider, LocalProviderModel, PoolCapabi
 import { meetsContextFloor } from '../target-compatibility.js';
 import type { PoolTarget } from './eligibility.js';
 import { FREE_POOL_MODEL_ID } from './codex-runtime.js';
-import { currentPoolReceipt, poolMemberModel, poolEndpointRevision, receiptInForce } from './capabilities.js';
+import { currentPoolReceipt, poolMemberModel, poolModelRevision, receiptInForce } from './capabilities.js';
 import { poolRoutingProblem } from './verify.js';
 import { catalogEntryFromModel, type CodexCatalogModel } from '../codex/catalog.js';
 
@@ -24,10 +24,7 @@ export function currentCatalogReceipts(
     const provider = providers.find(item => item.id === member.providerId);
     const model = poolMemberModel(provider, member.modelId);
     if (!provider || !model?.npm || poolRoutingProblem(provider, model)) continue;
-    const revision = poolEndpointRevision({
-      providerId: provider.id, authRef: provider.authRef, npm: model.npm,
-      baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
-    });
+    const revision = poolModelRevision(provider, model);
     const receipt = currentPoolReceipt(pool.receipts, member, revision, now, model);
     if (receipt && (target !== 'antigravity' || meetsContextFloor(target, receipt.contextWindow))) receipts.push(receipt);
   }

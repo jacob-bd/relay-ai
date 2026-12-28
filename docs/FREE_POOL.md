@@ -67,8 +67,9 @@ billing-safe. A passing receipt makes the member **Ready** on the Free Pool page
 Receipts are stored in `~/.relay-ai/config.json` under `freePool.receipts` (override the home folder with
 `RELAY_AI_HOME`). They **do not expire with time**. A receipt stays valid until the member's endpoint
 changes or the member is removed. The endpoint revision covers the provider account, auth reference, npm
-package, base URL, upstream model id and static headers, so changing any of those, or moving to another
-account, invalidates the old Test. A failed Test clears the saved receipt, and the model stops routing
+package, base URL, upstream model id and static headers. It also tracks WebSockets and Responses Lite
+when OpenAI OAuth uses them. After a transport change, run Test again. Removing a provider clears its
+receipts and keeps the saved pool order. A failed Test clears the saved receipt, and the model stops routing
 until it passes again. There is no background retest.
 
 `relay-ai pool verify` rechecks saved members and skips ones that are already Ready, so its printed
