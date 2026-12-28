@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkUiPoolMember, handlePoolApi, invalidateUiPoolMember, verifyUiPoolMember } from '../src/ui/pool-api.js';
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
 import { loadPreferences, savePreferences } from '../src/config.js';
 import { poolEndpointRevision } from '../src/pool/capabilities.js';
+import { PoolHealthStore } from '../src/pool/health.js';
+import { fetchProviderCatalog } from '../src/provider-catalog.js';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 
 const fixture = vi.hoisted(() => ({ providers: [] as any[], verify: vi.fn() }));
 vi.mock('../src/provider-catalog.js', () => ({
-  fetchProviderCatalog: async () => fixture.providers,
+  fetchProviderCatalog: vi.fn(async () => fixture.providers),
   resolveLocalProviderApiKey: async () => 'fake',
 }));
 vi.mock('../src/provider-factory.js', () => ({ createLanguageModel: async () => ({}) }));
@@ -25,6 +28,7 @@ vi.mock('../src/pool/verify.js', async importOriginal => {
 let root: string;
 let previous: string | undefined;
 const member = { providerId: 'free-account', modelId: 'free' };
+const second = { providerId: 'second-account', modelId: 'second-free' };
 const baseModel = {
   id: 'free', name: 'Free', npm: '@ai-sdk/openai-compatible', upstreamModelId: 'free',
   contextWindow: 128000, cost: { input: 0, output: 0 },
@@ -66,6 +70,7 @@ beforeEach(() => {
   fixture.verify.mockReset();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   if (previous === undefined) delete process.env.RELAY_AI_HOME;
   else process.env.RELAY_AI_HOME = previous;
   rmSync(root, { recursive: true, force: true });
@@ -105,6 +110,47 @@ describe('free pool UI API', () => {
     expect((await call()).body.members[1]).toMatchObject({ status: 'Needs test', reason: expect.stringMatching(/context size/) });
     expect((await call({ action: 'add', ...member, modelId: 'paid' })).code).toBe(400);
     expect((await call({ action: 'add', ...member, receipts: [] })).code).toBe(400);
+  });
+
+  it('does not restore a Ready receipt invalidated while reading an enable request', async () => {
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receiptFor()] } });
+    const pending = call({ action: 'enabled', enabled: true });
+    expect(invalidateUiPoolMember(member.providerId, member.modelId)).toBe(true);
+    expect(await pending).toEqual({ code: 200, body: { ok: true } });
+    expect(loadPreferences().freePool).toMatchObject({ enabled: true, receipts: [] });
+  });
+
+  it('moves from the current position after an edit made while reading the request', async () => {
+    const third = { ...member, modelId: 'guess' };
+    savePreferences({ freePool: { members: [member, second], effort: 'auto', receipts: [] } });
+    const pending = call({ action: 'move', ...member, direction: 1 });
+    savePreferences({ freePool: { members: [second, member, third], effort: 'high', receipts: [] } });
+    expect((await pending).code).toBe(200);
+    expect(loadPreferences().freePool).toMatchObject({ members: [second, third, member], effort: 'high' });
+  });
+
+  it('keeps a second addition completed while the first was loading the catalog', async () => {
+    vi.mocked(fetchProviderCatalog).mockImplementationOnce(async () => {
+      await call({ action: 'add', ...second });
+      return fixture.providers;
+    });
+    expect((await call({ action: 'add', ...member })).code).toBe(200);
+    expect(loadPreferences().freePool?.members).toEqual([second, member]);
+  });
+
+  it.each(['remove', 'remove-batch'])('keeps edits during %s health cleanup', async action => {
+    savePreferences({ freePool: { enabled: true, members: [member, second], effort: 'auto', receipts: [receiptFor()] } });
+    // The first model is gone from the catalog. Only its old receipt identifies the health entry.
+    fixture.providers = fixture.providers.filter(provider => provider.id !== member.providerId);
+    const clear = vi.spyOn(PoolHealthStore.prototype, 'clear').mockImplementationOnce(async () => {
+      await call({ action: 'enabled', enabled: false });
+      return 1;
+    });
+    const batch = action === 'remove-batch';
+    const result = await call(batch ? { action, members: [member, second] } : { action, ...member });
+    expect(result).toEqual({ code: 200, body: batch ? { ok: true, removed: 2 } : { ok: true } });
+    expect(clear).toHaveBeenCalledTimes(batch ? 2 : 1);
+    expect(loadPreferences().freePool).toMatchObject({ enabled: false, members: batch ? [] : [second], receipts: [] });
   });
 
   it('reuses a successful Test before Add by storing its receipt, then Add carries it forward', async () => {
@@ -216,6 +262,28 @@ describe('free pool UI API', () => {
     fixture.verify.mockResolvedValueOnce({ status: 'verified', receipt: receiptFor({ endpointRevision: 'not-a-hash' }) });
     const result = await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal);
     expect(result).toMatchObject({ ok: false, status: 'skipped', reason: 'receipt-save-failed' });
+  });
+
+  it.each(['catalog', 'probe'])('preserves Ready when Check reasoning disconnects during the %s', async stage => {
+    savePreferences({ freePool: { enabled: true, members: [member], effort: 'auto', receipts: [receiptFor()] } });
+    const before = loadPreferences().freePool;
+    const req = createMockRequest('POST', '/api/pool', JSON.stringify({ action: 'verify', ...member, reasoning: true }));
+    const res = new ServerResponse(req);
+    const disconnect = () => { res.destroy(); res.emit('close'); };
+    if (stage === 'catalog') {
+      vi.mocked(fetchProviderCatalog).mockImplementationOnce(async () => {
+        disconnect();
+        return fixture.providers;
+      });
+    }
+    fixture.verify.mockImplementationOnce(async () => {
+      if (stage === 'probe') disconnect();
+      return { status: 'skipped', reason: 'probe-invalid-output' };
+    });
+    await handlePoolApi(req, res);
+    expect.soft(fixture.verify).toHaveBeenCalledTimes(stage === 'catalog' ? 0 : 1);
+    expect.soft(loadPreferences().freePool).toEqual(before);
+    expect(res.headersSent).toBe(false);
   });
 
   it('keeps the explicit verify API backward compatible', async () => {

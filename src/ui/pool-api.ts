@@ -5,7 +5,7 @@ import { loadPreferences, savePreferences } from '../config.js';
 import { fetchProviderCatalog } from '../provider-catalog.js';
 import { classifyFreeStatus } from '../free-models.js';
 import { meetsContextFloor } from '../target-compatibility.js';
-import { readBody, sendJson } from '../http-utils.js';
+import { readBody, responseAbortSignal, sendJson } from '../http-utils.js';
 import { loadRegistry } from '../registry/io.js';
 import { recordModelTestResult } from '../registry/crud.js';
 import { guessModelKindFromName, nameKindOutranksChatTest, type ModelKind } from '../registry/model-kind.js';
@@ -402,39 +402,42 @@ export async function handlePoolApi(req: IncomingMessage, res: ServerResponse): 
     // Loading the catalog is the slow part; reorder, effort and on/off never need it.
     let catalog: LocalProvider[] | undefined;
     const loadCatalog = async () => (catalog ??= await fetchProviderCatalog());
-    let pool = parseFreePool(loadPreferences().freePool);
+    const readPool = () => parseFreePool(loadPreferences().freePool);
     if (req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
       // Never accept capability receipts supplied by a browser.
       if ('receipts' in body) throw new Error('Capability receipts are created only by verification');
+      // Keep the read, edit and save together. An await can let another request update the pool.
+      let pool = readPool();
       if (body.action === 'effort') pool = parseFreePool({ ...pool, effort: body.effort });
       else if (body.action === 'enabled') {
         if (typeof body.enabled !== 'boolean') throw new Error('enabled must be true or false');
         pool = parseFreePool({ ...pool, enabled: body.enabled });
-      } else if (body.action === 'remove-batch') {
-        if (!Array.isArray(body.members) || body.members.length === 0) {
+      } else if (body.action === 'remove' || body.action === 'remove-batch') {
+        const batch = body.action === 'remove-batch';
+        const members = batch ? body.members : [body];
+        if (!Array.isArray(members) || members.length === 0) {
           throw new Error('Provide a non-empty list of members to remove');
         }
         const targets: FavoriteModel[] = [];
-        for (const item of body.members) {
+        for (const item of members) {
           if (!item || typeof item.providerId !== 'string' || typeof item.modelId !== 'string') {
-            throw new Error('Each member to remove must specify providerId and modelId');
+            throw new Error(batch ? 'Each member to remove must specify providerId and modelId' : 'Choose a provider account and model');
           }
           targets.push({ providerId: item.providerId, modelId: item.modelId });
         }
         const providers = await loadCatalog().catch(() => [] as LocalProvider[]);
-        // Re-read fresh after async catalog load so concurrent edits are never clobbered.
-        let latest = parseFreePool(loadPreferences().freePool);
+        let latest = readPool();
         const oldReceipts = latest.receipts;
         let removed = 0;
         for (const target of targets) {
           const before = latest.members.length;
           latest = removeFreePoolMember(latest, target);
           if (latest.members.length < before) removed += 1;
-          await clearPoolMemberHealth(target, providers, oldReceipts);
         }
         savePreferences({ freePool: latest });
-        sendJson(res, 200, { ok: true, removed });
+        for (const target of targets) await clearPoolMemberHealth(target, providers, oldReceipts);
+        if (!res.destroyed) sendJson(res, 200, batch ? { ok: true, removed } : { ok: true });
         return;
       } else {
         const member = { providerId: body.providerId, modelId: body.modelId };
@@ -446,13 +449,7 @@ export async function handlePoolApi(req: IncomingMessage, res: ServerResponse): 
           if (!provider || !model) throw new Error('Model is unavailable or hidden');
           const reason = poolMembershipProblem(provider, model) ?? failedTestProblem(member.providerId, member.modelId);
           if (reason) throw new Error(reason);
-          pool = addFreePoolMember(pool, member);
-        } else if (body.action === 'remove') {
-          const providers = await loadCatalog().catch(() => [] as LocalProvider[]);
-          const fresh = parseFreePool(loadPreferences().freePool);
-          const oldReceipts = fresh.receipts;
-          pool = removeFreePoolMember(fresh, member);
-          await clearPoolMemberHealth(member, providers, oldReceipts);
+          pool = addFreePoolMember(readPool(), member);
         } else if (body.action === 'move') {
           if (index < 0) throw new Error('Invalid priority change');
           if (Number.isInteger(body.toIndex)) {
@@ -480,26 +477,34 @@ export async function handlePoolApi(req: IncomingMessage, res: ServerResponse): 
           }
           return;
         } else if (body.action === 'verify') {
-          // Backward-compatible explicit endpoint; the normal UI reuses Test instead.
+          // Check reasoning must stop when the browser disconnects, including during catalog loading.
           if (index < 0) throw new Error('Add the model to the pool first');
+          const disconnected = responseAbortSignal(res);
+          if (disconnected.aborted) return;
           const provider = (await loadCatalog()).find(item => item.id === member.providerId);
+          if (res.destroyed || disconnected.aborted) return;
           const model = provider?.models.find(item => item.id === member.modelId);
           if (!provider || !model) throw new Error('Model is unavailable or hidden');
-          const result = await verifyUiPoolMember(member.providerId, member.modelId, AbortSignal.timeout(body.reasoning === true ? 100_000 : 20_000), { reasoning: body.reasoning === true });
+          const reasoning = body.reasoning === true;
+          const signal = AbortSignal.any([disconnected, AbortSignal.timeout(reasoning ? 100_000 : 20_000)]);
+          const result = await verifyUiPoolMember(member.providerId, member.modelId, signal, { reasoning });
+          if (res.destroyed || disconnected.aborted) return;
           if (!result) throw new Error('Model is not eligible for the free pool');
           if (!result.ok) throw new Error(result.reason ?? 'Verification failed');
-          // The helper saved receipts into a fresh read; keep them instead of writing our stale copy.
-          pool = parseFreePool(loadPreferences().freePool);
+          // Verification has already saved its receipt.
+          sendJson(res, 200, { ok: true });
+          return;
         } else throw new Error('Unknown pool action');
       }
       savePreferences({ freePool: pool });
-      sendJson(res, 200, { ok: true });
+      if (!res.destroyed) sendJson(res, 200, { ok: true });
       return;
     }
+    const pool = readPool();
     const providers = await loadCatalog();
     sendJson(res, 200, { ...poolView(providers, pool, await disabledPoolMembers(providers, pool)), activity: poolActivityView() });
   } catch (error) {
-    sendJson(res, 400, { error: error instanceof Error ? error.message : 'Unable to update the free pool' });
+    if (!res.destroyed) sendJson(res, 400, { error: error instanceof Error ? error.message : 'Unable to update the free pool' });
   }
 }
 
