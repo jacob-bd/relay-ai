@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import {
+  getConfigPath,
+  getLegacyAppHome,
   getVertexModelsPath
 } from "./chunk-XEH2JMTL.js";
 
@@ -33,8 +35,13 @@ function hasApplicationDefaultCredentials(home = homedir(), adcPath = defaultAdc
   return existsSync(adcPath);
 }
 function loadVertexModelEntries(env = process.env) {
-  const configPath = getVertexModelsPath(env);
-  if (!existsSync(configPath)) return DEFAULT_VERTEX_MODELS;
+  let configPath = getVertexModelsPath(env);
+  if (!existsSync(configPath)) {
+    const legacy = getLegacyAppHome(env);
+    if (existsSync(getConfigPath(env)) || !existsSync(join(legacy, "config.json"))) return DEFAULT_VERTEX_MODELS;
+    configPath = join(legacy, "vertex-models.json");
+    if (!existsSync(configPath)) return DEFAULT_VERTEX_MODELS;
+  }
   try {
     const parsed = JSON.parse(readFileSync(configPath, "utf8"));
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_VERTEX_MODELS;
@@ -74,4 +81,4 @@ export {
   saveVertexModelEntries,
   resetVertexModelEntries
 };
-//# sourceMappingURL=chunk-W32XKRNU.js.map
+//# sourceMappingURL=chunk-MOCB2MGN.js.map

@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 import {
-  extractApiKey,
-  readBody,
-  sendJson
-} from "./chunk-GOL7FHHR.js";
+  SubagentRouteRegistry,
+  anthropicEffortFromRequest,
+  claudeModelFamily,
+  extractClaudeSessionId,
+  generateAnthropicResponse,
+  streamAnthropicResponse,
+  translateRequest,
+  writeAnthropicStream
+} from "./chunk-CAR3HUEU.js";
 import {
   COMMANDCODE_BASE_URL,
   addOpencodeCloudFromApiKey,
@@ -14,10 +19,11 @@ import {
   filterVertexModelsByAccess,
   refreshProviderModels,
   validateClinePassApiKey
-} from "./chunk-EPNSVYXT.js";
+} from "./chunk-2XIRHS7Y.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
+  currentCatalogReceipts,
   dispatchFreePool,
   formatCodexModelLabel,
   lazyPoolRoute,
@@ -30,9 +36,10 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-5YQQDM6F.js";
+} from "./chunk-IVF6JBEV.js";
 import {
   PoolHealthStore,
+  createPoolLanguageModel,
   describePoolFailure,
   fetchProviderCatalog,
   localProvidersToServerModels,
@@ -40,117 +47,109 @@ import {
   poolAccountScope,
   poolEndpointScope,
   poolErrorDetail,
-  poolProviderHeaders,
   poolRouteMember,
-  poolRoutingProblem,
   providerRefreshToken,
   providersForTarget,
   recordPoolActivity,
   resolveLocalProviderApiKey,
   retryPoolFailure,
   toOAuthRegistryId
-} from "./chunk-KJDVNA3L.js";
+} from "./chunk-VRSR7FGG.js";
 import {
-  SubagentRouteRegistry,
-  anthropicEffortFromRequest,
-  claudeModelFamily,
-  extractClaudeSessionId,
-  generateAnthropicResponse,
-  streamAnthropicResponse,
-  translateRequest,
-  writeAnthropicStream
-} from "./chunk-RB6YDBRM.js";
-import {
-  UpstreamUnreachableError,
   anthropicErrorType,
-  buildPricingIndex,
-  classifyFreeStatus,
   createLanguageModel,
   currentPoolReceipt,
-  encodeToolUseId,
-  enrichModelsForProviderPricing,
-  enrichPricingAsync,
   extractConversationId,
-  fetchWithOAuthRetry,
   formatUpstreamError,
   generateTextStreamingIfRequired,
   getEnvServerPassword,
-  getProxyDebugLogPath,
   getReasoningCapabilities,
   getSavedServerPassword,
-  getServerDebugLogPath,
   getServerExposedProviders,
   getServerFavoritesOnly,
   getServerFreeModelsOnly,
   getServerListenMode,
   getServerMaskGatewayIds,
-  grabRoundTripSignature,
-  isAntigravityCloudCodeHelperSlot,
-  isAuthorized,
-  isFreeStatus,
   isGeminiHydrogenModel,
   isSdkMigratedNpm,
   loadPreferences,
-  loadPricingCache,
-  loadRegistry,
-  localIsoTimestamp,
-  localTimestamp,
   mapCodexEffortToGeminiHydrogenLevel,
   maxToolsForNpm,
   openCodeGoHeaders,
+  openSdkStream,
   parseFreePool,
-  parseToolArguments,
-  poolEndpointRevision,
-  poolFreeStatus,
-  printTraceLog,
-  redactTraceLine,
-  relayAnthropicMessages,
-  resetTraceLog,
-  sanitizeCredential,
-  saveRegistry,
+  poolMemberModel,
+  poolModelRevision,
   setSavedServerPassword,
   setServerExposedProviders,
   setServerFavoritesOnly,
   setServerFreeModelsOnly,
   setServerListenMode,
   setServerMaskGatewayIds,
-  silenceSdkWarnings,
-  splitToolUseId,
-  uniqueProviderName,
-  upstreamHttpStatus,
-  vertexAnthropicCachedModels,
-  vertexAnthropicSetupError,
-  writeSecureLogLine
-} from "./chunk-D5VXHRU4.js";
+  upstreamHttpStatus
+} from "./chunk-PYGO7XZ6.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
   BACKENDS,
   CLAUDE_CODE_CLI_VERSION,
   MAX_MODEL_CATALOG,
+  UpstreamUnreachableError,
   VERSION,
   VERTEX_ANTHROPIC_NPM,
+  buildPricingIndex,
+  classifyFreeStatus,
   claudeCodeClientModelId,
   claudeCodeContextWindow,
   deleteProviderCredential,
   describeOAuthAccount,
+  encodeToolUseId,
+  enrichModelsForProviderPricing,
+  enrichPricingAsync,
+  extractApiKey,
+  fetchWithOAuthRetry,
+  formatClineRuntimeCredential,
   formatOAuthAccount,
   generateCliUserID,
+  getProxyDebugLogPath,
+  getServerDebugLogPath,
+  grabRoundTripSignature,
+  hasOneMContextSuffix,
   injectClaudeCodeBillingSystemLine,
   injectClaudeIdentity,
+  isAntigravityCloudCodeHelperSlot,
+  isAuthorized,
   isBrowserRedirectOAuth,
+  isClinePassOAuth,
+  isFreeStatus,
   isProviderKind,
+  isProviderTool,
+  isToolInput,
+  isTruncated,
+  loadPricingCache,
+  loadRegistry,
+  localIsoTimestamp,
+  localTimestamp,
   nextInstanceId,
   oauthCredentialToKeychainJson,
+  parseToolArguments,
+  poolFreeStatus,
+  printTraceLog,
   providerKind,
+  readBody,
   readFromCredentialStore,
   readStoredOAuthCredential,
   readStoredProviderCredential,
+  redactTraceLine,
+  relayAnthropicMessages,
+  resetTraceLog,
   resolveApiKey,
   resolveContextWindow,
   resolveProviderCredential,
   resolveProviderOAuthAccountId,
+  responseAbortSignal,
   routeLookupIds,
+  routeTokenRefresh,
   runAntigravityOAuthFlow,
   runClaudeCodeOAuthFlow,
   runClinePassDeviceCodeFlow,
@@ -158,25 +157,36 @@ import {
   runOpenAiDeviceCodeFlow,
   runXaiDeviceCodeFlow,
   sameOAuthAccount,
+  sanitizeCredential,
   saveProviderCredential,
+  saveRegistry,
   selectBetaFlags,
+  sendJson,
+  silenceSdkWarnings,
+  splitToolUseId,
+  streamFinishError,
   stripOneMContextSuffix,
   supportsAdditionalOAuthAccounts,
   supportsNativeOAuth,
-  tokensToStoredCredential
-} from "./chunk-6MKWHYFM.js";
+  tokensToStoredCredential,
+  uniqueProviderName,
+  vertexAnthropicCachedModels,
+  vertexAnthropicSetupError,
+  withoutToolCalls,
+  wrapToolInput,
+  writeSecureLogLine
+} from "./chunk-SBBP2ELC.js";
 import {
   getTemplateById,
-  init_provider_templates,
   supportsAdditionalApiAccounts
-} from "./chunk-YXIZAIDM.js";
+} from "./chunk-75RZD75S.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
   resolveVertexLocation,
   resolveVertexProject,
   saveVertexModelEntries
-} from "./chunk-W32XKRNU.js";
+} from "./chunk-MOCB2MGN.js";
 import {
   getAppHome
 } from "./chunk-XEH2JMTL.js";
@@ -463,7 +473,7 @@ function printFavoritesOnlyPanel() {
 // src/pool/claude-runtime.ts
 import { randomUUID as randomUUID2 } from "crypto";
 
-// node_modules/@anthropic-ai/sdk/internal/tslib.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/internal/tslib.mjs
 function __classPrivateFieldSet(receiver, state, value, kind, f) {
   if (kind === "m")
     throw new TypeError("Private method is not writable");
@@ -481,7 +491,7 @@ function __classPrivateFieldGet(receiver, state, kind, f) {
   return kind === "m" ? f : kind === "a" ? f.call(receiver) : f ? f.value : state.get(receiver);
 }
 
-// node_modules/@anthropic-ai/sdk/internal/errors.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/internal/errors.mjs
 function isAbortError(err) {
   return typeof err === "object" && err !== null && // Spec-compliant fetch implementations
   ("name" in err && err.name === "AbortError" || // Expo fetch
@@ -512,7 +522,7 @@ var castToError = (err) => {
   return new Error(err);
 };
 
-// node_modules/@anthropic-ai/sdk/core/error.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/core/error.mjs
 var AnthropicError = class extends Error {
 };
 var APIError = class _APIError extends AnthropicError {
@@ -597,7 +607,7 @@ var RateLimitError = class extends APIError {
 var InternalServerError = class extends APIError {
 };
 
-// node_modules/@anthropic-ai/sdk/internal/shims.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/internal/shims.mjs
 function makeReadableStream(...args) {
   const ReadableStream2 = globalThis.ReadableStream;
   if (typeof ReadableStream2 === "undefined") {
@@ -633,7 +643,7 @@ function ReadableStreamToAsyncIterable(stream) {
   };
 }
 
-// node_modules/@anthropic-ai/sdk/internal/utils/bytes.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/internal/utils/bytes.mjs
 function concatBytes(buffers) {
   let length = 0;
   for (const buffer of buffers) {
@@ -658,7 +668,7 @@ function decodeUTF8(bytes) {
   return (decodeUTF8_ ?? (decoder = new globalThis.TextDecoder(), decodeUTF8_ = decoder.decode.bind(decoder)))(bytes);
 }
 
-// node_modules/@anthropic-ai/sdk/internal/decoders/line.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/internal/decoders/line.mjs
 var _LineDecoder_buffer;
 var _LineDecoder_carriageReturnIndex;
 var LineDecoder = class {
@@ -735,7 +745,7 @@ function findDoubleNewlineIndex(buffer) {
   return -1;
 }
 
-// node_modules/@anthropic-ai/sdk/internal/utils/values.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/internal/utils/values.mjs
 var safeJSON = (text4) => {
   try {
     return JSON.parse(text4);
@@ -744,7 +754,7 @@ var safeJSON = (text4) => {
   }
 };
 
-// node_modules/@anthropic-ai/sdk/internal/utils/log.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/internal/utils/log.mjs
 var levelNumbers = {
   off: 0,
   error: 200,
@@ -788,7 +798,7 @@ function loggerFor(client) {
   return levelLogger;
 }
 
-// node_modules/@anthropic-ai/sdk/core/streaming.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/core/streaming.mjs
 var _Stream_client;
 var Stream = class _Stream {
   constructor(iterator, controller, client) {
@@ -1037,7 +1047,7 @@ function partition(str, delimiter) {
   return [str, "", ""];
 }
 
-// node_modules/@anthropic-ai/sdk/_vendor/partial-json-parser/parser.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/_vendor/partial-json-parser/parser.mjs
 var tokenize = (input) => {
   let current = 0;
   let tokens = [];
@@ -1257,7 +1267,7 @@ var generate = (tokens) => {
 };
 var partialParse = (input) => JSON.parse(generate(unstrip(strip(tokenize(input)))));
 
-// node_modules/@anthropic-ai/sdk/lib/MessageStream.mjs
+// ../../../../../../../Users/jbd/dev_projects/relay-ai-stability-20261227/node_modules/@anthropic-ai/sdk/lib/MessageStream.mjs
 var _MessageStream_instances;
 var _MessageStream_currentMessageSnapshot;
 var _MessageStream_connectedPromise;
@@ -1904,12 +1914,17 @@ async function* trackClaudePoolSignatures(parts, route) {
     const anthropic = part.providerMetadata?.anthropic?.signature;
     const signature = anthropic ?? grabRoundTripSignature(part);
     if (part.type === "tool-input-start") {
-      if (signature && part.id) starts.set(part.id, signature);
+      const id = part.id ?? part.toolCallId;
+      if (signature && id) starts.set(id, signature);
       yield { ...event, providerMetadata: void 0 };
     } else if (part.type === "tool-call" && owner) {
       const sig = signature ?? starts.get(part.toolCallId ?? "");
       starts.delete(part.toolCallId ?? "");
-      yield { ...event, toolCallId: sig ? claudePoolSignatures.tool(owner, sig) : part.toolCallId, providerMetadata: void 0 };
+      yield {
+        ...event,
+        providerMetadata: void 0,
+        ...sig ? { getToolUseId: () => claudePoolSignatures.tool(owner, sig) } : {}
+      };
     } else if (part.type === "reasoning-end" && owner && signature) {
       claudePoolSignatures.thinking(owner, signature);
       yield { ...event, providerMetadata: { openai: { reasoningEncryptedContent: signature } } };
@@ -1987,7 +2002,7 @@ async function collectMessage(parts, model, maxBytes) {
   let bytes = 0;
   let sawError = false;
   await writeAnthropicStream(parts, model, (chunk) => {
-    if (chunk.includes("event: error")) sawError = true;
+    if (chunk.startsWith("event: error\n")) sawError = true;
     bytes += Buffer.byteLength(chunk, "utf8");
     if (bytes > maxBytes) throw new Error("nonstream-output-limit");
     for (const line of chunk.split("\n")) if (line.startsWith("data: {")) lines.push(line.slice(6));
@@ -2070,7 +2085,7 @@ async function serveClaudePoolRequest(options, state) {
       options.trace?.(`pool failed: ${member.providerId}/${member.modelId} (${reason}) after ${((Date.now() - attemptStarted) / 1e3).toFixed(1)}s${detail ? ": " + detail : ""}`);
     }
   });
-  const parts = trackClaudePoolSignatures(dispatched, () => attemptedId);
+  const parts = trackClaudePoolSignatures(request.toolsDisabled ? withoutToolCalls(dispatched) : dispatched, () => attemptedId);
   let committed = false;
   try {
     if (!request.stream) {
@@ -2083,7 +2098,10 @@ async function serveClaudePoolRequest(options, state) {
     let sawError = false;
     try {
       await writeAnthropicStream(parts, request.modelId, (chunk) => {
-        if (chunk.includes("event: error")) sawError = true;
+        if (chunk.startsWith("event: error\n")) {
+          sawError = true;
+          if (!committed) return;
+        }
         if (chunk.startsWith("event: message_start") || chunk.startsWith("event: content_block")) committed = true;
         write(chunk);
       }, void 0, request.estimatedInputTokens ?? 0);
@@ -2158,6 +2176,7 @@ var ClaudePoolRuntime = class {
       request: {
         modelId: String(body.model ?? CLAUDE_POOL_MODEL_ID),
         stream: body.stream === true,
+        toolsDisabled: body.tool_choice?.type === "none",
         signal,
         effort
       },
@@ -2341,66 +2360,96 @@ function gatewayProviderId(model) {
 function gatewayAliasId(model) {
   return aliasModelId(model.id, gatewayProviderId(model));
 }
-function openAiIdCollisions(models) {
-  const counts = /* @__PURE__ */ new Map();
-  for (const model of models) counts.set(model.id, (counts.get(model.id) ?? 0) + 1);
+function isPoolCatalogEntry(model) {
+  return model.modelFormat === "unsupported" && (model.providerId === "relay-pool" || model.providerId === "relay-free-pool");
+}
+function indexModelIds(models, opts) {
+  const first = /* @__PURE__ */ new Map();
   const collisions = /* @__PURE__ */ new Set();
-  for (const [id, count] of counts) if (count > 1) collisions.add(id);
-  return collisions;
-}
-function openAiExposedId(model, collisions) {
-  return collisions.has(model.id) ? `${gatewayProviderId(model)}/${model.id}` : model.id;
-}
-function exposedGatewayAliasId(model, opts) {
-  const singleOneM = usesSingleOneMEntry(model, opts);
-  const alias = gatewayAliasId(singleOneM ? { ...model, id: stripOneMContextSuffix(model.id) } : model);
-  const exposed = opts?.maskGatewayIds ? maskGatewayModelId(alias) : alias;
-  return singleOneM ? `${stripOneMContextSuffix(exposed)}[1m]` : exposed;
-}
-function gatewayModelIdentity(model, models, opts) {
-  const collisions = openAiIdCollisions(models);
-  const ids = [];
-  const modelIndex = models.indexOf(model);
-  const firstBareIndex = models.findIndex((candidate) => candidate.id === model.id);
-  if (modelIndex === firstBareIndex || modelIndex < 0) ids.push(model.id);
-  const scopedId = openAiExposedId(model, collisions);
-  if (scopedId !== model.id) ids.push(scopedId);
-  const publicId = exposedGatewayAliasId(model, opts);
-  if (publicId !== model.id) ids.push(publicId);
-  const singleOneM = usesSingleOneMEntry(model, opts);
-  if (singleOneM) {
-    const bareModel = { ...model, id: stripOneMContextSuffix(model.id) };
-    const rawBareAlias = gatewayAliasId(bareModel);
-    const exposedBareAlias = opts?.maskGatewayIds ? maskGatewayModelId(rawBareAlias) : rawBareAlias;
-    ids.push(
-      stripOneMContextSuffix(model.id),
-      rawBareAlias,
-      `${rawBareAlias}[1m]`,
-      exposedBareAlias,
-      `${exposedBareAlias}[1m]`
-    );
+  for (const model of models) {
+    if (first.has(model.id)) {
+      collisions.add(model.id);
+      if (!isPoolCatalogEntry(model)) continue;
+    }
+    first.set(model.id, model);
   }
-  if (opts?.maskGatewayIds) {
-    const rawAlias = gatewayAliasId(singleOneM ? { ...model, id: stripOneMContextSuffix(model.id) } : model);
-    if (rawAlias !== publicId) ids.push(rawAlias);
+  if (collisions.size) {
+    for (const model of models) {
+      if (collisions.has(model.id)) first.set(openAiExposedId(model, collisions, first), model);
+    }
   }
-  return {
-    publicId,
-    compatibilityIds: [...new Set(ids)]
-  };
+  if (opts?.longContextDisplay === "single-1m") {
+    for (const model of models) {
+      if (!model.id.startsWith("claude-") && !hasOneMContextSuffix(model.id)) continue;
+      if (!usesSingleOneMEntry(model, opts)) continue;
+      const bare = stripOneMContextSuffix(model.id);
+      if (!first.has(bare)) first.set(bare, model);
+      const tagged = bare + "[1m]";
+      if (first.get(bare) === model && bare.startsWith("claude-") && !first.has(tagged) && gatewayAliasId({ ...model, id: bare }) === bare) {
+        first.set(tagged, model);
+      }
+    }
+  }
+  return { first, collisions };
+}
+function openAiExposedId(model, collisions, owners) {
+  if (!collisions.has(model.id)) return model.id;
+  const prefix = gatewayProviderId(model) + "/";
+  let id = prefix + model.id;
+  while (isOtherRoute(owners?.get(id), model)) id = prefix + id;
+  return id;
+}
+function isOtherRoute(owner, model) {
+  return !!owner && owner !== model && (owner.id !== model.id || gatewayProviderId(owner) !== gatewayProviderId(model) || isPoolCatalogEntry(owner) !== isPoolCatalogEntry(model));
+}
+function indexGatewayModels(models, opts) {
+  const { first, collisions } = indexModelIds(models, opts);
+  const identities = /* @__PURE__ */ new Map();
+  for (const model of models) {
+    identities.set(model, assignIdentity(model, first, collisions, opts));
+  }
+  return { identities, collisions, byId: first };
+}
+function assignIdentity(model, owners, collisions, opts) {
+  let suffix = usesSingleOneMEntry(model, opts) ? "[1m]" : "";
+  if (!suffix && hasOneMContextSuffix(model.id) && (!opts?.maskGatewayIds || gatewayAliasId(model) === model.id)) {
+    suffix = model.id.slice(-4);
+  }
+  const bare = suffix ? stripOneMContextSuffix(model.id) : model.id;
+  const provider = gatewayProviderId(model);
+  const taken = (id) => isOtherRoute(owners.get(id), model);
+  for (let attempt = 0; ; attempt++) {
+    const slug = attempt < 2 ? provider : provider + "-scope-" + attempt;
+    const raw = aliasModelId(bare, slug, attempt > 0);
+    const exposed = opts?.maskGatewayIds ? maskGatewayModelId(raw) : raw;
+    const publicId = exposed + suffix;
+    const aliases = suffix ? [raw, raw + suffix, exposed, publicId] : [raw, exposed];
+    if (aliases.some(taken)) continue;
+    const ids = /* @__PURE__ */ new Set([model.id, openAiExposedId(model, collisions, owners), publicId]);
+    if (suffix) {
+      ids.add(bare);
+      if (owners.get(bare + suffix) === model) ids.add(bare + suffix);
+    }
+    for (const id of aliases) ids.add(id);
+    const compatibilityIds = [...ids].filter((id) => !taken(id));
+    for (const id of compatibilityIds) owners.set(id, model);
+    return { publicId, compatibilityIds };
+  }
 }
 function buildServerSubagentModelRouting(models, parentModel, opts) {
-  const identities = models.map((model) => gatewayModelIdentity(model, models, opts));
-  const parentIndex = models.indexOf(parentModel);
-  const parentModelId = parentIndex >= 0 ? identities[parentIndex].publicId : exposedGatewayAliasId(parentModel, opts);
+  const { identities, collisions } = indexGatewayModels(models, opts);
+  const parent = identities.get(parentModel) ?? assignIdentity(parentModel, /* @__PURE__ */ new Map(), collisions, opts);
   return {
-    parentModelId,
-    models: models.map((model, index) => ({
-      id: identities[index].publicId,
-      compatibilityIds: identities[index].compatibilityIds,
-      displayName: gatewayDisplayName(model, opts),
-      family: model.modelFormat === "anthropic" ? claudeModelFamily(model.upstreamModelId ?? model.id) : void 0
-    }))
+    parentModelId: parent.publicId,
+    models: models.map((model) => {
+      const { publicId, compatibilityIds } = identities.get(model);
+      return {
+        id: publicId,
+        compatibilityIds,
+        displayName: gatewayDisplayName(model, opts),
+        family: model.modelFormat === "anthropic" ? claudeModelFamily(model.upstreamModelId ?? model.id) : void 0
+      };
+    })
   };
 }
 function gatewayDisplayName(model, opts) {
@@ -2408,9 +2457,10 @@ function gatewayDisplayName(model, opts) {
   return usesSingleOneMEntry(model, opts) && !/\b1m$/i.test(name) ? `${name} 1M` : name;
 }
 function formatGatewayAnthropicModels(models, opts) {
+  const { identities } = indexGatewayModels(models, opts);
   return formatAnthropicModelList(
     models.map((model) => ({
-      id: exposedGatewayAliasId(model, opts),
+      id: identities.get(model).publicId,
       name: gatewayDisplayName(model, opts),
       contextWindow: model.contextWindow,
       supportsOneM: usesSingleOneMEntry(model, opts) ? false : void 0
@@ -2421,13 +2471,7 @@ function usesSingleOneMEntry(model, opts) {
   return opts?.longContextDisplay === "single-1m" && resolveContextWindow(stripOneMContextSuffix(model.id), model.contextWindow) >= 1e6;
 }
 function createGatewayModelCatalog(models, opts) {
-  const byId = /* @__PURE__ */ new Map();
-  for (const model of models) {
-    const identity = gatewayModelIdentity(model, models, opts);
-    for (const compatibleId of identity.compatibilityIds) {
-      byId.set(compatibleId, model);
-    }
-  }
+  const { byId } = indexGatewayModels(models, opts);
   return {
     get: (id) => byId.get(id),
     list: () => [...models]
@@ -2437,14 +2481,16 @@ function upstreamModelId(model) {
   const id = model.upstreamModelId ?? model.id;
   return id.replace(/\[1m\]$/i, "");
 }
-function buildDedupedModelRows(models, opts, collisions = openAiIdCollisions(models)) {
+function buildDedupedModelRows(models, opts, catalog) {
+  const index = !catalog || catalog instanceof Set ? indexGatewayModels(models, opts) : catalog;
+  const collisions = catalog instanceof Set ? catalog : index.collisions;
   const seen = /* @__PURE__ */ new Set();
   const rows = [];
   for (const model of [...models].sort((a, b) => a.name.localeCompare(b.name))) {
     const row = {
       name: model.name,
-      anthropicId: exposedGatewayAliasId(model, opts),
-      openaiId: openAiExposedId(model, collisions)
+      anthropicId: index.identities.get(model).publicId,
+      openaiId: openAiExposedId(model, collisions, index.byId)
     };
     const key = `${row.name}\0${row.anthropicId}\0${row.openaiId}`;
     if (seen.has(key)) continue;
@@ -2457,11 +2503,11 @@ function supportsDirectOpenAIChatCompletions(model) {
   return model.modelFormat === "openai" && (!!model.completionsUrl || model.sourceBackend === "zen" || model.sourceBackend === "go");
 }
 function formatOpenAIModels(models) {
-  const collisions = openAiIdCollisions(models);
+  const { first, collisions } = indexModelIds(models);
   return {
     object: "list",
     data: models.map((model) => ({
-      id: openAiExposedId(model, collisions),
+      id: openAiExposedId(model, collisions, first),
       object: "model",
       created: CREATED_AT_UNIX,
       owned_by: model.sourceBackend
@@ -2782,7 +2828,7 @@ function anthropicToCloudCode(body, realModelId, projectId) {
   if (systemInstruction) request.systemInstruction = systemInstruction;
   if (ccTools) {
     request.tools = ccTools;
-    request.toolConfig = { functionCallingConfig: { mode: "VALIDATED" } };
+    request.toolConfig = { functionCallingConfig: { mode: body.tool_choice?.type === "none" ? "NONE" : "VALIDATED" } };
   }
   return {
     project: projectId,
@@ -2797,6 +2843,7 @@ function anthropicToCloudCode(body, realModelId, projectId) {
 
 // src/antigravity/cloudcode-to-anthropic.ts
 import { randomUUID as randomUUID4 } from "crypto";
+import { once } from "events";
 function writeEvent(res, event, data) {
   res.write(`event: ${event}
 data: ${JSON.stringify(data)}
@@ -2804,12 +2851,46 @@ data: ${JSON.stringify(data)}
 `);
 }
 function parseCloudCodeChunk(line) {
-  const text4 = line.startsWith("data: ") ? line.slice(6).trim() : line.trim();
+  const text4 = line.startsWith("data:") ? line.slice(5).trim() : line.trim();
   if (!text4 || text4 === "[DONE]") return null;
+  if (!line.startsWith("data:") && !text4.startsWith("{")) return null;
+  let chunk;
   try {
-    return JSON.parse(text4);
+    chunk = JSON.parse(text4);
   } catch {
-    return null;
+    throw new Error("Invalid Cloud Code stream event");
+  }
+  const error = chunk?.error ?? chunk?.response?.error;
+  if (error) throw new Error(typeof error.message === "string" ? error.message : "Cloud Code stream failed");
+  return chunk;
+}
+async function* readCloudCodeChunks(body, signal) {
+  const reader = body.getReader();
+  const cancel2 = () => {
+    void reader.cancel().catch(() => {
+    });
+  };
+  signal?.addEventListener("abort", cancel2, { once: true });
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      signal?.throwIfAborted();
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split("\n");
+      buffer = done ? "" : lines.pop() ?? "";
+      for (const line of lines) {
+        signal?.throwIfAborted();
+        const chunk = parseCloudCodeChunk(line);
+        if (chunk) yield chunk;
+      }
+      if (done) return;
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancel2);
+    cancel2();
+    reader.releaseLock();
   }
 }
 function getCandidate(chunk) {
@@ -2823,9 +2904,18 @@ function getParts(candidate) {
   const parts = content?.parts;
   return parts ?? [];
 }
+function readFunctionCall(value) {
+  if (!isToolInput(value) || typeof value.name !== "string" || !value.name.trim()) {
+    throw new Error("Invalid Cloud Code function call");
+  }
+  return { name: value.name, args: wrapToolInput(value.args ?? {}) };
+}
 function getFinishReason(candidate) {
   const r = candidate.finishReason;
-  return r ?? null;
+  if (r == null || r === "") return null;
+  if (typeof r !== "string") throw new Error("Invalid Cloud Code finishReason");
+  if (r === "MALFORMED_FUNCTION_CALL" || r === "UNEXPECTED_TOOL_CALL") throw new Error("Cloud Code failed: " + r);
+  return r;
 }
 function getUsage(chunk) {
   const resp = chunk.response;
@@ -2843,7 +2933,8 @@ function partThoughtSignature(part) {
   const nested = fc?.thoughtSignature ?? fc?.thought_signature;
   return typeof nested === "string" && nested.length > 0 ? nested : void 0;
 }
-function mapStopReason(finishReason) {
+function mapStopReason(finishReason, hasTools) {
+  if (hasTools) return "tool_use";
   if (finishReason === "STOP") return "end_turn";
   if (finishReason === "MAX_TOKENS") return "max_tokens";
   if (finishReason === "SAFETY") return "stop_sequence";
@@ -2884,7 +2975,8 @@ function closeBlock(res, state) {
   state.blockIdx++;
   state.textBlockOpen = false;
 }
-async function streamCloudCodeToAnthropic(res, upstreamRes, model, log7) {
+async function streamCloudCodeToAnthropic(res, upstreamRes, model, signal, log7, toolsDisabled = false) {
+  if (!upstreamRes.body) throw new Error("Cloud Code returned an empty stream");
   const state = {
     messageId: `msg_${randomUUID4().replace(/-/g, "").slice(0, 24)}`,
     model,
@@ -2915,127 +3007,91 @@ async function streamCloudCodeToAnthropic(res, upstreamRes, model, log7) {
     }
   });
   writeEvent(res, "ping", { type: "ping" });
-  if (!upstreamRes.body) {
-    writeEvent(res, "message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 0 } });
-    writeEvent(res, "message_stop", { type: "message_stop" });
-    res.end();
-    return;
-  }
-  const reader = upstreamRes.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let finalStopReason = "end_turn";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        const chunk = parseCloudCodeChunk(line);
-        if (!chunk) continue;
-        const usage = getUsage(chunk);
-        if (usage) state.usage = usage;
-        const candidate = getCandidate(chunk);
-        if (!candidate) continue;
-        const parts = getParts(candidate);
-        const finishReason = getFinishReason(candidate);
-        for (const part of parts) {
-          const signature = partThoughtSignature(part);
-          if (signature) state.pendingThoughtSignature = signature;
-          if (part.thought === true && typeof part.text === "string") {
-            state.suppressedThoughtChars += part.text.length;
-            continue;
-          } else if (typeof part.text === "string" && part.text !== "") {
-            if (!state.textBlockOpen) openTextBlock(res, state);
-            state.emittedTextChars += part.text.length;
-            writeEvent(res, "content_block_delta", {
-              type: "content_block_delta",
-              index: state.blockIdx,
-              delta: { type: "text_delta", text: part.text }
-            });
-          } else if (part.functionCall && typeof part.functionCall === "object") {
-            const fc = part.functionCall;
-            state.toolCalls.push({
-              name: fc.name ?? "",
-              args: fc.args ?? {},
-              signature: signature ?? state.pendingThoughtSignature
-            });
-            state.pendingThoughtSignature = void 0;
-          }
-        }
-        if (finishReason) {
-          finalStopReason = mapStopReason(finishReason);
-          log7?.(() => {
-            const toolNames = state.toolCalls.map((tc) => tc.name).filter(Boolean).join(",");
-            return `cloud-code stream finish=${finishReason} mapped=${finalStopReason} ${summarizeParts(parts)} emittedTextChars=${state.emittedTextChars} suppressedThoughtChars=${state.suppressedThoughtChars} queuedToolCalls=${state.toolCalls.length} queuedToolNames=${toolNames || "-"} outputTokens=${state.usage.output}`;
-          });
-          if (state.textBlockOpen) {
-            closeBlock(res, state);
-          }
-          for (const tc of state.toolCalls) {
-            const rawToolId = `toolu_${randomUUID4().replace(/-/g, "").slice(0, 16)}`;
-            const toolId = encodeToolUseId(rawToolId, tc.signature);
-            writeEvent(res, "content_block_start", {
-              type: "content_block_start",
-              index: state.blockIdx,
-              content_block: { type: "tool_use", id: toolId, name: tc.name, input: {} }
-            });
-            writeEvent(res, "content_block_delta", {
-              type: "content_block_delta",
-              index: state.blockIdx,
-              delta: { type: "input_json_delta", partial_json: JSON.stringify(tc.args) }
-            });
-            writeEvent(res, "content_block_stop", {
-              type: "content_block_stop",
-              index: state.blockIdx
-            });
-            state.blockIdx++;
-          }
-          if (state.blockIdx === 0) {
-            openTextBlock(res, state);
-            closeBlock(res, state);
-          }
-          const anthropicStopReason = state.toolCalls.length > 0 ? "tool_use" : finalStopReason;
-          writeEvent(res, "message_delta", {
-            type: "message_delta",
-            delta: { stop_reason: anthropicStopReason, stop_sequence: null },
-            usage: { output_tokens: state.usage.output }
-          });
-          writeEvent(res, "message_stop", { type: "message_stop" });
-          res.end();
-          return;
-        }
+  for await (const chunk of readCloudCodeChunks(upstreamRes.body, signal)) {
+    if (res.writableNeedDrain) await once(res, "drain", { signal });
+    const usage = getUsage(chunk);
+    if (usage) state.usage = usage;
+    const candidate = getCandidate(chunk);
+    if (!candidate) continue;
+    const parts = getParts(candidate);
+    const finishReason = getFinishReason(candidate);
+    for (const part of parts) {
+      const signature = partThoughtSignature(part);
+      if (signature) state.pendingThoughtSignature = signature;
+      if (part.thought === true && typeof part.text === "string") {
+        state.suppressedThoughtChars += part.text.length;
+        continue;
+      } else if (typeof part.text === "string" && part.text !== "") {
+        if (!state.textBlockOpen) openTextBlock(res, state);
+        state.emittedTextChars += part.text.length;
+        writeEvent(res, "content_block_delta", {
+          type: "content_block_delta",
+          index: state.blockIdx,
+          delta: { type: "text_delta", text: part.text }
+        });
+      } else if (!toolsDisabled && part.functionCall != null) {
+        state.toolCalls.push({
+          ...readFunctionCall(part.functionCall),
+          signature: signature ?? state.pendingThoughtSignature
+        });
+        state.pendingThoughtSignature = void 0;
       }
     }
-  } catch {
+    if (finishReason) {
+      const finalStopReason = mapStopReason(finishReason, state.toolCalls.length > 0);
+      log7?.(() => {
+        const toolNames = state.toolCalls.map((tc) => tc.name).filter(Boolean).join(",");
+        return `cloud-code stream finish=${finishReason} mapped=${finalStopReason} ${summarizeParts(parts)} emittedTextChars=${state.emittedTextChars} suppressedThoughtChars=${state.suppressedThoughtChars} queuedToolCalls=${state.toolCalls.length} queuedToolNames=${toolNames || "-"} outputTokens=${state.usage.output}`;
+      });
+      if (state.textBlockOpen) {
+        closeBlock(res, state);
+      }
+      for (const tc of state.toolCalls) {
+        if (res.writableNeedDrain) await once(res, "drain", { signal });
+        const rawToolId = `toolu_${randomUUID4().replace(/-/g, "").slice(0, 16)}`;
+        const toolId = encodeToolUseId(rawToolId, tc.signature);
+        writeEvent(res, "content_block_start", {
+          type: "content_block_start",
+          index: state.blockIdx,
+          content_block: { type: "tool_use", id: toolId, name: tc.name, input: {} }
+        });
+        writeEvent(res, "content_block_delta", {
+          type: "content_block_delta",
+          index: state.blockIdx,
+          delta: { type: "input_json_delta", partial_json: JSON.stringify(tc.args) }
+        });
+        writeEvent(res, "content_block_stop", {
+          type: "content_block_stop",
+          index: state.blockIdx
+        });
+        state.blockIdx++;
+      }
+      if (state.blockIdx === 0) {
+        openTextBlock(res, state);
+        closeBlock(res, state);
+      }
+      writeEvent(res, "message_delta", {
+        type: "message_delta",
+        delta: { stop_reason: finalStopReason, stop_sequence: null },
+        usage: { output_tokens: state.usage.output }
+      });
+      writeEvent(res, "message_stop", { type: "message_stop" });
+      res.end();
+      return;
+    }
   }
-  if (state.textBlockOpen) closeBlock(res, state);
-  if (state.blockIdx === 0) {
-    openTextBlock(res, state);
-    closeBlock(res, state);
-  }
-  writeEvent(res, "message_delta", {
-    type: "message_delta",
-    delta: { stop_reason: finalStopReason, stop_sequence: null },
-    usage: { output_tokens: state.usage.output }
-  });
-  writeEvent(res, "message_stop", { type: "message_stop" });
-  res.end();
+  throw new Error("Cloud Code stream ended before finishReason");
 }
-async function collectCloudCodeToAnthropic(upstreamRes, model, log7) {
-  const text4 = await upstreamRes.text();
+async function collectCloudCodeToAnthropic(upstreamRes, model, log7, signal, toolsDisabled = false) {
+  if (!upstreamRes.body) throw new Error("Cloud Code returned an empty stream");
   const messageId = `msg_${randomUUID4().replace(/-/g, "").slice(0, 24)}`;
   const content = [];
-  let stopReason = "end_turn";
+  let stopReason;
   let inputTokens = 0;
   let outputTokens = 0;
   let pendingThoughtSignature;
   let suppressedThoughtChars = 0;
-  for (const line of text4.split("\n")) {
-    const chunk = parseCloudCodeChunk(line);
-    if (!chunk) continue;
+  for await (const chunk of readCloudCodeChunks(upstreamRes.body, signal)) {
     const usage = getUsage(chunk);
     if (usage) {
       inputTokens = usage.input;
@@ -3053,27 +3109,29 @@ async function collectCloudCodeToAnthropic(upstreamRes, model, log7) {
         const existing = content.find((b) => b.type === "text");
         if (existing) existing.text = existing.text + part.text;
         else content.push({ type: "text", text: part.text });
-      } else if (part.functionCall && typeof part.functionCall === "object") {
-        const fc = part.functionCall;
+      } else if (!toolsDisabled && part.functionCall != null) {
+        const fc = readFunctionCall(part.functionCall);
         const rawToolId = `toolu_${randomUUID4().replace(/-/g, "").slice(0, 16)}`;
         content.push({
           type: "tool_use",
           id: encodeToolUseId(rawToolId, signature ?? pendingThoughtSignature),
           name: fc.name,
-          input: fc.args ?? {}
+          input: fc.args
         });
         pendingThoughtSignature = void 0;
       }
     }
     const fr = getFinishReason(candidate);
     if (fr) {
-      stopReason = content.some((b) => b.type === "tool_use") ? "tool_use" : mapStopReason(fr);
+      stopReason = mapStopReason(fr, content.some((b) => b.type === "tool_use"));
       log7?.(() => {
         const toolNames = content.filter((b) => b.type === "tool_use").map((b) => String(b.name ?? "")).filter(Boolean).join(",");
         return `cloud-code collect finish=${fr} mapped=${stopReason} ${summarizeParts(getParts(candidate))} suppressedThoughtChars=${suppressedThoughtChars} contentBlocks=${content.length} toolNames=${toolNames || "-"} outputTokens=${outputTokens}`;
       });
+      break;
     }
   }
+  if (!stopReason) throw new Error("Cloud Code stream ended before finishReason");
   if (content.length === 0) content.push({ type: "text", text: "" });
   return {
     id: messageId,
@@ -3123,11 +3181,11 @@ function anthropicError(res, status, message) {
     error: { type: anthropicErrorType(status), message }
   });
 }
-function aliasModelId(realId, providerId) {
+function aliasModelId(realId, providerId, forceScoped = false) {
   const sanitized = providerId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   const isNumberedAccount = providerKind(sanitized) !== sanitized;
   const sharesClaudeIds = sanitized.startsWith("custom-") || ["vertex-anthropic", "aigrow", "straitly"].includes(sanitized);
-  if (realId.startsWith("claude-") && !sharesClaudeIds && !isNumberedAccount) return realId;
+  if (!forceScoped && realId.startsWith("claude-") && !sharesClaudeIds && !isNumberedAccount) return realId;
   return `anthropic-${sanitized}__${realId}`;
 }
 function buildProxySubagentModelRouting(routes, parentRoute) {
@@ -3177,17 +3235,17 @@ function startProxyCatalog(routes, defaultAliasId, debug = false, options = {}) 
     contextWindow: options.pool.contextWindow
   });
   const modelsPayload = JSON.stringify(formatAnthropicModelList(catalogEntries));
-  const server = createServer(async (req, res) => {
+  const handleRequest = async (req, res) => {
     plog(() => `${req.method} ${req.url}`);
     if (req.method === "HEAD") {
       res.writeHead(200);
       res.end();
       return;
     }
-    if (req.method === "GET" && req.url?.startsWith("/v1/models")) {
-      const modelPathMatch = req.url.match(/^\/v1\/models\/([^?]+)/);
-      if (modelPathMatch) {
-        const id = decodeURIComponent(modelPathMatch[1]);
+    const modelsEndpoint = req.method === "GET" && anthropicModelsEndpoint(req.url);
+    if (modelsEndpoint) {
+      if (modelsEndpoint !== "list") {
+        const { id } = modelsEndpoint;
         if (options.pool && routeLookupIds(id).includes(CLAUDE_POOL_MODEL_ID)) {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify(formatAnthropicModelEntry(CLAUDE_POOL_MODEL_ID, options.pool.displayName, options.pool.contextWindow)));
@@ -3207,7 +3265,8 @@ function startProxyCatalog(routes, defaultAliasId, debug = false, options = {}) 
       }
       return;
     }
-    if (req.method === "POST" && req.url?.startsWith("/v1/messages")) {
+    const endpoint = req.method === "POST" && anthropicMessagesEndpoint(req.url);
+    if (endpoint) {
       const inboundKey = extractApiKey(req);
       if (inboundKey !== proxyToken) {
         anthropicError(res, 401, "Invalid proxy token");
@@ -3221,15 +3280,21 @@ function startProxyCatalog(routes, defaultAliasId, debug = false, options = {}) 
         anthropicError(res, 400, "Invalid JSON body");
         return;
       }
+      if (!anthropicBody || typeof anthropicBody.model !== "string") {
+        anthropicError(res, 400, "Request body must include a model string");
+        return;
+      }
+      if (endpoint === "count_tokens") {
+        res.setHeader("x-relay-token-count-source", "local-estimate");
+        sendJson(res, 200, { input_tokens: estimateAnthropicInputTokens(anthropicBody) });
+        return;
+      }
       const correlatedSubagent = subagentRouteRegistry.consume(req.headers, anthropicBody);
       if (correlatedSubagent) anthropicBody = correlatedSubagent.body;
       const originalModel = anthropicBody.model;
       const clientWantsStream = Boolean(anthropicBody.stream);
       if (options.pool && (originalModel === CLAUDE_POOL_MODEL_ID || routeLookupIds(String(originalModel)).includes(CLAUDE_POOL_MODEL_ID))) {
-        const abort = new AbortController();
-        res.once("close", () => {
-          if (!res.writableFinished) abort.abort();
-        });
+        const signal = responseAbortSignal(res);
         const keepalive = clientWantsStream ? startPoolSseKeepalive(res, { frame: ANTHROPIC_SSE_PING }) : void 0;
         try {
           const sessionId = extractConversationId(req.headers, anthropicBody);
@@ -3244,7 +3309,7 @@ function startProxyCatalog(routes, defaultAliasId, debug = false, options = {}) 
               });
             }
             res.write(chunk);
-          }, abort.signal, sessionId, (line) => plog(() => line));
+          }, signal, sessionId, (line) => plog(() => line));
           keepalive?.stop();
           if (result.ok) {
             if (result.message) sendJson(res, 200, result.message);
@@ -3331,11 +3396,9 @@ data: ${JSON.stringify({ type: "error", error: { type: "api_error", message } })
             (message) => plog(message),
             claudeCodeSessionId,
             upstreamHeaders,
-            route.refreshToken,
-            (refreshed) => {
-              route.apiKey = refreshed;
-            },
-            true
+            routeTokenRefresh(route, route.refreshToken),
+            void 0,
+            "retry-empty"
           );
         } catch (err) {
           const message = err instanceof UpstreamUnreachableError ? err.message : String(err);
@@ -3374,6 +3437,7 @@ data: ${JSON.stringify({ type: "error", error: { type: "api_error", message } })
             upstreamModelId: route.realModelId
           }
         });
+        params.abortSignal = responseAbortSignal(res);
         plog(
           () => `sdk: npm=${route.npm} model=${route.realModelId}, stream=${clientWantsStream}, tools=${anthropicBody.tools?.length ?? 0}, msgs=${params.messages.length}`
         );
@@ -3397,6 +3461,7 @@ data: ${JSON.stringify({ type: "error", error: { type: "api_error", message } })
             preferWebSockets: route.preferWebSockets,
             onDebug: (msg) => plog(() => msg)
           });
+          if (params.abortSignal.aborted) return;
           if (clientWantsStream) {
             res.writeHead(200, {
               "Content-Type": "text/event-stream",
@@ -3446,6 +3511,7 @@ data: ${JSON.stringify({ type: "error", error: { type: errorType, message } })}
           return;
         }
         const envelope = anthropicToCloudCode(anthropicBody, route.realModelId, projectId);
+        const toolsDisabled = anthropicBody.tool_choice?.type === "none";
         const cloudContents = envelope.request.contents ?? [];
         const cloudToolResults = cloudContents.reduce((count, msg) => count + (msg.parts ?? []).filter((p8) => p8.functionResponse).length, 0);
         const cloudToolCalls = cloudContents.reduce((count, msg) => count + (msg.parts ?? []).filter((p8) => p8.functionCall).length, 0);
@@ -3454,7 +3520,9 @@ data: ${JSON.stringify({ type: "error", error: { type: errorType, message } })}
         const baseUrl = upstreamUrl.replace(/\/+$/, "");
         const cloudCodeUrl = `${baseUrl}/v1internal:streamGenerateContent?alt=sse`;
         plog(() => `cloud-code: model=${route.realModelId}, project=${projectId.slice(0, 8)}\u2026 msgs=${cloudContents.length} toolCalls=${cloudToolCalls} toolResults=${cloudToolResults} tools=${cloudTools} maxOutput=${cloudMaxOutput ?? "unset"} stream=${clientWantsStream}`);
+        const signal = responseAbortSignal(res);
         const fetchCloudCode = (token) => fetch(cloudCodeUrl, {
+          signal,
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -3464,9 +3532,12 @@ data: ${JSON.stringify({ type: "error", error: { type: errorType, message } })}
           body: JSON.stringify(envelope)
         });
         try {
-          const retryResult = await fetchWithOAuthRetry(apiKey, fetchCloudCode, route.refreshToken);
-          const upstream = retryResult.response;
-          if (retryResult.refreshed) route.apiKey = retryResult.apiKey;
+          const { response: upstream } = await fetchWithOAuthRetry(
+            apiKey,
+            fetchCloudCode,
+            routeTokenRefresh(route, route.refreshToken),
+            signal
+          );
           if (!upstream.ok) {
             const errBody = await upstream.text();
             plog(() => `cloud-code error ${upstream.status}: ${errBody}`);
@@ -3474,16 +3545,20 @@ data: ${JSON.stringify({ type: "error", error: { type: errorType, message } })}
             return;
           }
           if (clientWantsStream) {
-            await streamCloudCodeToAnthropic(res, upstream, route.realModelId, plog);
+            await streamCloudCodeToAnthropic(res, upstream, route.realModelId, signal, plog, toolsDisabled);
           } else {
-            const response = await collectCloudCodeToAnthropic(upstream, route.realModelId, plog);
+            const response = await collectCloudCodeToAnthropic(upstream, route.realModelId, plog, signal, toolsDisabled);
             sendJson(res, 200, response);
           }
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           plog(() => `cloud-code fetch error: ${message}`);
+          if (signal.aborted || res.destroyed || res.writableEnded) return;
           if (!res.headersSent) anthropicError(res, 502, message);
-          else res.end();
+          else res.end(`event: error
+data: ${JSON.stringify({ type: "error", error: { type: "api_error", message } })}
+
+`);
         }
         return;
       }
@@ -3491,6 +3566,15 @@ data: ${JSON.stringify({ type: "error", error: { type: errorType, message } })}
       return;
     }
     anthropicError(res, 404, `Unknown endpoint: ${req.method} ${req.url}`);
+  };
+  const server = createServer((req, res) => {
+    void handleRequest(req, res).catch((error) => {
+      plog(() => `Request failed: ${String(error)}`);
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) res.destroy();
+      else if (error instanceof TypeError) anthropicError(res, 400, "Invalid request body");
+      else anthropicError(res, 500, "Request failed");
+    });
   });
   return new Promise((resolve, reject) => {
     server.on("error", reject);
@@ -3508,6 +3592,7 @@ data: ${JSON.stringify({ type: "error", error: { type: errorType, message } })}
           process.off("unhandledRejection", onRejection);
           process.off("uncaughtException", onException);
           server.close();
+          server.closeAllConnections();
         }
       });
     });
@@ -3565,20 +3650,13 @@ async function prepareClaudePoolRoutes(options) {
     options.signal.throwIfAborted();
     const skip = (reason) => options.onSkip?.(member, reason);
     const provider = options.providers.find((item) => item.id === member.providerId);
-    const model = provider?.models.find((item) => item.id === member.modelId);
+    const model = poolMemberModel(provider, member.modelId);
     if (!provider || !model || !model.npm || model.modelFormat === "cloud-code") {
       skip("not available in the registry");
       continue;
     }
-    const revision = poolEndpointRevision({
-      providerId: provider.id,
-      authRef: provider.authRef,
-      npm: model.npm,
-      baseURL: model.apiBaseUrl,
-      upstreamModelId: model.upstreamModelId,
-      headers: provider.headers
-    });
-    const receipt = currentPoolReceipt(options.receipts, member, revision, Date.now());
+    const revision = poolModelRevision(provider, model);
+    const receipt = currentPoolReceipt(options.receipts, member, revision, Date.now(), model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes("claude")) {
       skip("no fresh verification for Claude (run Test)");
       continue;
@@ -3671,19 +3749,7 @@ async function prepareClaudePoolRoutes(options) {
         if (!apiKey) {
           return gone("no credential");
         }
-        const languageModel = await createLanguageModel({
-          npm,
-          modelId: model.upstreamModelId,
-          apiKey,
-          baseURL: model.apiBaseUrl,
-          providerId: provider.id,
-          authType: provider.authType,
-          oauthAccountId: provider.oauthAccountId,
-          providerData: provider.providerData,
-          headers: poolProviderHeaders(provider, model, options.sessionId),
-          sessionId: options.sessionId,
-          refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef)
-        });
+        const languageModel = await createPoolLanguageModel(provider, model, apiKey, options.sessionId);
         return { route: sdkPoolRoute({
           member,
           revision,
@@ -3717,24 +3783,6 @@ async function prepareClaudePoolRoutes(options) {
 }
 
 // src/pool/claude-launch.ts
-function servableClaudeMember(pool, providers, member, now) {
-  const provider = providers.find((item) => item.id === member.providerId);
-  const model = provider?.models.find((item) => item.id === member.modelId);
-  if (!provider || !model || !model.npm || model.modelFormat === "cloud-code") return void 0;
-  if (poolFreeStatus({ model, providerId: provider.id }) !== "verified_free") return void 0;
-  if (poolRoutingProblem(provider, model)) return void 0;
-  const revision = poolEndpointRevision({
-    providerId: provider.id,
-    authRef: provider.authRef,
-    npm: model.npm,
-    baseURL: model.apiBaseUrl,
-    upstreamModelId: model.upstreamModelId,
-    headers: provider.headers
-  });
-  const receipt = currentPoolReceipt(pool.receipts, member, revision, now);
-  if (!receipt || !receipt.billingSafe || !receipt.tools || !receipt.targets.includes("claude")) return void 0;
-  return receipt;
-}
 function prepareClaudeAutoPool(prefs, providers, now = Date.now(), options = {}) {
   let pool;
   try {
@@ -3743,14 +3791,14 @@ function prepareClaudeAutoPool(prefs, providers, now = Date.now(), options = {})
     return void 0;
   }
   if (!options.force && pool.enabled !== true || pool.members.length === 0) return void 0;
-  const entry = poolCatalogEntry(pool, pool.receipts, "claude", now);
+  const receipts = currentCatalogReceipts(pool, providers, "claude", now);
+  const entry = poolCatalogEntry(pool, receipts, "claude", now);
   if (!entry) return void 0;
-  if (!pool.members.some((member) => servableClaudeMember(pool, providers, member, now))) return void 0;
   const health = new PoolHealthStore();
   const runtime = new ClaudePoolRuntime(pool, (body, signal, sessionId, onSkip) => prepareClaudePoolRoutes({
     pool,
     providers,
-    receipts: pool.receipts,
+    receipts,
     body,
     signal,
     sessionId,
@@ -3819,7 +3867,12 @@ import * as p4 from "@clack/prompts";
 // src/server/advertise-addrs.ts
 import { networkInterfaces } from "os";
 function getLocalIps() {
-  const ifaces = networkInterfaces();
+  let ifaces;
+  try {
+    ifaces = networkInterfaces();
+  } catch {
+    return [];
+  }
   const result = [];
   for (const [name, iface] of Object.entries(ifaces)) {
     for (const addr of iface ?? []) {
@@ -3997,8 +4050,27 @@ async function askSaveServerPassword() {
 // src/server/router.ts
 import { createServer as createServer2 } from "http";
 
+// src/session-cache.ts
+var RecentSessions = class {
+  entries = /* @__PURE__ */ new Map();
+  get(key) {
+    const value = this.entries.get(key);
+    if (value !== void 0) this.set(key, value);
+    return value;
+  }
+  set(key, value) {
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    if (this.entries.size > 64) this.entries.delete(this.entries.keys().next().value);
+  }
+};
+var ModelCache = class {
+  routes = /* @__PURE__ */ new Map();
+  sessions = new RecentSessions();
+};
+
 // src/openai-adapter.ts
-import { tool, jsonSchema, streamText } from "ai";
+import { tool, jsonSchema } from "ai";
 function translateOpenAiRequest(body, requestHeaders) {
   const toolNameById = /* @__PURE__ */ new Map();
   for (const msg of body.messages) {
@@ -4023,6 +4095,7 @@ function translateOpenAiRequest(body, requestHeaders) {
           parts.push({ type: "text", text: assistantText });
         }
         for (const tc of msg.tool_calls ?? []) {
+          toolNameById.set(tc.id, tc.function.name);
           parts.push({
             type: "tool-call",
             toolCallId: tc.id,
@@ -4054,7 +4127,7 @@ function translateOpenAiRequest(body, requestHeaders) {
     }
   }
   let sdkToolChoice;
-  if (body.tool_choice === "auto" || body.tool_choice === "required") {
+  if (body.tool_choice === "auto" || body.tool_choice === "required" || body.tool_choice === "none") {
     sdkToolChoice = body.tool_choice;
   } else if (typeof body.tool_choice === "object" && body.tool_choice?.type === "function") {
     sdkToolChoice = { type: "tool", toolName: body.tool_choice.function.name };
@@ -4106,30 +4179,84 @@ function toOpenAiFinishReason(reason) {
       return "stop";
   }
 }
+function formatChatTool(call, seen) {
+  const { toolCallId: id, toolName: name } = call;
+  const input = call.input === void 0 ? call.args : call.input;
+  if (!id?.trim() || seen.has(id) || !name?.trim() || input == null) {
+    throw new Error("Invalid or incomplete tool call");
+  }
+  seen.add(id);
+  return { id, type: "function", function: { name, arguments: typeof input === "string" ? input : JSON.stringify(input) } };
+}
+var ChatToolBatch = class {
+  pending = /* @__PURE__ */ new Map();
+  hosted = /* @__PURE__ */ new Set();
+  add(part) {
+    const id = (part.type === "tool-call" ? part.toolCallId ?? part.id : part.id ?? part.toolCallId) ?? "";
+    if (isProviderTool(this.hosted, id, part)) {
+      this.pending.delete(id);
+      return;
+    }
+    const entry = this.pending.get(id) ?? { json: "" };
+    if (entry.name && part.toolName && entry.name !== part.toolName) entry.invalid = true;
+    entry.name ??= part.toolName;
+    if (part.type === "tool-call") {
+      if (entry.call) entry.invalid = true;
+      entry.call = part;
+    } else if (part.type.endsWith("-delta")) {
+      entry.json += part.delta ?? part.text ?? part.argsTextDelta ?? "";
+    }
+    this.pending.set(id, entry);
+  }
+  finish(truncated) {
+    const seen = /* @__PURE__ */ new Set();
+    const entries = [...this.pending].filter(([, entry]) => !truncated || !entry.invalid && isToolInput(entry.call?.input));
+    return entries.map(([id, entry]) => {
+      if (entry.invalid) throw new Error("Conflicting tool calls");
+      return formatChatTool(entry.call ?? {
+        toolCallId: id,
+        toolName: entry.name,
+        input: JSON.parse(entry.json)
+      }, seen);
+    });
+  }
+};
 async function generateOpenAiResponse(model, params, responseModelId) {
   const result = await generateTextStreamingIfRequired({ model, ...params });
   const message = { role: "assistant", content: result.text || null };
   const reasoning = result.reasoningText ?? result.reasoning;
   const hasReasoning = typeof reasoning === "string" ? reasoning.length > 0 : Array.isArray(reasoning) ? reasoning.length > 0 : Boolean(reasoning);
   if (hasReasoning) message.reasoning_content = reasoning;
-  if (result.toolCalls?.length) {
-    message.tool_calls = result.toolCalls.map((tc) => ({
-      id: tc.toolCallId,
-      type: "function",
-      function: { name: tc.toolName, arguments: JSON.stringify(tc.input ?? tc.args ?? {}) }
-    }));
+  let reason = toOpenAiFinishReason(result.finishReason);
+  if (params.toolChoice === "none") {
+    if (reason === "tool_calls") reason = "stop";
+  } else if (result.toolCalls?.length && result.finishReason !== "error") {
+    const seen = /* @__PURE__ */ new Set();
+    const calls = result.toolCalls.filter((tc) => !tc.providerExecuted && (!isTruncated(result.finishReason) || isToolInput(tc.input ?? tc.args)));
+    if (calls.length) message.tool_calls = calls.map((tc) => formatChatTool(tc, seen));
+    else if (reason === "tool_calls") reason = "stop";
   }
   return {
     id: `chatcmpl-${Date.now()}`,
     object: "chat.completion",
     created: Math.floor(Date.now() / 1e3),
     model: responseModelId,
-    choices: [{ index: 0, message, finish_reason: toOpenAiFinishReason(result.finishReason) }],
+    choices: [{ index: 0, message, finish_reason: reason }],
     usage: toOpenAiUsage(result.usage)
   };
 }
-async function streamOpenAiResponse(model, params, responseModelId, onChunk, log7, abortSignal) {
-  const { stream } = streamText({ model, ...params, ...abortSignal ? { abortSignal } : {} });
+function chatStreamError(message, write, base = { id: `chatcmpl-${Date.now()}`, object: "chat.completion.chunk" }) {
+  const frame = (delta, finish_reason) => write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason }] })}
+
+`);
+  frame({ role: "assistant", content: `
+
+[relay-ai upstream error: ${message}]` }, null);
+  frame({}, "stop");
+  write("data: [DONE]\n\n");
+}
+async function streamOpenAiResponse(model, params, responseModelId, onChunk, log7) {
+  const { stream } = openSdkStream({ model, ...params });
   const baseData = {
     id: `chatcmpl-${Date.now()}`,
     object: "chat.completion.chunk",
@@ -4139,12 +4266,23 @@ async function streamOpenAiResponse(model, params, responseModelId, onChunk, log
   const send = (delta, finish_reason = null) => onChunk(`data: ${JSON.stringify({ ...baseData, choices: [{ index: 0, delta, finish_reason }] })}
 
 `);
-  const streamedToolIndex = /* @__PURE__ */ new Map();
-  let nextToolIndex = 0;
+  const batch = new ChatToolBatch();
   const seenPartTypes = /* @__PURE__ */ new Set();
-  let toolCallChunksEmitted = 0;
   let finishUsage;
-  for await (const part of stream) {
+  let finished = false;
+  const fail = (error) => {
+    const errMsg = typeof error === "string" ? error : formatUpstreamError(error);
+    log7?.(() => `openai stream error parts=[${[...seenPartTypes].join(",")}]: ${errMsg}`);
+    log7?.(() => {
+      try {
+        return `openai stream error raw: ${JSON.stringify(error, Object.getOwnPropertyNames(error ?? {})).slice(0, 3e3)}`;
+      } catch {
+        return `openai stream error raw: (unserializable) ${String(error)}`;
+      }
+    });
+    chatStreamError(errMsg, onChunk, baseData);
+  };
+  for await (const part of params.toolChoice === "none" ? withoutToolCalls(stream) : stream) {
     const p8 = part;
     seenPartTypes.add(p8.type);
     switch (p8.type) {
@@ -4155,56 +4293,39 @@ async function streamOpenAiResponse(model, params, responseModelId, onChunk, log
         send({ role: "assistant", reasoning_content: p8.text ?? p8.delta ?? "" });
         break;
       case "tool-input-start":
-      case "tool-call-streaming-start": {
-        const id = p8.id ?? p8.toolCallId ?? "";
-        const index = nextToolIndex++;
-        streamedToolIndex.set(id, index);
-        send({ role: "assistant", tool_calls: [{ index, id, type: "function", function: { name: p8.toolName, arguments: "" } }] });
-        toolCallChunksEmitted++;
-        break;
-      }
+      case "tool-call-streaming-start":
       case "tool-input-delta":
-      case "tool-call-delta": {
-        const id = p8.id ?? p8.toolCallId ?? "";
-        const index = streamedToolIndex.get(id) ?? 0;
-        send({ tool_calls: [{ index, function: { arguments: p8.delta ?? p8.text ?? p8.argsTextDelta ?? "" } }] });
+      case "tool-call-delta":
+      case "tool-call":
+        batch.add(p8);
         break;
-      }
-      case "tool-call": {
-        const id = p8.toolCallId ?? "";
-        if (streamedToolIndex.has(id)) break;
-        const index = nextToolIndex++;
-        send({
-          role: "assistant",
-          tool_calls: [{ index, id, type: "function", function: { name: p8.toolName, arguments: JSON.stringify(p8.input ?? {}) } }]
-        });
-        toolCallChunksEmitted++;
-        break;
-      }
-      case "finish":
+      case "error":
+        return fail(p8.error);
+      case "abort":
+        return fail(p8.reason || "Upstream stream aborted");
+      case "finish": {
+        const failure = streamFinishError(p8.finishReason, p8.rawFinishReason);
+        if (failure) return fail(failure);
+        let calls;
+        try {
+          calls = batch.finish(isTruncated(p8.finishReason));
+        } catch {
+          return fail("Invalid or incomplete tool call");
+        }
+        for (const [index, call] of calls.entries()) {
+          send({ role: "assistant", tool_calls: [{ index, ...call }] });
+        }
         finishUsage = p8.totalUsage;
-        log7?.(() => `openai stream parts=[${[...seenPartTypes].join(",")}] toolCallChunks=${toolCallChunksEmitted} finishReason=${p8.finishReason}`);
-        send({}, toOpenAiFinishReason(p8.finishReason));
+        log7?.(() => `openai stream parts=[${[...seenPartTypes].join(",")}] toolCallChunks=${calls.length} finishReason=${p8.finishReason}`);
+        const hostedOnly = p8.finishReason === "tool-calls" && batch.hosted.size && !calls.length;
+        send({}, hostedOnly ? "stop" : toOpenAiFinishReason(p8.finishReason));
+        finished = true;
         break;
-      case "error": {
-        const errMsg = typeof p8.error === "string" ? p8.error : formatUpstreamError(p8.error);
-        log7?.(() => `openai stream error parts=[${[...seenPartTypes].join(",")}]: ${errMsg}`);
-        log7?.(() => {
-          try {
-            return `openai stream error raw: ${JSON.stringify(p8.error, Object.getOwnPropertyNames(p8.error ?? {})).slice(0, 3e3)}`;
-          } catch {
-            return `openai stream error raw: (unserializable) ${String(p8.error)}`;
-          }
-        });
-        send({ role: "assistant", content: `
-
-[relay-ai upstream error: ${errMsg}]` });
-        send({}, "stop");
-        onChunk("data: [DONE]\n\n");
-        return;
       }
     }
+    if (finished) break;
   }
+  if (!finished) return fail("Upstream stream ended without a finish event");
   if (finishUsage) {
     onChunk(`data: ${JSON.stringify({ ...baseData, choices: [], usage: toOpenAiUsage(finishUsage) })}
 
@@ -4225,7 +4346,7 @@ function poolCatalogId(options) {
 }
 async function startServer(options) {
   silenceSdkWarnings();
-  const languageModelCache = /* @__PURE__ */ new Map();
+  const languageModelCache = new ModelCache();
   const plog = makeServerLog(options.debugLogPath);
   const subagentRouteRegistry = new SubagentRouteRegistry();
   const server = createServer2((req, res) => {
@@ -4242,13 +4363,15 @@ async function startServer(options) {
   if (!address || typeof address === "string") {
     throw new Error("Server did not bind to a TCP port");
   }
+  let stopping;
   return {
     host: options.host,
     port: address.port,
     url: `http://${options.host}:${address.port}`,
     server,
-    close: () => new Promise((resolve, reject) => {
+    close: () => stopping ??= new Promise((resolve, reject) => {
       server.close((err) => err ? reject(err) : resolve());
+      server.closeAllConnections();
     })
   };
 }
@@ -4271,12 +4394,9 @@ async function routeRequest(req, res, options, modelCache, plog, subagentRouteRe
     if (req.method === "GET" && pathname === "/anthropic/v1/models") {
       const models = options.catalog.list();
       const payload = formatGatewayAnthropicModels(models, options.gateway);
-      const poolModel = options.pool ? models.find((model) => model.id === poolCatalogId(options)) : void 0;
-      if (poolModel && options.pool) {
-        const publicId = exposedGatewayAliasId(poolModel, options.gateway);
-        for (const entry of payload.data) {
-          if (entry.id === publicId) entry.display_name = options.pool.displayName;
-        }
+      if (options.pool) {
+        const poolIndex = models.findIndex((model) => model.id === poolCatalogId(options) && isPoolCatalogEntry(model));
+        if (poolIndex >= 0) payload.data[poolIndex].display_name = options.pool.displayName;
       }
       sendJson(res, 200, payload);
       return;
@@ -4312,7 +4432,7 @@ async function handleAnthropicMessages(req, res, options, modelCache, plog, suba
     plog(`model not found: ${body.model}`);
     return;
   }
-  if (options.pool && model.id === poolCatalogId(options)) {
+  if (options.pool && model.id === poolCatalogId(options) && isPoolCatalogEntry(model)) {
     plog(`anthropic-messages pool=${model.id} stream=${body.stream === true}`);
     await serveAnthropicPool(req, res, options, body, plog);
     return;
@@ -4345,7 +4465,7 @@ async function handleAnthropicMessages(req, res, options, modelCache, plog, suba
       claudeCodeSessionId = identity.sessionId;
       effectiveBeta = selectBetaFlags(forwardBody, upstreamModelId(model), inboundBeta);
     }
-    const refreshToken = isOAuth && model.providerId ? () => resolveProviderCredential(model.providerId, oauthAuthRef(model.providerId)) : void 0;
+    const refreshToken = providerRefreshToken(model.providerId, model.authType);
     plog(() => `anthropic-passthrough \u2192 ${messagesUrl} oauth=${isOAuth} stream=${clientWantsStream}`);
     await relayAnthropicMessages(
       res,
@@ -4358,10 +4478,7 @@ async function handleAnthropicMessages(req, res, options, modelCache, plog, suba
       (message) => plog(message),
       claudeCodeSessionId,
       upstreamHeaders,
-      refreshToken,
-      (refreshed) => {
-        model.apiKey = refreshed;
-      }
+      routeTokenRefresh(model, refreshToken)
     );
     return;
   }
@@ -4372,6 +4489,7 @@ async function handleAnthropicMessages(req, res, options, modelCache, plog, suba
     }
     const apiKey = model.apiKey ?? options.apiKey;
     const sessionId = extractClaudeSessionId(req.headers, body);
+    const signal = responseAbortSignal(res);
     const languageModel = await getOrInitLanguageModel(
       modelCache,
       model,
@@ -4395,6 +4513,7 @@ async function handleAnthropicMessages(req, res, options, modelCache, plog, suba
     if (sessionId) {
       subagentRouting.registerSubagentRoute = (modelId) => subagentRouteRegistry.register(sessionId, modelId);
     }
+    if (signal.aborted) return;
     const params = translateRequest(body, model.npm, {
       defaultEffort: anthropicEffortFromRequest(body) ? void 0 : model.defaultEffort,
       fixedEffort: model.fixedEffort,
@@ -4423,6 +4542,7 @@ async function handleAnthropicMessages(req, res, options, modelCache, plog, suba
       })()
     });
     const clientWantsStream = Boolean(body.stream);
+    params.abortSignal = signal;
     const responseModelId = getResponseModelId(body.model, model, options);
     plog(() => `sdk npm=${model.npm} upstream=${upstreamModelId(model)} responseModel=${responseModelId} stream=${clientWantsStream}`);
     try {
@@ -4456,7 +4576,13 @@ async function handleAnthropicMessages(req, res, options, modelCache, plog, suba
       if (!res.headersSent) {
         const status = upstreamHttpStatus(err, message);
         sendJson(res, status === 500 ? 502 : status, { error: { message } });
-      } else res.end();
+      } else if (!res.destroyed && !res.writableEnded) {
+        const error = { type: anthropicErrorType(upstreamHttpStatus(err, message)), message: "Upstream stream interrupted." };
+        res.end(`event: error
+data: ${JSON.stringify({ type: "error", error })}
+
+`);
+      }
     }
     return;
   }
@@ -4465,10 +4591,7 @@ async function handleAnthropicMessages(req, res, options, modelCache, plog, suba
 async function serveAnthropicPool(req, res, options, body, plog) {
   const pool = options.pool;
   if (!pool) return;
-  const abort = new AbortController();
-  res.once("close", () => {
-    if (!res.writableFinished) abort.abort();
-  });
+  const signal = responseAbortSignal(res);
   const keepalive = body.stream === true ? startPoolSseKeepalive(res, { frame: ANTHROPIC_SSE_PING }) : void 0;
   try {
     const sessionId = extractConversationId(req.headers, body);
@@ -4483,7 +4606,7 @@ async function serveAnthropicPool(req, res, options, body, plog) {
         });
       }
       res.write(chunk);
-    }, abort.signal, sessionId);
+    }, signal, sessionId);
     keepalive?.stop();
     if (result.ok) {
       if (result.message) sendJson(res, 200, result.message);
@@ -4533,19 +4656,18 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   const responseModelId = String(body.model ?? poolCatalogId(options));
   const isStream = body.stream === true;
   plog(() => `openai-chat-completions pool stream=${isStream}`);
-  const abort = new AbortController();
-  res.once("close", () => {
-    if (!res.writableFinished) abort.abort();
-  });
+  const signal = responseAbortSignal(res);
   const keepalive = isStream ? startPoolSseKeepalive(res, { frame: GENERIC_SSE_KEEPALIVE }) : void 0;
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-IM4X6RX4.js"),
-      import("./pool-model-RRMJ36PN.js")
+      import("./model-3YKULOH3.js"),
+      import("./pool-model-ODAMQPYD.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
+    if (signal.aborted) return;
     const params = translateOpenAiRequest(body);
+    params.abortSignal = signal;
     if (isStream) {
       await streamOpenAiResponse(languageModel, params, responseModelId, (chunk) => {
         keepalive?.stop();
@@ -4559,7 +4681,7 @@ async function serveOpenAiPool(req, res, options, body, plog) {
           });
         }
         res.write(chunk);
-      }, plog, abort.signal);
+      }, plog);
       keepalive?.stop();
       if (!res.writableEnded) res.end();
     } else {
@@ -4574,16 +4696,13 @@ async function serveOpenAiPool(req, res, options, body, plog) {
     if (!res.headersSent) {
       const status = upstreamHttpStatus(err, message);
       sendJson(res, status === 500 ? 502 : status, { error: { message } });
-    } else {
-      if (!contentCommitted) {
-        res.write(`data: ${JSON.stringify({ error: { message, type: "server_error" } })}
+    } else if (!contentCommitted) {
+      res.end(`data: ${JSON.stringify({ error: { message, type: "server_error" } })}
 
 data: [DONE]
 
 `);
-      }
-      res.end();
-    }
+    } else res.destroy();
   } finally {
     keepalive?.stop();
   }
@@ -4615,7 +4734,7 @@ async function handleOpenAIChatCompletions(req, res, options, modelCache, plog) 
   });
   const model = lookupModel(res, options.catalog, body.model);
   if (!model) return;
-  if (options.pool && model.id === poolCatalogId(options)) {
+  if (options.pool && model.id === poolCatalogId(options) && isPoolCatalogEntry(model)) {
     await serveOpenAiPool(req, res, options, body, plog);
     return;
   }
@@ -4634,6 +4753,7 @@ async function handleOpenAIChatCompletions(req, res, options, modelCache, plog) 
       model.headers
     ) ?? model.headers;
     plog(() => `openai-direct-passthrough \u2192 ${completionsUrl} model=${forwardBody.model} stream=${Boolean(body.stream)}`);
+    const cline = isClinePassOAuth(model.providerId, model.authType);
     await relayAnthropicMessages(
       res,
       completionsUrl,
@@ -4641,10 +4761,13 @@ async function handleOpenAIChatCompletions(req, res, options, modelCache, plog) 
       apiKey2,
       Boolean(body.stream),
       void 0,
-      void 0,
+      cline ? { bearer: (key) => formatClineRuntimeCredential(model.providerId, model.authType, key) } : void 0,
       (message) => plog(message),
       void 0,
-      upstreamHeaders
+      upstreamHeaders,
+      cline ? routeTokenRefresh(model, providerRefreshToken(model.providerId, model.authType)) : void 0,
+      void 0,
+      "chat"
     );
     return;
   }
@@ -4656,6 +4779,7 @@ async function handleOpenAIChatCompletions(req, res, options, modelCache, plog) 
   const apiKey = model.apiKey ?? options.apiKey;
   const baseURL = model.modelFormat === "anthropic" ? model.baseUrl : model.apiBaseUrl;
   const conversationId = extractConversationId(req.headers, body);
+  const signal = responseAbortSignal(res);
   const languageModel = await getOrInitLanguageModel(
     modelCache,
     model,
@@ -4672,7 +4796,9 @@ async function handleOpenAIChatCompletions(req, res, options, modelCache, plog) 
     conversationId,
     model.headers
   );
+  if (signal.aborted) return;
   const params = translateOpenAiRequest(body, requestHeaders);
+  params.abortSignal = signal;
   const clientWantsStream = Boolean(body.stream);
   const responseModelId = getResponseModelId(body.model, model, options);
   plog(() => `sdk-openai npm=${npm} upstream=${upstreamModelId(model)} responseModel=${responseModelId} stream=${clientWantsStream}`);
@@ -4695,7 +4821,10 @@ async function handleOpenAIChatCompletions(req, res, options, modelCache, plog) 
     if (!res.headersSent) {
       const status = upstreamHttpStatus(err, message);
       sendJson(res, status === 500 ? 502 : status, { error: { message } });
-    } else res.end();
+    } else if (!res.destroyed && !res.writableEnded) {
+      chatStreamError(message, (chunk) => res.write(chunk));
+      res.end();
+    }
   }
 }
 function lookupModel(res, catalog, modelId) {
@@ -4727,7 +4856,8 @@ async function getOrInitLanguageModel(modelCache, model, npm, baseURL, apiKey, v
     baseURL ?? "",
     sessionId ?? ""
   ].join("");
-  let languageModel = modelCache.get(cacheKey);
+  const cache = sessionId ? modelCache.sessions : modelCache.routes;
+  let languageModel = cache.get(cacheKey);
   if (!languageModel) {
     languageModel = await createLanguageModel({
       npm,
@@ -4747,7 +4877,7 @@ async function getOrInitLanguageModel(modelCache, model, npm, baseURL, apiKey, v
       useResponsesLite: model.useResponsesLite,
       preferWebSockets: model.preferWebSockets
     });
-    modelCache.set(cacheKey, languageModel);
+    cache.set(cacheKey, languageModel);
   }
   return languageModel;
 }
@@ -5014,11 +5144,11 @@ function formatModelCatalogLines(models, gateway) {
     }
     list.push(model);
   }
-  const collisions = openAiIdCollisions(models);
+  const index = indexGatewayModels(models, gateway);
   const lines = ["Model catalog:", ""];
   const sortedGroups = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   for (const [label, groupModels] of sortedGroups) {
-    const rows = buildDedupedModelRows(groupModels, gateway, collisions);
+    const rows = buildDedupedModelRows(groupModels, gateway, index);
     const hiddenDuplicates = groupModels.length - rows.length;
     const duplicateNote = hiddenDuplicates > 0 ? `, ${hiddenDuplicates} duplicate${hiddenDuplicates !== 1 ? "s" : ""} hidden` : "";
     const nameWidth = cappedWidth(rows.map((row) => row.name), "Model", 28);
@@ -5708,7 +5838,6 @@ async function readOAuthAccountLabel(provider) {
 }
 
 // src/registry/add-template.ts
-init_provider_templates();
 async function probeTemplatePackage(template) {
   if (!template.supported) return template.unsupportedReason ?? "Provider is not supported yet.";
   if (!template.npm) return "Template is missing an SDK package.";
@@ -6459,7 +6588,6 @@ function claudeCodeProviderData(bootstrap) {
 import pc5 from "picocolors";
 import * as p5 from "@clack/prompts";
 import open from "open";
-init_provider_templates();
 var OPENAI_DISPLAY = "OpenAI ChatGPT Plus/Pro";
 var PROVIDER_DISPLAY = {
   xai: "xAI Grok (SuperGrok)",
@@ -7412,9 +7540,10 @@ function isClaudeAppRunning() {
 function sleep2(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
-async function waitForQuit(timeoutMs) {
+async function waitForQuit(timeoutMs, signal) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (signal?.aborted) return false;
     if (process.platform === "win32") {
       if (winMatchingPids2().length === 0) return true;
     } else if (process.platform === "linux") {
@@ -7424,6 +7553,7 @@ async function waitForQuit(timeoutMs) {
     }
     await sleep2(200);
   }
+  if (signal?.aborted) return false;
   if (process.platform === "win32") return winMatchingPids2().length === 0;
   if (process.platform === "linux") return linuxMatchingPids2().length === 0;
   return !darwinIsRunning2();
@@ -7480,7 +7610,8 @@ function winForceQuit2() {
   if (pids.length === 0) return;
   runPowerShell2(`Stop-Process -Id ${pids.join(",")} -Force -ErrorAction SilentlyContinue`);
 }
-async function launchOrRestartClaudeApp(prompt = "Restart Claude Desktop to apply relay-ai settings?") {
+async function launchOrRestartClaudeApp(prompt = "Restart Claude Desktop to apply relay-ai settings?", signal) {
+  if (signal?.aborted) return;
   const appPath = findClaudeApp();
   if (!isClaudeAppRunning()) {
     if (!appPath) {
@@ -7494,6 +7625,7 @@ async function launchOrRestartClaudeApp(prompt = "Restart Claude Desktop to appl
     linuxQuit();
   } else {
     const restart = await p7.confirm({ message: prompt, initialValue: true });
+    if (signal?.aborted) return;
     if (p7.isCancel(restart) || !restart) {
       p7.log.info("Quit and reopen Claude Desktop when you are ready for the new model to take effect.");
       return;
@@ -7501,11 +7633,13 @@ async function launchOrRestartClaudeApp(prompt = "Restart Claude Desktop to appl
     if (process.platform === "darwin") darwinQuit2();
     else if (process.platform === "win32") winQuitGraceful2();
   }
-  if (!await waitForQuit(5e3)) {
+  if (!await waitForQuit(5e3, signal)) {
+    if (signal?.aborted) return;
     if (process.platform === "win32") winForceQuit2();
     else if (process.platform === "linux") linuxForceQuit();
-    await waitForQuit(5e3);
+    await waitForQuit(5e3, signal);
   }
+  if (signal?.aborted) return;
   if (appPath) openClaudeAppAt(appPath);
   else openClaudeApp();
 }
@@ -7539,14 +7673,13 @@ export {
   printCloudProviderPanel,
   findBinaryOnPath,
   CLAUDE_POOL_MODEL_ID,
-  ClaudePoolRuntime,
   GENERIC_SSE_KEEPALIVE,
   startPoolSseKeepalive,
   startPoolWsKeepalive,
   formatAnthropicModelEntry,
   formatAnthropicModelList,
   gatewayProviderLabel,
-  openAiIdCollisions,
+  indexGatewayModels,
   createGatewayModelCatalog,
   upstreamModelId,
   buildDedupedModelRows,
@@ -7556,7 +7689,6 @@ export {
   aliasModelId,
   startProxyCatalog,
   startProxy,
-  prepareClaudePoolRoutes,
   prepareClaudeAutoPool,
   localModelToRoute,
   makeRouteResolver,
@@ -7565,6 +7697,7 @@ export {
   resolveAdvertiseAddresses,
   resolveAdvertiseGatewayPort,
   formatGatewayUrls,
+  RecentSessions,
   startServer,
   prepareServerPool,
   filterServerModelsByProviders,
@@ -7613,4 +7746,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-7KQJHWNM.js.map
+//# sourceMappingURL=chunk-QKYQUVCR.js.map

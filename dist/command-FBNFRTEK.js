@@ -4,61 +4,66 @@ import {
   poolView,
   recordUiPoolTestFailure,
   verifyUiPoolMember
-} from "./chunk-XCREVZXG.js";
-import "./chunk-LBMWNUK4.js";
+} from "./chunk-3Q5VKJQO.js";
+import "./chunk-QKKPOTWC.js";
 import {
   clearDisabledPoolMember,
   clearPoolMemberHealth,
   disabledPoolMembers,
+  memberEndpointRevision,
   recordTestPoolFailure,
   warnDisabledPoolMembers
-} from "./chunk-GOL7FHHR.js";
+} from "./chunk-3OAVTLDC.js";
+import {
+  modelTestGuard,
+  recordCompletedTest
+} from "./chunk-AT5QVJGH.js";
 import {
   setContextWindowOverride,
   setModelHidden
-} from "./chunk-EPNSVYXT.js";
+} from "./chunk-2XIRHS7Y.js";
 import {
   DEFAULT_FORCE_FAIL_MINUTES,
   PoolEventFilter,
   PoolRequestGrouper,
   clearForceFail,
-  fetchProviderCatalog,
+  createPoolProbeModel,
+  fetchPoolCatalog,
   followPoolActivity,
   formatPoolCurrentLine,
   formatPoolEventLines,
   formatPoolRequestLines,
   groupPoolActivity,
-  poolProviderHeaders,
   probePoolEffort,
   probePoolModel,
-  providerRefreshToken,
   readForceFailState,
   readPoolActivity,
   resolveLocalProviderApiKey,
   setForceFail,
   summarizePoolEvents,
   verifyPoolMember
-} from "./chunk-KJDVNA3L.js";
-import "./chunk-QXNCSBTI.js";
+} from "./chunk-VRSR7FGG.js";
 import "./chunk-5HGLQHX6.js";
 import {
   addFreePoolMember,
-  createLanguageModel,
   effortProviderOptions,
   loadPreferences,
+  memberUnchanged,
   parseFreePool,
   parsePoolReceipt,
   removeFreePoolMember,
+  sameMember,
   savePreferences
-} from "./chunk-D5VXHRU4.js";
-import "./chunk-6MKWHYFM.js";
-import "./chunk-YXIZAIDM.js";
-import "./chunk-W32XKRNU.js";
+} from "./chunk-PYGO7XZ6.js";
+import {
+  loadRegistry
+} from "./chunk-SBBP2ELC.js";
+import "./chunk-75RZD75S.js";
+import "./chunk-MOCB2MGN.js";
 import "./chunk-XEH2JMTL.js";
-import "./chunk-JIDIH7DS.js";
 
 // src/pool/command.ts
-import { randomUUID } from "crypto";
+import { isDeepStrictEqual } from "util";
 import pc from "picocolors";
 var poolHelpText = [
   "Usage: relay-ai pool <command>   (experimental: tested with Claude Code first)",
@@ -112,6 +117,26 @@ function validPoolReceipts(receipts) {
   }
   return { receipts: valid, discarded };
 }
+function saveVerificationChanges(initial, changes) {
+  if (!changes.length) return 0;
+  const current = loadPreferences().freePool;
+  if (!current) return 0;
+  const latest = loadRegistry(void 0, { persist: false }).providers;
+  const accepted = changes.filter(({ member, revision, sameTest }) => memberUnchanged(member, initial, current) && sameTest(revision, latest));
+  if (!accepted.length) return 0;
+  const receipts = current.receipts.filter((item) => !accepted.some(({ member }) => sameMember(item.member, member)));
+  for (const { receipt } of accepted) if (receipt) receipts.push(receipt);
+  const checked = validPoolReceipts(receipts);
+  savePreferences({ freePool: { ...current, receipts: checked.receipts } });
+  if (checked.discarded > 0) {
+    console.log(pc.yellow("Discarded " + checked.discarded + " invalid or duplicate receipt(s)."));
+  }
+  return accepted.filter((change) => change.receipt && checked.receipts.some((r) => sameMember(r.member, change.member))).length;
+}
+async function removeMembers(current, members, providers) {
+  savePreferences({ freePool: members.reduce(removeFreePoolMember, current) });
+  for (const member of members) await clearPoolMemberHealth(member, providers, current.receipts);
+}
 async function runPoolCommand(args) {
   try {
     const pool = parseFreePool(loadPreferences().freePool);
@@ -121,7 +146,7 @@ async function runPoolCommand(args) {
       return 0;
     }
     if (action === "candidates" || action === "status" && args.length === 1) {
-      const catalogForView = await fetchProviderCatalog();
+      const catalogForView = await fetchPoolCatalog();
       const view = poolView(catalogForView, pool, await disabledPoolMembers(catalogForView, pool));
       let search = "";
       let minContext = 0;
@@ -145,7 +170,7 @@ async function runPoolCommand(args) {
         console.log(JSON.stringify(result2));
         return 0;
       }
-      const { testModel, checkContextWindow } = await import("./test-model-34UWLY7T.js");
+      const { testModel, checkContextWindow } = await import("./test-model-NLRCWSCS.js");
       if (action === "context") {
         if (args.length === 4) {
           const value = args[3] === "reset" ? null : Number(args[3]);
@@ -167,12 +192,23 @@ async function runPoolCommand(args) {
         return result2?.ok ? 0 : 1;
       }
       console.log("Test: 1 request, up to 1024 output tokens, no retries.");
+      const startedAt = Date.now();
+      const member = { providerId: first, modelId: second };
+      const guard = modelTestGuard(member);
       const result = await testModel(first, second, signal);
+      const current = result.ok && result.toolsPassed ? guard.canProbe : guard.canRecord;
+      if (result.poolFailure?.kind === "canceled" || !current() || !memberUnchanged(member, pool, loadPreferences().freePool)) {
+        console.log(JSON.stringify(result));
+        return result.ok ? 0 : 1;
+      }
+      recordCompletedTest(member, result);
       if (!result.ok) {
         invalidateUiPoolMember(first, second);
         if (result.poolFailure) await recordUiPoolTestFailure(first, second, result.poolFailure);
       }
       const readiness = result.ok ? await verifyUiPoolMember(first, second, signal, {
+        initial: pool,
+        startedAt,
         evidence: { text: "passed", tools: result.toolsPassed ? "passed" : "failed" }
       }) : void 0;
       console.log(JSON.stringify({ ...result, ...readiness ? { pool: readiness } : {} }));
@@ -236,7 +272,7 @@ async function runPoolCommand(args) {
       if (rest.some((arg) => arg.startsWith("-") && !["-f", "--follow", "-v", "--verbose"].includes(arg))) throw new Error(poolHelpText);
       const count = countArg === void 0 ? 20 : Math.min(200, Math.max(1, Number(countArg) || 20));
       try {
-        await warnDisabledPoolMembers(await fetchProviderCatalog(), pool);
+        await warnDisabledPoolMembers(await fetchPoolCatalog(), pool);
       } catch {
       }
       const all = groupPoolActivity([...readPoolActivity(Math.max(count * 40, 400))].reverse());
@@ -291,10 +327,11 @@ async function runPoolCommand(args) {
         else throw new Error(poolHelpText);
       }
       if (!includeDisabled && !includeUnavailable) includeDisabled = true;
-      const providers = await fetchProviderCatalog();
+      const providers = await fetchPoolCatalog();
       const disabledNow = await disabledPoolMembers(providers, pool);
       const view = poolView(providers, pool, disabledNow);
-      const victims = view.members.filter((m) => includeDisabled && m.status === "Disabled" || includeUnavailable && m.status === "Unavailable");
+      const current = parseFreePool(loadPreferences().freePool);
+      const victims = view.members.filter((m) => (includeDisabled && m.status === "Disabled" || includeUnavailable && m.status === "Unavailable") && memberUnchanged(m, pool, current));
       if (victims.length === 0) {
         console.log("No matching pool members to remove.");
         return 0;
@@ -306,13 +343,7 @@ async function runPoolCommand(args) {
         console.log(pc.dim(`Dry run: ${victims.length} member(s) would be removed.`));
         return 0;
       }
-      let nextPool = parseFreePool(loadPreferences().freePool);
-      const oldReceipts = nextPool.receipts;
-      for (const victim of victims) {
-        nextPool = removeFreePoolMember(nextPool, { providerId: victim.providerId, modelId: victim.modelId });
-        await clearPoolMemberHealth({ providerId: victim.providerId, modelId: victim.modelId }, providers, oldReceipts);
-      }
-      savePreferences({ freePool: nextPool });
+      await removeMembers(current, victims, providers);
       console.log(`Removed ${victims.length} pool member(s).`);
       return 0;
     }
@@ -326,17 +357,18 @@ async function runPoolCommand(args) {
         else throw new Error(poolHelpText);
       }
       if (pool.members.length === 0) throw new Error("Add pool members before verifying.");
-      const providers = await fetchProviderCatalog();
+      const initialProviders = loadRegistry(void 0, { persist: false }).providers;
+      const providers = await fetchPoolCatalog();
       const controller = new AbortController();
       const onSignal = () => controller.abort();
       process.once("SIGINT", onSignal);
       process.once("SIGTERM", onSignal);
-      const receipts = [...pool.receipts];
+      const changes = [];
       const disabledNow = await disabledPoolMembers(providers, pool);
       const initialView = poolView(providers, pool, disabledNow);
       const statusByKey = new Map(initialView.members.map((item) => [item.providerId + "/" + item.modelId, item]));
       const rateLimitedProviders = /* @__PURE__ */ new Set();
-      let verifiedCount = 0;
+      let passed = 0;
       let disabledCount = 0;
       let unavailableCount = 0;
       let transientCount = 0;
@@ -361,21 +393,20 @@ async function runPoolCommand(args) {
           }
           const foundProvider = providers.find((item) => item.id === member.providerId);
           const foundModel = foundProvider?.models.find((item) => item.id === member.modelId);
+          const startedAt = Date.now();
+          const revision = memberEndpointRevision(providers, member);
+          const guard = modelTestGuard(member, initialProviders);
+          const sameTest = guard.canVerify;
+          const current = () => !controller.signal.aborted && sameTest(revision) && memberUnchanged(member, pool, loadPreferences().freePool);
+          if (!current()) {
+            failed++;
+            console.log(pc.yellow("skipped ") + "  " + member.providerId + " / " + member.modelId + "  pool member changed");
+            continue;
+          }
           const result = await verifyPoolMember(member, providers, controller.signal, {
+            current,
             resolveKey: resolveLocalProviderApiKey,
-            createModel: (provider, model, apiKey) => createLanguageModel({
-              npm: model.npm,
-              modelId: model.upstreamModelId,
-              apiKey,
-              baseURL: model.apiBaseUrl,
-              providerId: provider.id,
-              authType: provider.authType,
-              oauthAccountId: provider.oauthAccountId,
-              providerData: provider.providerData,
-              headers: poolProviderHeaders(provider, model, `relay-pool-verify-${randomUUID()}`),
-              sessionId: `relay-pool-verify-${randomUUID()}`,
-              refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef)
-            }),
+            createModel: createPoolProbeModel,
             probe: (languageModel, sig) => probePoolModel(
               languageModel,
               sig,
@@ -394,13 +425,30 @@ async function runPoolCommand(args) {
               traceProbeFailure(member.providerId + "/" + member.modelId + " effort " + level)
             ) : void 0
           });
+          if (controller.signal.aborted) break;
           if (result.status === "verified") {
-            verifiedCount++;
-            const index = receipts.findIndex((receipt) => receipt.member.providerId === member.providerId && receipt.member.modelId === member.modelId);
-            if (index === -1) receipts.push(result.receipt);
-            else receipts[index] = result.receipt;
-            await clearDisabledPoolMember(member, result.receipt.endpointRevision);
-            console.log(pc.green("verified") + "  " + member.providerId + " / " + member.modelId);
+            const disabled = await disabledPoolMembers(providers, { members: [member] });
+            if (controller.signal.aborted) break;
+            if (isDeepStrictEqual(disabled.get(key), disabledNow.get(key)) && current()) {
+              const accepted = await clearDisabledPoolMember(member, result.receipt.endpointRevision, void 0, {
+                disabled: disabledNow.get(key),
+                signal: controller.signal,
+                startedAt,
+                beforeClear: () => {
+                  if (!current()) throw new Error("Pool member changed during verification");
+                }
+              });
+              if (!accepted) {
+                failed++;
+                console.log(pc.yellow("skipped ") + "  " + member.providerId + " / " + member.modelId + "  health changed or unavailable");
+                continue;
+              }
+              changes.push({ member, revision, sameTest, receipt: result.receipt });
+              console.log(pc.green("verified") + "  " + member.providerId + " / " + member.modelId);
+            } else {
+              console.log(pc.yellow("skipped ") + "  " + member.providerId + " / " + member.modelId + "  pool member changed");
+            }
+            passed++;
           } else {
             const failure = result.poolFailure;
             const rateLimited = failure?.kind === "rate-limit" || failure?.kind === "quota";
@@ -408,15 +456,14 @@ async function runPoolCommand(args) {
             if (rateLimited) rateLimitedProviders.add(member.providerId);
             let markedDisabled = false;
             let disabledNote;
-            if (failure?.kind === "disabled" || failure?.kind === "missing") {
-              const recorded = await recordTestPoolFailure(member, providers, failure);
+            if ((failure?.kind === "disabled" || failure?.kind === "missing") && current()) {
+              const recorded = await recordTestPoolFailure(member, providers, failure, void 0, current);
+              if (controller.signal.aborted) break;
               markedDisabled = recorded.disabled;
               disabledNote = recorded.note ?? failure.note;
             }
-            if (!wasReady || !isTransient) {
-              for (let i = receipts.length - 1; i >= 0; i--) {
-                if (receipts[i].member.providerId === member.providerId && receipts[i].member.modelId === member.modelId) receipts.splice(i, 1);
-              }
+            if (failure?.kind !== "canceled" && result.reason !== "pool-member-changed" && (!wasReady || !isTransient)) {
+              changes.push({ member, revision, sameTest: result.reason.startsWith("probe-") ? guard.canRecord : sameTest });
             }
             if (markedDisabled) {
               disabledCount++;
@@ -432,16 +479,16 @@ async function runPoolCommand(args) {
             }
           }
         }
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
       } finally {
         process.off("SIGINT", onSignal);
         process.off("SIGTERM", onSignal);
       }
-      const checked = validPoolReceipts(receipts);
-      if (checked.discarded > 0) {
-        console.log(pc.yellow("Discarded " + checked.discarded + " invalid or duplicate receipt(s)."));
-      }
-      savePreferences({ freePool: parseFreePool({ ...pool, receipts: checked.receipts }) });
+      const verifiedCount = saveVerificationChanges(pool, changes);
+      if (controller.signal.aborted) return 1;
       const parts = [`${verifiedCount} verified`];
+      if (passed > verifiedCount) parts.push(`${passed - verifiedCount} superseded`);
       if (transientCount > 0) parts.push(`${transientCount} temporary/rate-limited`);
       if (disabledCount > 0) parts.push(`${disabledCount} disabled`);
       if (unavailableCount > 0) parts.push(`${unavailableCount} unavailable`);
@@ -453,14 +500,15 @@ async function runPoolCommand(args) {
       console.log(pc.dim("Saved Test results stay valid until the endpoint changes. Membership was not changed."));
       return failed === pool.members.length ? 1 : 0;
     }
+    if (action === "remove" && args.length === 3) {
+      const providers = await fetchPoolCatalog().catch(() => []);
+      await removeMembers(parseFreePool(loadPreferences().freePool), [{ providerId: first, modelId: second }], providers);
+      console.log("Free pool saved.");
+      return 0;
+    }
     let next;
-    if ((action === "add" || action === "remove") && args.length === 3) {
-      const member = { providerId: first, modelId: second };
-      if (action === "remove") {
-        const providers = await fetchProviderCatalog().catch(() => []);
-        await clearPoolMemberHealth(member, providers, pool.receipts);
-      }
-      next = action === "add" ? addFreePoolMember(pool, member) : removeFreePoolMember(pool, member);
+    if (action === "add" && args.length === 3) {
+      next = addFreePoolMember(pool, { providerId: first, modelId: second });
     } else if ((action === "enable" || action === "disable") && args.length === 1) {
       next = parseFreePool({ ...pool, enabled: action === "enable" });
     } else if (action === "move" && args.length === 4 && ["up", "down"].includes(args[3])) {
@@ -485,4 +533,4 @@ export {
   runPoolCommand,
   validPoolReceipts
 };
-//# sourceMappingURL=command-Z7AL22MA.js.map
+//# sourceMappingURL=command-FBNFRTEK.js.map

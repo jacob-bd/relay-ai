@@ -1,69 +1,243 @@
 #!/usr/bin/env node
 import {
   PoolHealthStore,
+  createPoolLanguageModel,
   describePoolFailure,
   forcedFailures,
   materializeRegistry,
+  meetsContextFloor,
   poolAccountScope,
   poolEndpointScope,
   poolErrorDetail,
   poolFailure,
-  poolProviderHeaders,
   poolRouteMember,
   poolRoutingProblem,
-  providerRefreshToken,
   recordPoolActivity,
   resolveLocalProviderApiKey,
   retryPoolFailure
-} from "./chunk-KJDVNA3L.js";
-import {
-  copilotPlanTier,
-  filterCachedCopilotModels,
-  stripGoogleModelPrefix
-} from "./chunk-QXNCSBTI.js";
+} from "./chunk-VRSR7FGG.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
 import {
-  REGISTRY_SCHEMA_VERSION,
   buildCodexReasoningLevels,
-  createLanguageModel,
   currentPoolReceipt,
   deepMergeProviderOptions,
   effortProviderOptions,
-  encodeToolUseId,
-  findModelsDevModel,
   formatUpstreamError,
   generateTextStreamingIfRequired,
+  generatedParts,
   getReasoningCapabilities,
+  mergeHeaders,
+  openSdkStream,
+  parseFreePool,
+  poolMemberModel,
+  poolModelRevision,
+  readCorePreferences,
+  receiptInForce,
+  runCodexCommandSync,
+  sameMember,
+  thinkingProviderOptions
+} from "./chunk-PYGO7XZ6.js";
+import {
+  REGISTRY_SCHEMA_VERSION,
+  copilotPlanTier,
+  encodeToolUseId,
+  filterCachedCopilotModels,
+  findModelsDevModel,
   grabRoundTripSignature,
+  isProviderKind,
+  isProviderTool,
+  isToolInput,
   isValidProviderId,
-  loadPreferences,
   loadRegistry,
   localTimestamp,
-  mergeHeaders,
   modelsDevCrossVendorOutputLimit,
   parseDsmlToolCalls,
-  parseFreePool,
   parseToolArguments,
-  poolEndpointRevision,
   poolFreeStatus,
-  receiptInForce,
   resolveModelReasoningMetadata,
-  runCodexCommandSync,
+  resolveProviderOAuthProviderData,
+  sameProviderTarget,
   serializeToolResultContent,
   splitToolUseId,
   sseChunk,
   streamActivity,
-  thinkingProviderOptions
-} from "./chunk-D5VXHRU4.js";
-import {
-  isProviderKind,
-  resolveProviderOAuthProviderData
-} from "./chunk-6MKWHYFM.js";
+  streamFinishError,
+  stripGoogleModelPrefix
+} from "./chunk-SBBP2ELC.js";
 
 // src/core/pool-model.ts
 import { randomUUID as randomUUID2 } from "crypto";
+import { isDeepStrictEqual } from "util";
+
+// src/core/collect-stream.ts
+function incompleteToolFrame(frame) {
+  if (!isToolInput(frame)) return false;
+  if (frame.type === "response.incomplete" || frame.type === "response.failed") return true;
+  if (frame.type !== "response.output_item.done" || !isToolInput(frame.item)) return false;
+  const { type, status } = frame.item;
+  return (type === "function_call" || type === "custom_tool_call") && status != null && status !== "completed";
+}
+async function streamOAuth({ model, params }, attempt = new AbortController()) {
+  const abortSignal = params.abortSignal ? AbortSignal.any([attempt.signal, params.abortSignal]) : attempt.signal;
+  abortSignal.throwIfAborted();
+  const result = await model.doStream({ ...params, abortSignal, includeRawChunks: params.includeRawChunks || !!params.tools?.length });
+  const pending = /* @__PURE__ */ new Map();
+  const completed = /* @__PURE__ */ new Set();
+  const hosted = /* @__PURE__ */ new Set();
+  const held = [];
+  let malformed = false;
+  let incomplete = false;
+  const stream = result.stream.pipeThrough(new TransformStream({
+    transform(part, out) {
+      abortSignal.throwIfAborted();
+      if (part.type === "raw") {
+        incomplete ||= incompleteToolFrame(part.rawValue);
+        if (!params.includeRawChunks) return;
+      }
+      if (part.type === "tool-input-start" && !isProviderTool(hosted, part.id, part)) {
+        if (pending.has(part.id)) malformed = true;
+        pending.set(part.id, part.toolName);
+      } else if (part.type === "tool-call") {
+        const { toolCallId: id, toolName } = part;
+        const name = pending.get(id);
+        pending.delete(id);
+        if (isProviderTool(hosted, id, part)) {
+          part = { ...part, providerExecuted: true };
+        } else {
+          if (!id.trim() || !toolName.trim() || completed.has(id) || name && name !== toolName) malformed = true;
+          completed.add(id);
+          const custom = params.tools?.some((t) => t.name === toolName && t.type === "provider" && t.id === "openai.custom");
+          try {
+            const input = JSON.parse(part.input);
+            if (custom ? typeof input !== "string" : !isToolInput(input)) malformed = true;
+          } catch {
+            malformed = true;
+          }
+        }
+      }
+      if (part.type === "error" || part.type === "finish") {
+        const reason = part.type === "finish" ? part.finishReason : void 0;
+        const truncated = reason?.unified === "length" || reason?.unified === "content-filter";
+        const complete = !incomplete && (reason?.unified === "stop" || reason?.unified === "tool-calls") && (!reason.raw || ["stop", "tool_calls", "function_call"].includes(reason.raw));
+        const invalid = malformed || pending.size > 0 || completed.size > 0 && !complete;
+        for (const item of held) {
+          if (!invalid || item.type !== "tool-call" || item.providerExecuted) out.enqueue(item);
+        }
+        held.length = 0;
+        if (part.type === "error") {
+          out.enqueue(part);
+          out.terminate();
+          attempt.abort();
+          return;
+        }
+        if (invalid && !truncated) {
+          out.enqueue({ type: "error", error: new Error("Incomplete upstream tool call") });
+          part = { ...part, finishReason: { unified: "error", raw: reason?.raw } };
+        }
+        out.enqueue(part);
+      } else if (held.length || part.type === "tool-call" && !part.providerExecuted) {
+        held.push(part);
+      } else out.enqueue(part);
+    }
+  }), { signal: params.abortSignal });
+  return { ...result, stream };
+}
+async function generateFromStream(parts, upstream) {
+  const content = [];
+  const active = { text: /* @__PURE__ */ new Map(), reasoning: /* @__PURE__ */ new Map() };
+  let warnings = [];
+  const hosted = /* @__PURE__ */ new Set();
+  let response = upstream?.response;
+  let finish;
+  for await (const part of parts) {
+    switch (part.type) {
+      case "stream-start":
+        warnings = part.warnings;
+        break;
+      case "response-metadata": {
+        if (upstream) {
+          const { type: _, ...metadata } = part;
+          response = { ...response, ...metadata };
+        }
+        break;
+      }
+      case "error":
+        throw part.error instanceof Error ? part.error : new Error("Upstream stream failed", { cause: part.error });
+      case "text-start":
+      case "text-delta":
+      case "text-end":
+      case "reasoning-start":
+      case "reasoning-delta":
+      case "reasoning-end": {
+        const type = part.type.startsWith("text-") ? "text" : "reasoning";
+        const ending = part.type === "text-end" || part.type === "reasoning-end";
+        const existing = active[type].get(part.id);
+        if (!existing && ending && !part.providerMetadata) break;
+        const block = existing ?? { type, text: "" };
+        if (!existing) {
+          content.push(block);
+          active[type].set(part.id, block);
+        }
+        if ("delta" in part) block.text += part.delta ?? "";
+        if (part.providerMetadata) block.providerMetadata = part.providerMetadata;
+        if (ending) active[type].delete(part.id);
+        break;
+      }
+      case "tool-result":
+        if (!part.preliminary) content.push(part);
+        break;
+      case "tool-input-start":
+        if (part.providerExecuted) hosted.add(part.id);
+        break;
+      case "tool-call":
+        content.push(hosted.has(part.toolCallId) ? { ...part, providerExecuted: true } : part);
+        break;
+      case "tool-approval-request":
+      case "custom":
+      case "file":
+      case "reasoning-file":
+      case "source":
+        content.push(part);
+        break;
+      case "finish":
+        finish = part;
+        break;
+      default:
+        break;
+    }
+  }
+  if (!finish) throw new Error("Upstream stream ended without a finish");
+  const { finishReason, usage, providerMetadata } = finish;
+  const error = streamFinishError(finishReason.unified, finishReason.raw);
+  if (error) throw new Error(error);
+  return {
+    content,
+    finishReason,
+    usage,
+    warnings,
+    ...upstream?.request ? { request: upstream.request } : {},
+    ...response ? { response } : {},
+    ...providerMetadata ? { providerMetadata } : {}
+  };
+}
+async function generateViaStream({ model, params }) {
+  const controller = new AbortController();
+  let upstream;
+  try {
+    upstream = await streamOAuth({ model, params }, controller);
+    const result = await generateFromStream(upstream.stream.values({ preventCancel: true }), upstream);
+    params.abortSignal?.throwIfAborted();
+    return result;
+  } catch (error) {
+    controller.abort();
+    void upstream?.stream.cancel().catch(() => {
+    });
+    params.abortSignal?.throwIfAborted();
+    throw error;
+  }
+}
 
 // src/pool/attempt.ts
 var MAX_POOL_ATTEMPTS = 8;
@@ -95,19 +269,19 @@ var PoolCoordinatorError = class extends Error {
 function meaningful(part) {
   return ["text-delta", "reasoning-delta"].includes(part.type) && Boolean(part.text) || part.type === "tool-input-delta" && Boolean(part.delta) || part.type === "tool-input-start" || part.type === "tool-call";
 }
-async function bounded(work, ms, signal, code, budget = false) {
+async function bounded(start, ms, signal, code, budget = false) {
   signal.throwIfAborted();
   if (ms <= 0) throw new PoolCoordinatorError(code, budget);
   let timer;
   let onAbort = () => {
   };
-  const interrupted = new Promise((_, reject) => {
-    onAbort = () => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    timer = setTimeout(() => reject(new PoolCoordinatorError(code, budget)), Math.max(0, ms));
-  });
   try {
-    return await Promise.race([work, interrupted]);
+    return await new Promise((resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      timer = setTimeout(() => reject(new PoolCoordinatorError(code, budget)), ms);
+      start().then(resolve, reject);
+    });
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);
@@ -128,22 +302,31 @@ async function* runPoolAttempts(routes, signal, limits, retryable, onAttempt = (
     if (opened >= limits.attempts) break;
     signal.throwIfAborted();
     if (Date.now() >= deadline) throw new PoolAttemptError("total-deadline", committed);
+    const controller = new AbortController();
+    const attemptSignal = AbortSignal.any([signal, controller.signal]);
     if (route.admit) {
       let reason;
+      let timedOut = false;
       try {
-        reason = await route.admit(signal);
+        reason = await bounded(() => route.admit(attemptSignal), deadline - Date.now(), attemptSignal, "total-deadline", true);
       } catch (error) {
         if (signal.aborted) throw signal.reason ?? error;
-        reason = "could not be prepared: " + (error instanceof Error ? error.message : String(error));
+        if (error instanceof PoolCoordinatorError) timedOut = true;
+        else reason = "could not be prepared: " + (error instanceof Error ? error.message : String(error));
+      }
+      signal.throwIfAborted();
+      if (timedOut || Date.now() >= deadline) {
+        const error = new PoolAttemptError("total-deadline", committed);
+        controller.abort(error);
+        throw error;
       }
       if (reason) {
+        controller.abort();
         onSkip(route.id, reason);
         continue;
       }
     }
     opened += 1;
-    const controller = new AbortController();
-    const attemptSignal = AbortSignal.any([signal, controller.signal]);
     const attemptStart = Date.now();
     const firstDeadline = Math.min(deadline, attemptStart + limits.firstContentMs);
     const firstBudget = deadline < attemptStart + limits.firstContentMs;
@@ -156,13 +339,13 @@ async function* runPoolAttempts(routes, signal, limits, retryable, onAttempt = (
     let terminalThrown = false;
     onAttempt(route.id);
     try {
-      const stream = await bounded(route.open(attemptSignal), firstDeadline - Date.now(), attemptSignal, "first-content-timeout", firstBudget);
+      const stream = await bounded(() => route.open(attemptSignal), firstDeadline - Date.now(), attemptSignal, "first-content-timeout", firstBudget);
       iterator = stream[Symbol.asyncIterator]();
       while (true) {
         const now = Date.now();
         const remaining = (committed ? Math.min(deadline, now + limits.idleMs) : firstDeadline) - now;
         const budget = committed ? deadline < now + limits.idleMs : firstBudget;
-        const next = await bounded(iterator.next(), remaining, attemptSignal, committed ? "idle-or-total-timeout" : "first-content-timeout", budget);
+        const next = await bounded(() => iterator.next(), remaining, attemptSignal, committed ? "idle-or-total-timeout" : "first-content-timeout", budget);
         signal.throwIfAborted();
         if (next.done) throw new PoolCoordinatorError("missing-valid-finish");
         const part = next.value;
@@ -222,7 +405,7 @@ async function* runPoolAttempts(routes, signal, limits, retryable, onAttempt = (
       controller.abort();
       if (iterator?.return) {
         try {
-          await bounded(iterator.return(), limits.cleanupMs, new AbortController().signal, "cleanup-timeout");
+          await bounded(iterator.return.bind(iterator), limits.cleanupMs, new AbortController().signal, "cleanup-timeout");
         } catch {
           if (!completed && !consumerThrew && !terminalThrown && !signal.aborted) {
             throw new PoolAttemptError("cleanup-failed", committed, lastError);
@@ -417,7 +600,7 @@ function parseImageTooLarge(message) {
 
 // src/codex-responses-adapter.ts
 import { createHash as createHash2 } from "crypto";
-import { streamText, tool, jsonSchema } from "ai";
+import { tool, jsonSchema } from "ai";
 function createCodexToolContext() {
   return { namespaceByFlatName: /* @__PURE__ */ new Map(), customToolNames: /* @__PURE__ */ new Set() };
 }
@@ -613,7 +796,7 @@ function makeReasoningOutputItem(id, text) {
     summary: text.trim() ? [{ type: "summary_text", text }] : []
   };
 }
-function translateResponsesInput(input, instructions, npm, toolContext = createCodexToolContext()) {
+function translateResponsesInput(input, instructions, npm, toolContext = createCodexToolContext(), itemSignatures) {
   if (typeof input === "string") {
     return {
       instructions: instructions?.trim() || void 0,
@@ -622,7 +805,14 @@ function translateResponsesInput(input, instructions, npm, toolContext = createC
     };
   }
   const { system, remaining } = extractDeveloperAndInstructions(input, instructions);
-  const toolNames = annotateToolNamesFromCalls(remaining);
+  const callIdentity = (item) => {
+    const id = splitToolUseId(item.call_id, itemSignatures ? null : void 0);
+    if (itemSignatures) id.thoughtSignature = itemSignatures.get(item);
+    return id;
+  };
+  const toolNames = /* @__PURE__ */ new Map();
+  let fallbackNames;
+  const resultName = (id) => toolNames.get(id) ?? (fallbackNames ??= annotateToolNamesFromCalls(remaining)).get(id) ?? "unknown";
   const messages = [];
   const deferredTools = [];
   let pendingReasoning = "";
@@ -647,7 +837,9 @@ function translateResponsesInput(input, instructions, npm, toolContext = createC
       continue;
     }
     if (item.type === "function_call") {
-      const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      const { rawId, thoughtSignature } = callIdentity(item);
+      const toolName = item.namespace ? flatNamespaceName(item.namespace, item.name) : item.name;
+      toolNames.set(rawId, toolName);
       const parts = [];
       if (pendingReasoning.trim()) {
         parts.push({ type: "reasoning", text: pendingReasoning });
@@ -656,7 +848,7 @@ function translateResponsesInput(input, instructions, npm, toolContext = createC
       const toolPart = {
         type: "tool-call",
         toolCallId: rawId,
-        toolName: item.namespace ? flatNamespaceName(item.namespace, item.name) : item.name,
+        toolName,
         input: parseToolArguments(item.arguments)
       };
       if (thoughtSignature && npm === "@ai-sdk/google") {
@@ -674,10 +866,11 @@ ${content}` }] });
       }
     } else if (item.type === "function_call_output") {
       const { rawId } = splitToolUseId(item.call_id);
-      const toolName = toolNames.get(rawId) ?? "unknown";
+      const toolName = resultName(rawId);
       closeCall(rawId, pushToolResult(messages, rawId, toolName, item.output));
     } else if (item.type === "tool_search_call") {
-      const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      const { rawId, thoughtSignature } = callIdentity(item);
+      toolNames.set(rawId, TOOL_SEARCH_NAME);
       const parts = [];
       if (pendingReasoning.trim()) {
         parts.push({ type: "reasoning", text: pendingReasoning });
@@ -711,7 +904,8 @@ ${content}` }] });
       });
       closeCall(rawId);
     } else if (item.type === "custom_tool_call") {
-      const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      const { rawId, thoughtSignature } = callIdentity(item);
+      toolNames.set(rawId, item.name);
       const parts = [];
       if (pendingReasoning.trim()) {
         parts.push({ type: "reasoning", text: pendingReasoning });
@@ -728,7 +922,7 @@ ${content}` }] });
       openCalls.add(rawId);
     } else if (item.type === "custom_tool_call_output") {
       const { rawId } = splitToolUseId(item.call_id);
-      closeCall(rawId, pushToolResult(messages, rawId, toolNames.get(rawId) ?? "unknown", item.output));
+      closeCall(rawId, pushToolResult(messages, rawId, resultName(rawId), item.output));
     } else if (item.type === "agent_message") {
       const text = messageText(item.content);
       if (text.trim()) {
@@ -822,19 +1016,28 @@ function translateResponsesRequest(body, npm, metadata, options = {}) {
     effectiveTools = lifted.tools;
   }
   ingestToolDefs(effectiveTools, toolContext);
-  const { instructions: system, messages, deferredTools } = translateResponsesInput(effectiveInput, body.instructions, npm, toolContext);
+  const { instructions: system, messages, deferredTools } = translateResponsesInput(
+    effectiveInput,
+    body.instructions,
+    npm,
+    toolContext,
+    options.itemSignatures
+  );
   const effort = body.reasoning?.effort;
   const providerOptions = deepMergeProviderOptions(
     thinkingProviderOptions(npm),
     effortProviderOptions(npm, effort, metadata?.upstreamModelId ?? body.model, metadata)
   );
   const tools = translateResponsesTools([...effectiveTools, ...deferredTools], { ...options, npm });
+  const choice = translateResponsesToolChoice(body.tool_choice);
+  if (choice === "none") toolContext.toolsDisabled = true;
+  toolContext.allowsDsml = (name) => !!tools && Object.hasOwn(tools, name) && choice !== "none" && (typeof choice !== "object" || choice.toolName === name);
   const bridgedGemini = npm === "@ai-sdk/anthropic" && metadata?.providerId !== void 0 && isProviderKind(metadata.providerId, "antigravity") && /(?:^|__)gemini-/.test(metadata.upstreamModelId ?? body.model);
   return {
     instructions: system,
     messages,
     tools,
-    ...options.forwardToolChoice ? { toolChoice: translateResponsesToolChoice(body.tool_choice) } : {},
+    ...options.forwardToolChoice ? { toolChoice: choice } : {},
     toolContext,
     maxOutputTokens: omitsMaxOutputTokens(metadata) ? void 0 : body.max_output_tokens ?? (bridgedGemini ? 65536 : void 0),
     temperature: body.temperature,
@@ -856,6 +1059,10 @@ function newResponseId() {
 }
 function newItemId(prefix) {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+function emptyMessage(hadTool) {
+  const text = hadTool ? "" : "(conversation context was too large to summarize)";
+  return { id: newItemId("msg"), type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text }] };
 }
 function functionCallItemId(upstreamId) {
   return upstreamId.startsWith("fc_") ? upstreamId : newItemId("fc");
@@ -881,6 +1088,19 @@ function usageFromPart(part) {
     total_tokens: input + output,
     ...cached > 0 ? { input_tokens_details: { cached_tokens: cached } } : {}
   };
+}
+function codexToolArguments(kind, input) {
+  if (isToolInput(input)) return JSON.stringify(input);
+  if (kind.kind === "custom" || kind.kind === "tool_search") return "{}";
+  return typeof input === "string" ? input : JSON.stringify(input);
+}
+function hasCompleteInput(tool2) {
+  if (tool2.complete) return true;
+  try {
+    return isToolInput(JSON.parse(tool2.args));
+  } catch {
+    return false;
+  }
 }
 var CODEX_SUBAGENT_TOOL_NAMES = /* @__PURE__ */ new Set(["spawn_agent", "multi_agent_v1__spawn_agent"]);
 function isCodexSubagentToolName(toolName) {
@@ -921,20 +1141,21 @@ function toolItemId(kind, upstreamId) {
       return functionCallItemId(upstreamId);
   }
 }
-function buildFinalToolItem(kind, flatName, callId, itemId, argsStr) {
-  argsStr = normalizeCodexSubagentArguments(flatName, argsStr);
+function buildToolItem(kind, flatName, callId, itemId, completedArgs) {
+  const status = completedArgs === void 0 ? "in_progress" : "completed";
+  const argsStr = completedArgs === void 0 ? "" : normalizeCodexSubagentArguments(flatName, completedArgs);
   switch (kind.kind) {
     case "namespace":
-      return { type: "function_call", id: itemId, call_id: callId, namespace: kind.namespace, name: kind.name, arguments: argsStr, status: "completed" };
+      return { type: "function_call", id: itemId, call_id: callId, namespace: kind.namespace, name: kind.name, arguments: argsStr, status };
     case "tool_search": {
       const args = parseToolArguments(argsStr);
       if (typeof args.limit === "string" && /^-?\d+$/.test(args.limit)) args.limit = Number(args.limit);
-      return { type: "tool_search_call", id: itemId, call_id: callId, execution: "client", arguments: args, status: "completed" };
+      return { type: "tool_search_call", id: itemId, call_id: callId, execution: "client", arguments: args, status };
     }
     case "custom":
-      return { type: "custom_tool_call", id: itemId, call_id: callId, name: flatName, input: customToolInputFromArgs(flatName, parseToolArguments(argsStr)), status: "completed" };
+      return { type: "custom_tool_call", id: itemId, call_id: callId, name: flatName, input: completedArgs === void 0 ? "" : customToolInputFromArgs(flatName, parseToolArguments(argsStr)), status };
     default:
-      return { type: "function_call", id: itemId, call_id: callId, name: flatName, arguments: argsStr, status: "completed" };
+      return { type: "function_call", id: itemId, call_id: callId, name: flatName, arguments: argsStr, status };
   }
 }
 function incompleteReasonForFinish(finishReason) {
@@ -980,8 +1201,10 @@ async function writeResponsesStream(fullStream, modelId, write, onDone, onProgre
   let textItemId = null;
   let textOutputIndex = 0;
   let textFull = "";
+  let finished = false;
   const toolStates = [];
   const toolStatesById = /* @__PURE__ */ new Map();
+  const hosted = /* @__PURE__ */ new Set();
   let currentToolState = null;
   const streamStartedAt = Date.now();
   let lastProgressAt = streamStartedAt;
@@ -990,8 +1213,8 @@ async function writeResponsesStream(fullStream, modelId, write, onDone, onProgre
   let reasoningText = "";
   let reasoningBlockText = "";
   let reasoningOutputIndex = 0;
-  const reasoningItems = [];
   const outputItems = [];
+  let invalidTool = false;
   let reasoningRepeat = INITIAL_REPEAT_TRACKER;
   let textRepeat = INITIAL_REPEAT_TRACKER;
   let loopDetected;
@@ -1036,7 +1259,7 @@ async function writeResponsesStream(fullStream, modelId, write, onDone, onProgre
       output_index: reasoningOutputIndex,
       item
     });
-    reasoningItems.push(item);
+    outputItems[reasoningOutputIndex] = item;
     reasoningItemId = null;
     reasoningBlockText = "";
   };
@@ -1060,6 +1283,43 @@ async function writeResponsesStream(fullStream, modelId, write, onDone, onProgre
     }
     return textItemId;
   };
+  let prefix = "";
+  let markupAt = -1;
+  const emitText = (delta) => {
+    ensureTextItem();
+    emit("response.output_text.delta", {
+      type: "response.output_text.delta",
+      item_id: textItemId,
+      output_index: textOutputIndex,
+      content_index: 0,
+      delta
+    });
+  };
+  const appendText = (delta) => {
+    textFull += delta;
+    if (options?.disableDsml || options?.toolContext?.toolsDisabled) return emitText(delta);
+    if (markupAt !== -1) return;
+    if (!delta.trim()) {
+      prefix += delta;
+      return;
+    }
+    const chunk = prefix + delta;
+    prefix = "";
+    for (let i = chunk.indexOf("<"); i >= 0; i = chunk.indexOf("<", i + 1)) {
+      const head = chunk.slice(i, i + 64).replace(/[|｜\s]/g, "").toLowerCase();
+      const marker = "<dsmltool_calls>";
+      const recognized = head.startsWith(marker);
+      if (!recognized && (chunk.length - i >= 64 || !marker.startsWith(head))) continue;
+      const prose2 = chunk.slice(0, i).trimEnd();
+      if (prose2) emitText(prose2);
+      if (recognized) markupAt = textFull.length - chunk.length + prose2.length;
+      else prefix = chunk.slice(prose2.length);
+      return;
+    }
+    const prose = chunk.trimEnd();
+    if (prose) emitText(prose);
+    prefix = chunk.slice(prose.length);
+  };
   const rememberToolState = (state) => {
     toolStates.push(state);
     toolStatesById.set(state.itemId, state);
@@ -1068,48 +1328,78 @@ async function writeResponsesStream(fullStream, modelId, write, onDone, onProgre
     return state;
   };
   const createToolState = (rawId, name, signature) => {
+    if (!name?.trim()) invalidTool = true;
     const kind = resolveOutputKind(name ?? "", options?.toolContext);
-    const upstreamId = rawId ?? newItemId("call");
-    const itemId = toolItemId(kind, upstreamId);
-    const state = rememberToolState({
+    const itemId = toolItemId(kind, rawId);
+    return rememberToolState({
       itemId,
-      callId: encodeToolUseId(upstreamId, signature, false),
+      callId: rawId,
+      signature,
       name: name ?? "unknown",
-      outputIndex: outputIndex++,
       args: "",
       kind
     });
-    emit("response.output_item.added", {
-      type: "response.output_item.added",
-      output_index: state.outputIndex,
-      item: {
-        type: "function_call",
-        id: state.itemId,
-        call_id: state.callId,
-        name: state.name,
-        arguments: "",
-        status: "in_progress"
-      }
-    });
-    return state;
   };
   const findToolState = (part) => {
     const key = part.id ?? part.toolCallId;
-    if (key) return toolStatesById.get(key) ?? currentToolState;
+    if (key) return toolStatesById.get(key) ?? null;
     return currentToolState;
   };
-  const appendToolArgs = (state, delta) => {
-    if (!delta) return;
-    state.args += delta;
-    emit("response.function_call_arguments.delta", {
-      type: "response.function_call_arguments.delta",
-      item_id: state.itemId,
+  const publishTool = (state) => {
+    if (state.outputIndex !== void 0) return state.outputIndex;
+    state.outputIndex = outputIndex++;
+    emit("response.output_item.added", {
+      type: "response.output_item.added",
       output_index: state.outputIndex,
-      delta
+      item: buildToolItem(state.kind, state.name, state.callId, state.itemId)
+    });
+    if (state.kind.kind !== "custom" && state.kind.kind !== "tool_search") {
+      emit("response.function_call_arguments.delta", {
+        type: "response.function_call_arguments.delta",
+        item_id: state.itemId,
+        output_index: state.outputIndex,
+        delta: state.args
+      });
+    }
+    return state.outputIndex;
+  };
+  const fail = (error) => {
+    const msg = formatUpstreamError(error);
+    const overflow = parseContextOverflow(msg);
+    const is429 = msg.includes("429") || error && typeof error === "object" && (error.statusCode === 429 || error.lastError?.statusCode === 429);
+    process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}
+`);
+    onDone?.({
+      reasoningChars: reasoningText.length,
+      reasoningPreview: reasoningText.slice(0, 200),
+      textChars: textFull.length,
+      toolCallCount: toolStates.length,
+      toolNames: toolStates.map((t) => t.name),
+      loopDetected,
+      errorMessage: msg,
+      errorStatus: error?.statusCode,
+      ...overflow ? { contextOverflow: overflow } : {}
+    });
+    emit("response.failed", {
+      type: "response.failed",
+      response: {
+        id: responseId,
+        object: "response",
+        model: modelId,
+        created_at: createdAt,
+        status: "failed",
+        output: [],
+        error: overflowError(msg) ?? { message: msg, type: is429 ? "rate_limit_error" : "api_error", ...is429 ? { code: "429" } : {} }
+      }
     });
   };
+  let suppressedTool = false;
   for await (const part of fullStream) {
     recentPartCounts.set(part.type, (recentPartCounts.get(part.type) ?? 0) + 1);
+    if (options?.toolContext?.toolsDisabled && part.type.startsWith("tool-")) {
+      suppressedTool = true;
+      continue;
+    }
     switch (part.type) {
       case "reasoning-start":
         closeReasoningBlock();
@@ -1134,54 +1424,92 @@ async function writeResponsesStream(fullStream, modelId, write, onDone, onProgre
       case "reasoning-end":
         closeReasoningBlock();
         break;
-      case "text-start":
-        textFull = "";
-        ensureTextItem();
-        break;
       case "text-delta":
-        ensureTextItem();
-        textFull += part.text ?? "";
-        emit("response.output_text.delta", {
-          type: "response.output_text.delta",
-          item_id: textItemId,
-          output_index: textOutputIndex,
-          content_index: 0,
-          delta: part.text ?? ""
-        });
+        appendText(part.text ?? "");
         break;
       case "tool-input-start": {
         const sig = grabRoundTripSignature(part);
-        createToolState(part.id ?? part.toolCallId, part.toolName, sig);
+        const id = part.id ?? part.toolCallId;
+        if (isProviderTool(hosted, id ?? "", part)) {
+          currentToolState = null;
+          break;
+        }
+        if (!id?.trim()) {
+          invalidTool = true;
+          break;
+        }
+        const existing = toolStatesById.get(id);
+        if (existing) {
+          if (part.toolName && part.toolName !== existing.name) invalidTool = true;
+          existing.signature ??= sig;
+          currentToolState = existing;
+        } else {
+          createToolState(id, part.toolName, sig);
+        }
         break;
       }
       case "tool-input-delta": {
         const state = findToolState(part);
-        if (state) appendToolArgs(state, part.delta ?? part.text ?? "");
+        if (state && !state.ended) state.args += part.delta ?? part.text ?? "";
+        break;
+      }
+      case "tool-input-end": {
+        const state = findToolState(part);
+        if (state) state.ended = true;
         break;
       }
       case "tool-call": {
         const sig = grabRoundTripSignature(part);
         const key = part.toolCallId ?? part.id;
-        const state = (key ? toolStatesById.get(key) : void 0) ?? createToolState(key, part.toolName, sig);
-        if (!state.args) {
-          appendToolArgs(state, JSON.stringify(part.input ?? {}));
+        if (isProviderTool(hosted, key ?? "", part)) {
+          const pending = key && toolStatesById.get(key);
+          if (pending) {
+            if (pending.complete) invalidTool = true;
+            toolStates.splice(toolStates.indexOf(pending), 1);
+            toolStatesById.delete(pending.itemId);
+            toolStatesById.delete(pending.callId);
+            if (currentToolState === pending) currentToolState = null;
+          }
+          break;
         }
+        if (!key?.trim()) {
+          invalidTool = true;
+          break;
+        }
+        const state = toolStatesById.get(key) ?? createToolState(key, part.toolName, sig);
+        state.ended = true;
+        state.signature ??= sig;
+        if (part.input == null || part.toolName && state.name !== part.toolName) {
+          invalidTool = true;
+          break;
+        }
+        const args = codexToolArguments(state.kind, part.input);
+        if (state.complete && args !== state.args) invalidTool = true;
+        state.args = args;
+        state.complete = true;
+        publishTool(state);
         break;
       }
       case "finish-step":
         if (part.finishReason) finishReason = part.finishReason;
         break;
-      case "finish":
+      case "finish": {
+        const failure = streamFinishError(part.finishReason, part.rawFinishReason);
+        if (failure) return fail(new Error(failure));
+        finished = true;
         if (part.finishReason) finishReason = part.finishReason;
         if (part.totalUsage) {
           usage = usageFromPart(part);
           relayUsage = relayUsageFrom(part.totalUsage);
         }
         break;
+      }
       case "abort": {
         const msg = `stream aborted: ${part.reason ?? "no data received from provider"}`;
-        process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}
+        if (!options?.clientSignal?.aborted) {
+          process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}
 `);
+        }
         onDone?.({
           reasoningChars: reasoningText.length,
           reasoningPreview: reasoningText.slice(0, 200),
@@ -1205,37 +1533,8 @@ async function writeResponsesStream(fullStream, modelId, write, onDone, onProgre
         });
         return;
       }
-      case "error": {
-        const msg = formatUpstreamError(part.error);
-        const overflow = parseContextOverflow(msg);
-        const is429 = msg.includes("429") || part.error && typeof part.error === "object" && (part.error.statusCode === 429 || part.error.lastError?.statusCode === 429);
-        process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}
-`);
-        onDone?.({
-          reasoningChars: reasoningText.length,
-          reasoningPreview: reasoningText.slice(0, 200),
-          textChars: textFull.length,
-          toolCallCount: toolStates.length,
-          toolNames: toolStates.map((t) => t.name),
-          loopDetected,
-          errorMessage: msg,
-          errorStatus: part.error?.statusCode,
-          ...overflow ? { contextOverflow: overflow } : {}
-        });
-        emit("response.failed", {
-          type: "response.failed",
-          response: {
-            id: responseId,
-            object: "response",
-            model: modelId,
-            created_at: createdAt,
-            status: "failed",
-            output: [],
-            error: overflowError(msg) ?? { message: msg, type: is429 ? "rate_limit_error" : "api_error", ...is429 ? { code: "429" } : {} }
-          }
-        });
-        return;
-      }
+      case "error":
+        return fail(part.error);
       default:
         break;
     }
@@ -1263,118 +1562,88 @@ async function writeResponsesStream(fullStream, modelId, write, onDone, onProgre
       }
     }
   }
+  if (!finished && !loopDetected) return fail(new Error("Upstream stream ended without a finish event"));
   const incompleteReason = incompleteReasonForFinish(finishReason);
+  const commitTools = !loopDetected && !incompleteReason;
+  let dsml = commitTools && !toolStates.length && !hosted.size && !options?.disableDsml && markupAt !== -1 ? parseDsmlToolCalls(textFull) : null;
+  if (dsml?.calls.some((call) => options?.toolContext?.allowsDsml?.(call.name) === false)) dsml = null;
+  if (!dsml && markupAt !== -1) emitText(textFull.slice(markupAt));
+  else if (prefix) emitText(prefix);
   if (loopDetected) {
-    ensureTextItem();
     textFull += LOOP_NOTICE;
-    emit("response.output_text.delta", {
-      type: "response.output_text.delta",
-      item_id: textItemId,
-      output_index: textOutputIndex,
-      content_index: 0,
-      delta: LOOP_NOTICE
-    });
+    emitText(LOOP_NOTICE);
   }
-  const dsml = loopDetected || incompleteReason ? null : parseDsmlToolCalls(textFull);
-  if (dsml) {
-    if (dsml.leadingText && textItemId) {
-      emit("response.output_text.done", {
-        type: "response.output_text.done",
-        item_id: textItemId,
-        output_index: textOutputIndex,
-        content_index: 0,
-        text: dsml.leadingText
-      });
-      emit("response.content_part.done", {
-        type: "response.content_part.done",
-        item_id: textItemId,
-        output_index: textOutputIndex,
-        content_index: 0,
-        part: { type: "output_text", text: dsml.leadingText }
-      });
-      const textItem = {
-        id: textItemId,
-        type: "message",
-        role: "assistant",
-        status: "completed",
-        content: [{ type: "output_text", text: dsml.leadingText }]
-      };
-      emit("response.output_item.done", {
-        type: "response.output_item.done",
-        output_index: textOutputIndex,
-        item: textItem
-      });
-      outputItems.push(textItem);
-    }
-    for (const call of dsml.calls) {
-      const itemId = newItemId("fc");
-      const callId = encodeToolUseId(itemId, void 0, false);
-      const idx = outputIndex++;
-      const args = JSON.stringify(call.args);
-      emit("response.output_item.added", {
-        type: "response.output_item.added",
-        output_index: idx,
-        item: { type: "function_call", id: itemId, call_id: callId, name: call.name, arguments: "", status: "in_progress" }
-      });
-      emit("response.function_call_arguments.done", {
-        type: "response.function_call_arguments.done",
-        item_id: itemId,
-        output_index: idx,
-        arguments: args
-      });
-      const fcItem = { type: "function_call", id: itemId, call_id: callId, name: call.name, arguments: args, status: "completed" };
-      emit("response.output_item.done", { type: "response.output_item.done", output_index: idx, item: fcItem });
-      outputItems.push(fcItem);
-    }
-  } else if (textItemId) {
+  if (commitTools && (invalidTool || !toolStates.every(hasCompleteInput))) {
+    return fail(new Error("Invalid or incomplete tool call"));
+  }
+  const finalText = dsml ? textFull.slice(0, markupAt) : textFull;
+  if (textItemId && (!dsml || finalText)) {
     emit("response.output_text.done", {
       type: "response.output_text.done",
       item_id: textItemId,
       output_index: textOutputIndex,
       content_index: 0,
-      text: textFull
+      text: finalText
     });
     emit("response.content_part.done", {
       type: "response.content_part.done",
       item_id: textItemId,
       output_index: textOutputIndex,
       content_index: 0,
-      part: { type: "output_text", text: textFull }
+      part: { type: "output_text", text: finalText }
     });
     const textItem = {
       id: textItemId,
       type: "message",
       role: "assistant",
       status: incompleteReason ? "incomplete" : "completed",
-      content: [{ type: "output_text", text: textFull }]
+      content: [{ type: "output_text", text: finalText }]
     };
     emit("response.output_item.done", {
       type: "response.output_item.done",
       output_index: textOutputIndex,
       item: textItem
     });
-    outputItems.push(textItem);
+    outputItems[textOutputIndex] = textItem;
   }
   closeReasoningBlock();
-  outputItems.unshift(...reasoningItems);
-  for (const tool2 of incompleteReason ? [] : toolStates) {
-    const normalizedArgs = normalizeCodexSubagentArguments(tool2.name, tool2.args);
-    emit("response.function_call_arguments.done", {
-      type: "response.function_call_arguments.done",
-      item_id: tool2.itemId,
-      output_index: tool2.outputIndex,
-      arguments: normalizedArgs
-    });
-    const fcItem = buildFinalToolItem(tool2.kind, tool2.name, tool2.callId, tool2.itemId, normalizedArgs);
+  for (const call of dsml?.calls ?? []) {
+    const tool2 = createToolState(newItemId("fc"), call.name, void 0);
+    tool2.args = JSON.stringify(call.args);
+  }
+  for (const tool2 of commitTools ? toolStates : []) {
+    const id = tool2.callId;
+    if (!options?.outputSignatures) encodeToolUseId(id, tool2.signature, false);
+    else if (tool2.signature) options.outputSignatures.set(id, tool2.signature);
+    const fcItem = buildToolItem(tool2.kind, tool2.name, id, tool2.itemId, tool2.args);
+    const index = { item_id: tool2.itemId, output_index: publishTool(tool2) };
+    if (tool2.kind.kind === "custom") {
+      emit("response.custom_tool_call_input.delta", {
+        type: "response.custom_tool_call_input.delta",
+        ...index,
+        delta: fcItem.input
+      });
+      emit("response.custom_tool_call_input.done", {
+        type: "response.custom_tool_call_input.done",
+        ...index,
+        input: fcItem.input
+      });
+    } else if (tool2.kind.kind !== "tool_search") {
+      emit("response.function_call_arguments.done", {
+        type: "response.function_call_arguments.done",
+        ...index,
+        arguments: fcItem.arguments
+      });
+    }
     emit("response.output_item.done", {
       type: "response.output_item.done",
-      output_index: tool2.outputIndex,
+      output_index: index.output_index,
       item: fcItem
     });
-    outputItems.push(fcItem);
+    outputItems[index.output_index] = fcItem;
   }
   if (outputItems.length === 0 && !incompleteReason) {
-    outputItems.push({ id: newItemId("msg"), type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "(conversation context was too large to summarize)" }] });
+    outputItems.push(emptyMessage(suppressedTool || hosted.size > 0));
   }
   onDone?.({
     reasoningChars: reasoningText.length,
@@ -1398,20 +1667,22 @@ async function writeResponsesStream(fullStream, modelId, write, onDone, onProgre
       created_at: createdAt,
       status: incompleteReason ? "incomplete" : "completed",
       ...incompleteReason ? { incomplete_details: { reason: incompleteReason } } : {},
-      output: outputItems,
+      output: outputItems.filter(Boolean),
       usage
     }
   });
 }
 var STREAM_IDLE_TIMEOUT_MS = 12e4;
+var STREAM_PROGRESS_TIMEOUT_MS = 6e5;
+function configuredTimeout(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
 async function streamResponsesResponse(model, params, modelId, write, onDone, onProgress, options) {
-  const configuredTimeout = (name, fallback) => {
-    const value = Number(process.env[name]);
-    return Number.isFinite(value) && value > 0 ? value : fallback;
-  };
   const idleTimeoutMs = options?.idleTimeoutMs ?? configuredTimeout("RELAY_AI_STREAM_IDLE_TIMEOUT_MS", STREAM_IDLE_TIMEOUT_MS);
-  const progressTimeoutMs = options?.progressTimeoutMs ?? configuredTimeout("RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS", 6e5);
+  const progressTimeoutMs = options?.progressTimeoutMs ?? configuredTimeout("RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS", STREAM_PROGRESS_TIMEOUT_MS);
   const abort = new AbortController();
+  const signal = params.abortSignal ? AbortSignal.any([params.abortSignal, abort.signal]) : abort.signal;
   let idleTimer = setTimeout(
     () => abort.abort(new Error(`no data received from provider for ${Math.round(idleTimeoutMs / 1e3)}s`)),
     idleTimeoutMs
@@ -1431,38 +1702,27 @@ async function streamResponsesResponse(model, params, modelId, write, onDone, on
   return streamActivity.run(resetLiveness, async () => {
     try {
       const { toolContext, ...sdkParams } = params;
-      const result = streamText({ model, ...sdkParams, maxRetries: 0, abortSignal: abort.signal, onError: () => {
-      } });
-      Promise.resolve(result.text).catch(() => {
-      });
-      Promise.resolve(result.toolCalls).catch(() => {
-      });
-      Promise.resolve(result.toolResults).catch(() => {
-      });
-      Promise.resolve(result.finishReason).catch(() => {
-      });
-      Promise.resolve(result.usage).catch(() => {
-      });
-      Promise.resolve(result.response).catch(() => {
-      });
+      const { stream } = openSdkStream({ model, ...sdkParams, maxRetries: 0, abortSignal: signal });
       const watchedStream = (async function* () {
         try {
-          for await (const part of result.stream) {
+          for await (const part of stream) {
             resetLiveness();
             if (["text-delta", "reasoning-delta"].includes(part.type) && Boolean(part.text) || part.type === "tool-input-delta" && Boolean(part.delta) || ["tool-call", "finish", "finish-step"].includes(part.type)) resetProgress();
             yield part;
           }
         } catch (error) {
-          if (!abort.signal.aborted) throw error;
-          yield { type: "abort", reason: String(abort.signal.reason) };
+          if (!signal.aborted) throw error;
+          yield { type: "abort", reason: String(signal.reason) };
         } finally {
           clearTimeout(idleTimer);
           clearTimeout(progressTimer);
         }
       })();
       await writeResponsesStream(watchedStream, modelId, write, onDone, onProgress, {
+        clientSignal: params.abortSignal,
         onForceStop: (reason) => abort.abort(new Error(reason)),
-        toolContext,
+        toolContext: sdkParams.toolChoice === "none" ? { ...toolContext ?? createCodexToolContext(), toolsDisabled: true } : toolContext,
+        disableDsml: !sdkParams.tools || sdkParams.toolChoice === "none",
         logLabel: options?.logLabel,
         responseId: options?.responseId,
         skipCreated: options?.skipCreated
@@ -1477,36 +1737,47 @@ async function streamResponsesResponse(model, params, modelId, write, onDone, on
 async function generateResponsesResponse(model, params, modelId, onUsage) {
   const { toolContext, ...sdkParams } = params;
   const r = await generateTextStreamingIfRequired({ model, ...sdkParams, maxRetries: 0 });
+  if (r.finishReason === "error") throw new Error("Upstream generation failed");
   const incompleteReason = incompleteReasonForFinish(r.finishReason);
   const createdAt = Math.floor(Date.now() / 1e3);
   const responseId = newResponseId();
   const output = [];
-  if (r.reasoningText?.trim()) {
-    output.push(makeReasoningOutputItem(newItemId("rs"), r.reasoningText));
-  }
-  if (r.text !== null && r.text !== void 0) {
-    output.push({
-      id: newItemId("msg"),
-      type: "message",
-      role: "assistant",
-      status: incompleteReason ? "incomplete" : "completed",
-      content: [{ type: "output_text", text: r.text }]
-    });
-  }
-  for (const tc of incompleteReason ? [] : r.toolCalls) {
-    const encodedId = encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc), false);
-    const argsStr = JSON.stringify(tc.input ?? {});
+  const calls = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const part of generatedParts(r)) {
+    if (part.type === "reasoning") {
+      if (part.text.trim()) output.push(makeReasoningOutputItem(newItemId("rs"), part.text));
+      continue;
+    }
+    if (part.type === "text") {
+      output.push({
+        id: newItemId("msg"),
+        type: "message",
+        role: "assistant",
+        status: incompleteReason ? "incomplete" : "completed",
+        content: [{ type: "output_text", text: part.text }]
+      });
+      continue;
+    }
+    if (incompleteReason || part.providerExecuted || toolContext?.toolsDisabled || sdkParams.toolChoice === "none") continue;
+    const tc = part;
+    if (!tc.toolCallId?.trim() || seen.has(tc.toolCallId) || !tc.toolName?.trim() || tc.input == null) {
+      throw new Error("Invalid tool call");
+    }
+    seen.add(tc.toolCallId);
+    calls.push(tc);
     const kind = resolveOutputKind(tc.toolName, toolContext);
-    output.push(buildFinalToolItem(
+    output.push(buildToolItem(
       kind,
       tc.toolName,
-      encodedId,
+      tc.toolCallId,
       toolItemId(kind, tc.toolCallId),
-      argsStr
+      codexToolArguments(kind, tc.input)
     ));
   }
+  for (const tc of calls) encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc), false);
   if (output.length === 0 && !incompleteReason) {
-    output.push({ id: newItemId("msg"), type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "(conversation context was too large to summarize)" }] });
+    output.push(emptyMessage(!!r.toolCalls?.length));
   }
   const inputTokens = r.usage?.inputTokens ?? 0;
   const outputTokens = r.usage?.outputTokens ?? 0;
@@ -1552,61 +1823,57 @@ function appendCompactionInstruction(params) {
     ]
   };
 }
-async function collectCompactionSummary(model, params) {
-  const { toolContext: _toolContext, ...sdkParams } = params;
-  void _toolContext;
-  let firstStreamError;
-  const result = streamText({
-    model,
-    ...sdkParams,
-    maxRetries: 0,
-    onError: (event) => {
-      firstStreamError ??= event;
-    }
-  });
-  Promise.resolve(result.toolResults).catch(() => {
-  });
-  let text;
-  try {
-    text = await result.text ?? "";
-  } catch (error) {
-    throw firstStreamError ? firstStreamError.error : error;
-  }
-  if (firstStreamError) throw firstStreamError.error;
-  return text;
-}
 async function collectSummaryText(model, params, signal) {
   const idle = new AbortController();
-  let timer = setTimeout(() => idle.abort(new Error("summary: no data from provider for 120s")), STREAM_IDLE_TIMEOUT_MS);
-  const abortSignal = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal;
-  const { toolContext: _toolContext, ...sdkParams } = params;
-  void _toolContext;
-  let firstStreamError;
-  try {
-    const result = streamText({
-      model,
-      ...sdkParams,
-      maxRetries: 0,
-      abortSignal,
-      onError: (event) => {
-        firstStreamError ??= event.error;
+  const { toolContext: _context, abortSignal: caller, ...sdkParams } = params;
+  const abortSignal = AbortSignal.any([idle.signal, caller, signal].filter((s) => !!s));
+  abortSignal.throwIfAborted();
+  const idleMs = configuredTimeout("RELAY_AI_STREAM_IDLE_TIMEOUT_MS", STREAM_IDLE_TIMEOUT_MS);
+  const progressMs = configuredTimeout("RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS", STREAM_PROGRESS_TIMEOUT_MS);
+  const timer = setTimeout(() => idle.abort(new Error(`summary: no data from provider for ${idleMs / 1e3}s`)), idleMs);
+  const progress = setTimeout(() => idle.abort(new Error(`summary: no content progress for ${progressMs / 1e3}s`)), progressMs);
+  let active = true;
+  const activity = () => {
+    if (active) timer.refresh();
+  };
+  return streamActivity.run(activity, async () => {
+    let firstError;
+    let finished = false;
+    try {
+      const { stream } = openSdkStream({
+        model,
+        ...sdkParams,
+        maxRetries: 0,
+        abortSignal,
+        onError: (event) => {
+          firstError ??= event;
+        }
+      });
+      let text = "";
+      for await (const part of stream) {
+        abortSignal.throwIfAborted();
+        if (part.type === "error") throw part.error;
+        if ((part.type === "text-delta" || part.type === "reasoning-delta") && part.text) {
+          activity();
+          progress.refresh();
+        }
+        if (part.type === "text-delta") text += part.text;
+        if (part.type === "finish") finished = !streamFinishError(part.finishReason, part.rawFinishReason);
       }
-    });
-    Promise.resolve(result.toolResults).catch(() => {
-    });
-    let text = "";
-    for await (const delta of result.textStream) {
-      text += delta;
+      abortSignal.throwIfAborted();
+      if (firstError) throw firstError.error;
+      if (!finished) throw new Error("summary: provider returned an incomplete summary");
+      if (!text.trim()) throw new Error("summary: provider returned an empty summary");
+      return text;
+    } catch (error) {
+      throw firstError?.error ?? abortSignal.reason ?? error;
+    } finally {
+      active = false;
       clearTimeout(timer);
-      timer = setTimeout(() => idle.abort(new Error("summary: no data from provider for 120s")), STREAM_IDLE_TIMEOUT_MS);
+      clearTimeout(progress);
+      if (!finished) idle.abort();
     }
-    if (firstStreamError) throw firstStreamError;
-    if (abortSignal.aborted) throw abortSignal.reason;
-    if (!text.trim()) throw new Error("summary: provider returned an empty summary");
-    return text;
-  } finally {
-    clearTimeout(timer);
-  }
+  });
 }
 function buildCompactionResponseBody(summary, modelId) {
   return {
@@ -1618,32 +1885,31 @@ function buildCompactionResponseBody(summary, modelId) {
     output: [makeCompactionItem(summary)]
   };
 }
-function writeCompactionSse(summary, modelId, write) {
+function writeCompactionSse(summary, modelId, write, beforeWrite) {
   const emit = (type, data) => write(sseChunk(type, data));
-  const responseId = newResponseId();
-  const createdAt = Math.floor(Date.now() / 1e3);
-  const item = makeCompactionItem(summary);
+  const completed = buildCompactionResponseBody(summary, modelId);
+  beforeWrite?.(completed);
+  const [item] = completed.output;
   emit("response.created", {
     type: "response.created",
-    response: { id: responseId, object: "response", model: modelId, created_at: createdAt, status: "in_progress", output: [] }
+    response: { ...completed, status: "in_progress", output: [] }
   });
   emit("response.output_item.added", { type: "response.output_item.added", output_index: 0, item });
   emit("response.output_item.done", { type: "response.output_item.done", output_index: 0, item });
-  const completed = { id: responseId, object: "response", model: modelId, created_at: createdAt, status: "completed", output: [item] };
   emit("response.completed", { type: "response.completed", response: completed });
   return completed;
 }
 async function generateCompactionResponse(model, params, modelId) {
-  const text = await collectCompactionSummary(model, params);
-  return buildCompactionResponseBody(text.trim() || "(no summary produced)", modelId);
+  const text = await collectSummaryText(model, params);
+  return buildCompactionResponseBody(text.trim(), modelId);
 }
 async function streamCompactionResponse(model, params, modelId, write) {
-  const text = await collectCompactionSummary(model, params);
-  writeCompactionSse(text.trim() || "(no summary produced)", modelId, write);
+  const text = await collectSummaryText(model, params);
+  writeCompactionSse(text.trim(), modelId, write);
 }
-function responsesErrorBody(modelId, message, statusCode = 401) {
+function responsesErrorBody(modelId, message, statusCode = 401, responseId = newResponseId()) {
   return {
-    id: newResponseId(),
+    id: responseId,
     object: "response",
     model: modelId,
     created_at: Math.floor(Date.now() / 1e3),
@@ -1655,10 +1921,10 @@ function responsesErrorBody(modelId, message, statusCode = 401) {
 function overflowError(message) {
   return parseContextOverflow(message) ? { message, type: "invalid_request_error", code: "context_length_exceeded" } : void 0;
 }
-function writeResponsesErrorStream(modelId, message, write, statusCode = 401) {
+function writeResponsesErrorStream(modelId, message, write, statusCode = 401, responseId) {
   write(sseChunk("response.failed", {
     type: "response.failed",
-    response: responsesErrorBody(modelId, message, statusCode)
+    response: responsesErrorBody(modelId, message, statusCode, responseId)
   }));
 }
 
@@ -1703,14 +1969,7 @@ function poolRequestFitsWindow(value, contextWindow, outputReserve) {
 function poolRouteKey(route) {
   return JSON.stringify([route.account, route.endpointRevision, route.model]);
 }
-var CALL_ID_TYPES = /* @__PURE__ */ new Set([
-  "function_call",
-  "function_call_output",
-  "custom_tool_call",
-  "custom_tool_call_output",
-  "tool_search_call",
-  "tool_search_output"
-]);
+var CALL_TYPES = /* @__PURE__ */ new Set(["function_call", "custom_tool_call", "tool_search_call"]);
 function poolHistoryOrigins(body) {
   return bodyOrigins.get(body);
 }
@@ -1722,14 +1981,16 @@ var DEFAULT_LIMITS2 = {
   maxItems: 2e3,
   maxTotalBytes: 128 * 1024 * 1024
 };
-function withoutImageData(value) {
-  if (Array.isArray(value)) return value.map(withoutImageData);
-  if (value === null || typeof value !== "object") return value;
-  const record = value;
-  if (record.type === "input_image" && typeof record.image_url === "string") {
-    return { ...record, image_url: "[image]" };
-  }
-  return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, withoutImageData(item)]));
+function snapshotSize(state) {
+  const placeholder = "[image]";
+  let omittedBytes = 0;
+  const content = JSON.stringify(state, function(key, value) {
+    if (key !== "image_url" || this.type !== "input_image" || typeof value !== "string") return value;
+    omittedBytes += Buffer.byteLength(value) - placeholder.length;
+    return placeholder;
+  });
+  const contentBytes = Buffer.byteLength(content);
+  return { contentBytes, retainedBytes: contentBytes + omittedBytes };
 }
 function items(input) {
   if (typeof input === "string") return [{ type: "message", role: "user", content: input }];
@@ -1748,28 +2009,35 @@ var PoolContinuationStore = class {
   now;
   states = /* @__PURE__ */ new Map();
   limits;
-  remember(responseId, scope, request, output, source, origins) {
+  remember(responseId, scope, request, output, source, outputSignatures) {
     if (!responseId) throw new Error("response-id-required");
     if (!scope) throw new Error("real-session-and-branch-required");
     const storedInput = items(request.input);
     const storedOutput = structuredClone(output);
-    const inherited = origins ?? bodyOrigins.get(request);
-    const owners = withOutputOrigins(inherited ? { ...inherited } : withInputOrigins({}, storedInput, source), storedOutput, source);
     if (storedInput.length + storedOutput.length > this.limits.maxItems) {
       throw new Error("continuation-history-too-large");
     }
+    const route = poolRouteKey(source);
+    const origins = { ...bodyOrigins.get(request) };
+    storedOutput.forEach((item, index) => {
+      const id = item.call_id;
+      if (!CALL_TYPES.has(String(item.type)) || typeof id !== "string") return;
+      const signature = outputSignatures ? outputSignatures.get(id) : splitToolUseId(id, null).thoughtSignature;
+      if (signature) origins[storedInput.length + index] = { route, id, signature };
+    });
     const state = {
       scope,
       input: storedInput,
       output: storedOutput,
       ...typeof request.instructions === "string" ? { instructions: request.instructions } : {},
-      source: poolRouteKey(source),
-      origins: owners,
+      source: route,
+      origins,
       expires: this.now() + this.limits.ttlMs,
       bytes: 0
     };
-    state.bytes = Buffer.byteLength(JSON.stringify(withoutImageData(state)), "utf8");
-    if (state.bytes > this.limits.maxBytes) throw new Error("continuation-history-too-large");
+    const { contentBytes, retainedBytes } = snapshotSize(state);
+    if (contentBytes > this.limits.maxBytes) throw new Error("continuation-history-too-large");
+    state.bytes = retainedBytes;
     this.prune();
     const key = JSON.stringify([scope, responseId]);
     this.states.delete(key);
@@ -1797,9 +2065,8 @@ var PoolContinuationStore = class {
     body.input = [...structuredClone(state.input), ...structuredClone(state.output), ...items(body.input)];
     body.instructions ??= state.instructions;
     delete body.previous_response_id;
-    const origins = { ...state.origins };
-    bodyOrigins.set(body, origins);
-    return { body, source: state.source, origins };
+    bodyOrigins.set(body, structuredClone(state.origins));
+    return { body, source: state.source };
   }
   prune() {
     const now = this.now();
@@ -1808,34 +2075,6 @@ var PoolContinuationStore = class {
     }
   }
 };
-function withInputOrigins(origins, input, source) {
-  const next = { ...origins };
-  for (const item of input) {
-    if (CALL_ID_TYPES.has(String(item.type)) && typeof item.call_id === "string") {
-      const rawId = splitToolUseId(item.call_id).rawId;
-      if (!next[rawId]) next[rawId] = poolRouteKey(source);
-    }
-  }
-  return next;
-}
-function withOutputOrigins(origins, output, source) {
-  const next = { ...origins };
-  for (const item of output) {
-    if (CALL_ID_TYPES.has(String(item.type)) && typeof item.call_id === "string") {
-      next[splitToolUseId(item.call_id).rawId] = poolRouteKey(source);
-    }
-  }
-  return next;
-}
-function stripRouteParts(part, target, source, origins) {
-  if (part.type !== "tool-call" && part.type !== "tool-result") return part;
-  const rawId = typeof part.toolCallId === "string" ? splitToolUseId(part.toolCallId).rawId : void 0;
-  const owner = rawId ? origins[rawId] : void 0;
-  const foreign = owner !== void 0 ? owner !== target : source !== target;
-  if (!foreign) return { ...part, ...rawId ? { toolCallId: rawId } : {} };
-  const { providerOptions: _options, toolCallId: _id, ...rest } = part;
-  return { ...rest, ...rawId ? { toolCallId: rawId } : {} };
-}
 function isOpaqueCompaction(item) {
   return (item.type === "compaction" || item.type === "context_compaction") && decodeCompactionContent(item.encrypted_content) === null;
 }
@@ -1845,6 +2084,17 @@ function hasReasoningSummary(item) {
 function preparePoolHistory(body, source, target, npm, metadata, options, origins) {
   const fresh = structuredClone(body);
   const rawInput = items(fresh.input);
+  const targetKey = poolRouteKey(target);
+  const owners = origins ?? bodyOrigins.get(body);
+  const itemSignatures = owners || source !== targetKey ? /* @__PURE__ */ new Map() : void 0;
+  if (owners && itemSignatures && npm === "@ai-sdk/google") {
+    for (const [index, entry] of Object.entries(owners)) {
+      const item = rawInput[Number(index)];
+      if (item && CALL_TYPES.has(String(item.type)) && item.call_id === entry.id && entry.route === targetKey) {
+        itemSignatures.set(item, entry.signature);
+      }
+    }
+  }
   const hadOpaque = rawInput.some((item) => isOpaqueCompaction(item) || item.type === "reasoning" && typeof item.encrypted_content === "string");
   const input = rawInput.filter((item) => !isOpaqueCompaction(item)).map((item) => {
     if (item.type !== "reasoning" || typeof item.encrypted_content !== "string") return item;
@@ -1856,12 +2106,16 @@ function preparePoolHistory(body, source, target, npm, metadata, options, origin
     throw new Error("unsupported-continuation: opaque provider state requires original route");
   }
   fresh.input = input;
-  const params = translateResponsesRequest(fresh, npm, metadata, options);
-  const targetKey = poolRouteKey(target);
-  const owners = origins ?? bodyOrigins.get(body) ?? {};
+  const params = translateResponsesRequest(
+    fresh,
+    npm,
+    metadata,
+    { ...options, itemSignatures }
+  );
+  if (source === targetKey) return params;
   params.messages = params.messages.map((message) => ({
     ...message,
-    content: Array.isArray(message.content) ? message.content.filter((part) => !(source !== targetKey && part.type === "reasoning")).map((part) => stripRouteParts(part, targetKey, source, owners)) : message.content
+    content: Array.isArray(message.content) ? message.content.filter((part) => part.type !== "reasoning") : message.content
   }));
   return params;
 }
@@ -1895,7 +2149,6 @@ function lazyPoolRoute(evidence, prepare, extra) {
 }
 
 // src/pool/sdk-route.ts
-import { streamText as streamText2 } from "ai";
 function sdkPoolRoute(evidence, model, request, health) {
   if (!Number.isSafeInteger(request.maxOutputTokens) || request.maxOutputTokens <= 0) {
     throw new Error("Pool requests require a bounded output reservation");
@@ -1904,22 +2157,16 @@ function sdkPoolRoute(evidence, model, request, health) {
     if (definition.execute) throw new Error("Pool tools must not execute inside Relay");
   }
   return poolRouteFromStream(evidence, (abortSignal) => {
-    const result = streamText2({
+    const { stream } = openSdkStream({
       model,
       ...request,
       maxRetries: 0,
-      abortSignal,
-      onError: () => {
-      }
+      abortSignal
     });
-    for (const promise of [result.text, result.toolCalls, result.toolResults, result.finishReason, result.usage, result.response]) {
-      Promise.resolve(promise).catch(() => {
-      });
-    }
-    return result.stream;
+    return stream;
   }, health);
 }
-function poolRouteFromStream(evidence, start, health) {
+function poolRouteFromStream(evidence, start, health, isCurrent) {
   const scopesFor = (failure) => health ? failure.kind === "rate-limit" || failure.kind === "quota" ? [...health.scopes, ...health.accountScopes ?? []] : health.scopes : [];
   return {
     ...evidence,
@@ -1946,9 +2193,13 @@ function poolRouteFromStream(evidence, start, health) {
       }
       return (async function* () {
         abortSignal.removeEventListener("abort", releaseLateClaim);
+        let started = false;
         let success = false;
         let recorded = false;
         try {
+          abortSignal.throwIfAborted();
+          if (isCurrent && !isCurrent()) throw new Error("Pool member changed before dispatch");
+          started = true;
           const source = start(abortSignal);
           for await (const part of source) {
             if (part.type === "error" && !abortSignal.aborted) {
@@ -1962,7 +2213,7 @@ function poolRouteFromStream(evidence, start, health) {
             yield part;
           }
         } catch (error) {
-          if (health && decision && decision.ok && !abortSignal.aborted) {
+          if (started && health && decision && decision.ok && !abortSignal.aborted) {
             const failure = poolFailure(error);
             if (failure.kind !== "canceled") {
               const result = await health.store.record(scopesFor(failure), failure);
@@ -2048,15 +2299,8 @@ async function prepareCodexPoolRoutes(options) {
       skip("not available in the registry");
       continue;
     }
-    const revision = poolEndpointRevision({
-      providerId: provider.id,
-      authRef: provider.authRef,
-      npm: model.npm,
-      baseURL: model.apiBaseUrl,
-      upstreamModelId: model.upstreamModelId,
-      headers: provider.headers
-    });
-    const receipt = currentPoolReceipt(options.receipts, member, revision, Date.now());
+    const revision = poolModelRevision(provider, model);
+    const receipt = currentPoolReceipt(options.receipts, member, revision, Date.now(), model);
     if (!receipt) {
       skip("no fresh verification (run Test)");
       continue;
@@ -2130,19 +2374,7 @@ async function prepareCodexPoolRoutes(options) {
         if (apiKey === null || apiKey === void 0) {
           return gone("no credential");
         }
-        const languageModel = await createLanguageModel({
-          npm,
-          modelId: model.upstreamModelId,
-          apiKey,
-          baseURL: model.apiBaseUrl,
-          providerId: provider.id,
-          authType: provider.authType,
-          oauthAccountId: provider.oauthAccountId,
-          providerData: provider.providerData,
-          headers: poolProviderHeaders(provider, model, options.sessionId),
-          sessionId: options.sessionId,
-          refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef)
-        });
+        const languageModel = await createPoolLanguageModel(provider, model, apiKey, options.sessionId);
         const { toolContext: _toolContext, instructions, ...sdkParams } = params;
         const dispatch = sdkPoolRoute({
           member,
@@ -2322,6 +2554,7 @@ async function writeCodexPoolResponse(stream, modelId, write, options = {}) {
   let ready = false;
   let finalizing = false;
   const terminalChunks = [];
+  const outputSignatures = /* @__PURE__ */ new Map();
   let terminalBytes = 0;
   const preamble = [];
   const contextualStream = (async function* () {
@@ -2335,6 +2568,8 @@ async function writeCodexPoolResponse(stream, modelId, write, options = {}) {
       if (selected) {
         context.namespaceByFlatName = selected.namespaceByFlatName;
         context.customToolNames = selected.customToolNames;
+        context.toolsDisabled = selected.toolsDisabled;
+        context.allowsDsml = selected.allowsDsml;
       }
       if (part.type === "finish") finalizing = true;
       yield part;
@@ -2344,10 +2579,10 @@ async function writeCodexPoolResponse(stream, modelId, write, options = {}) {
     for (const line of chunk.split(String.fromCharCode(10))) {
       if (!line.startsWith("data:")) continue;
       const event = JSON.parse(line.slice(5));
-      if (event.type === "response.output_text.done" || event.type === "response.content_part.done" || event.type === "response.output_item.done" || event.type === "response.function_call_arguments.done" || event.type === "response.custom_tool_call_input.done" || event.type === "response.completed" || event.type === "response.incomplete") finalizing = true;
+      if (event.type === "response.output_item.done" && (event.item?.type === "function_call" || event.item?.type === "custom_tool_call") || event.type === "response.function_call_arguments.done" || event.type === "response.custom_tool_call_input.done" || event.type === "response.completed" || event.type === "response.incomplete") finalizing = true;
       if (event.type === "response.completed" || event.type === "response.incomplete") {
         if (!event.response) throw new Error("Pool response missing terminal result");
-        options.beforeComplete?.(event.response);
+        options.beforeComplete?.(event.response, outputSignatures);
         completed = event.response;
       }
       if (event.type === "response.failed") throw new Error("Pool response failed");
@@ -2361,7 +2596,7 @@ async function writeCodexPoolResponse(stream, modelId, write, options = {}) {
       terminalChunks.push(chunk);
     } else if (ready) write(chunk);
     else preamble.push(chunk);
-  }, void 0, void 0, { toolContext: context });
+  }, void 0, void 0, { toolContext: context, outputSignatures });
   if (!completed) throw new Error("Pool response missing terminal result");
   for (const chunk of terminalChunks) write(chunk);
   return completed;
@@ -2397,13 +2632,20 @@ var CodexPoolRuntime = class {
    */
   async writeCompaction(stream, body, conversation, served, write, markProduced) {
     let text = "";
-    for await (const part of stream) if (part.type === "text-delta") text += part.text;
+    let complete = false;
+    for await (const part of stream) {
+      if (part.type === "text-delta") text += part.text;
+      if (part.type === "finish") complete = part.finishReason === "stop";
+    }
+    if (!complete) throw new Error("Pool compaction produced an incomplete summary");
     if (!text.trim()) throw new Error("Pool compaction produced no summary");
     markProduced();
     const route = served();
     if (!route) throw new Error("Pool response missing route or history");
-    const response = body.stream === true ? writeCompactionSse(text.trim(), FREE_POOL_MODEL_ID, write) : buildCompactionResponseBody(text.trim(), FREE_POOL_MODEL_ID);
-    this.history.remember(String(response.id), conversation, { ...body, input: [] }, response.output, route.identity);
+    const remember = (response2) => this.history.remember(String(response2.id), conversation, { ...body, input: [] }, response2.output, route.identity);
+    if (body.stream === true) return writeCompactionSse(text.trim(), FREE_POOL_MODEL_ID, write, remember);
+    const response = buildCompactionResponseBody(text.trim(), FREE_POOL_MODEL_ID);
+    remember(response);
     return response;
   }
   async respond(headers, request, signal, write) {
@@ -2411,7 +2653,7 @@ var CodexPoolRuntime = class {
     const identity = codexPoolIdentity(headers, request);
     if (!identity) throw new Error("Pool requires verified Codex conversation and turn metadata");
     const { body, source } = this.history.resolve(identity.conversation, request);
-    const lease = this.retries.acquire(identity.turn, requestFingerprint(body));
+    const lease = this.retries.acquire(identity.turn, requestFingerprint([body, source, poolHistoryOrigins(body)]));
     if (lease.kind === "replay") {
       const cached = JSON.parse(lease.response);
       if (body.stream === true) for (const chunk of cached.chunks) write(chunk);
@@ -2475,10 +2717,10 @@ var CodexPoolRuntime = class {
       }, {
         nonstream: body.stream !== true,
         getToolContext: () => served?.toolContext,
-        beforeComplete: (response2) => {
+        beforeComplete: (response2, signatures) => {
           produced = true;
           if (!served || typeof response2.id !== "string" || !Array.isArray(response2.output)) throw new Error("Pool response missing route or history");
-          this.history.remember(response2.id, identity.conversation, body, response2.output, served.identity);
+          this.history.remember(response2.id, identity.conversation, body, response2.output, served.identity, signatures);
         }
       });
       const answered = attemptedId ? poolRouteMember(attemptedId) : void 0;
@@ -2666,11 +2908,23 @@ var ALIASES = {
   antigravity: "free-pool",
   core: "relay-free-pool"
 };
+function currentCatalogReceipts(pool, providers, target, now = Date.now()) {
+  const receipts = [];
+  for (const member of pool.members) {
+    const provider = providers.find((item) => item.id === member.providerId);
+    const model = poolMemberModel(provider, member.modelId);
+    if (!provider || !model?.npm || poolRoutingProblem(provider, model)) continue;
+    const revision = poolModelRevision(provider, model);
+    const receipt = currentPoolReceipt(pool.receipts, member, revision, now, model);
+    if (receipt && (target !== "antigravity" || meetsContextFloor(target, receipt.contextWindow))) receipts.push(receipt);
+  }
+  return receipts;
+}
 function servable(receipt, target, now) {
-  return Boolean(receipt && receiptInForce(receipt, now) && receipt.targets.includes(target) && receipt.billingSafe && Number.isSafeInteger(receipt.contextWindow) && receipt.contextWindow > 0);
+  return receiptInForce(receipt, now) && receipt.targets.includes(target) && (target !== "claude" || receipt.tools) && receipt.billingSafe && Number.isSafeInteger(receipt.contextWindow) && receipt.contextWindow > 0;
 }
 function poolCatalogEntry(pool, receipts, target, now = Date.now()) {
-  const verified = pool.members.map((member) => receipts.find((receipt) => receipt.member.providerId === member.providerId && receipt.member.modelId === member.modelId)).filter((receipt) => servable(receipt, target, now));
+  const verified = pool.members.map((member) => receipts.find((receipt) => receipt.member.providerId === member.providerId && receipt.member.modelId === member.modelId && servable(receipt, target, now))).filter((receipt) => receipt !== void 0);
   if (!verified.length) return void 0;
   const window = Math.max(...verified.map((receipt) => receipt.contextWindow));
   const reserve = Math.max(4096, Math.ceil(window * 0.1));
@@ -2888,45 +3142,53 @@ var RELAY_POOL_ROUTE_ID = `${RELAY_POOL_PROVIDER_ID}::${RELAY_POOL_MODEL_ID}`;
 var ORIGIN_NAMESPACE = "relay-pool";
 var RAW = /* @__PURE__ */ Symbol("relay-pool-raw-part");
 var NO_CREDENTIAL_NEEDED = () => "relay-core-pool";
-function loadPoolState(registryPath, copilotData, ignoreEnabled = false) {
+function loadPoolState(registryPath, copilotPlans, ignoreEnabled = false, only) {
   let pool;
   try {
-    pool = parseFreePool(loadPreferences().freePool);
+    pool = parseFreePool(readCorePreferences().freePool);
   } catch {
     return void 0;
   }
+  if (only) pool.members = pool.members.filter((member) => sameMember(member, only.member));
   if (!ignoreEnabled && pool.enabled !== true || pool.members.length === 0) return void 0;
   const ids = new Set(pool.members.map((member) => member.providerId));
   const registry = loadCoreRegistry(registryPath);
   const trimmed = {
     ...registry,
     providers: registry.providers.filter((provider) => ids.has(provider.id)).map((provider) => {
-      if (!copilotData?.has(provider.id) || !provider.modelsCache) return provider;
+      if (only) {
+        const id = only.model.registryModelId ?? only.model.id;
+        const cache = provider.modelsCache;
+        provider = {
+          ...provider,
+          modelsCache: cache && { ...cache, models: cache.models.filter((m) => m.id === id) },
+          manualModels: provider.manualModels?.filter((m) => m.id === id)
+        };
+      }
+      if (!copilotPlans || !isProviderKind(provider.id, "github-copilot") || !provider.modelsCache) return provider;
+      const tier = copilotPlans.get(provider.authRef);
+      if (!tier) return { ...provider, enabled: false };
       return { ...provider, modelsCache: {
         ...provider.modelsCache,
-        models: filterCachedCopilotModels(provider.modelsCache.models, copilotPlanTier(copilotData.get(provider.id)))
+        models: filterCachedCopilotModels(provider.modelsCache.models, tier)
       } };
     })
   };
-  return { pool, providers: materializeRegistry(trimmed, NO_CREDENTIAL_NEEDED, { agent: "codex" }) };
+  return { pool, registry: trimmed, copilotPlans, providers: materializeRegistry(trimmed, NO_CREDENTIAL_NEEDED, { agent: "codex" }) };
 }
 async function loadPoolStateForCall(ignoreEnabled = false) {
   const first = loadPoolState(void 0, void 0, ignoreEnabled);
   if (!first) return void 0;
-  const copilot = first.pool.members.filter((member) => isProviderKind(member.providerId, "github-copilot"));
-  if (copilot.length === 0) return first;
-  const registry = loadCoreRegistry();
-  const data = /* @__PURE__ */ new Map();
-  for (const member of copilot) {
-    const provider = registry.providers.find((item) => item.id === member.providerId);
-    if (!provider || data.has(provider.id)) continue;
+  const plans = /* @__PURE__ */ new Map();
+  for (const provider of first.registry.providers) {
+    if (!provider.enabled || !isProviderKind(provider.id, "github-copilot") || plans.has(provider.authRef)) continue;
     try {
-      data.set(provider.id, await resolveProviderOAuthProviderData(provider.authRef));
+      plans.set(provider.authRef, copilotPlanTier(await resolveProviderOAuthProviderData(provider.authRef)));
     } catch {
-      data.set(provider.id, void 0);
+      plans.set(provider.authRef, "unknown");
     }
   }
-  return loadPoolState(void 0, data, ignoreEnabled);
+  return plans.size ? loadPoolState(void 0, plans, ignoreEnabled) : first;
 }
 function servableMembers(state, now, planKnown = true) {
   const found = [];
@@ -2937,17 +3199,10 @@ function servableMembers(state, now, planKnown = true) {
     const planPending = !planKnown && isProviderKind(provider.id, "github-copilot");
     if (!planPending && poolFreeStatus({ model, providerId: provider.id }) !== "verified_free") continue;
     if (!planPending && poolRoutingProblem(provider, model)) continue;
-    const revision = poolEndpointRevision({
-      providerId: provider.id,
-      authRef: provider.authRef,
-      npm: model.npm,
-      baseURL: model.apiBaseUrl,
-      upstreamModelId: model.upstreamModelId,
-      headers: provider.headers
-    });
-    const receipt = currentPoolReceipt(state.pool.receipts, member, revision, now);
+    const revision = poolModelRevision(provider, model);
+    const receipt = currentPoolReceipt(state.pool.receipts, member, revision, now, model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes("core")) continue;
-    found.push({ member, provider, model, revision, receipt, routeId: `${provider.id}::${model.id}` });
+    found.push({ member, provider, model, revision, receipt, routeId: `${provider.id}::${model.registryModelId ?? model.id}` });
   }
   return found;
 }
@@ -2955,11 +3210,22 @@ function commonEffortLevels(members) {
   if (!members.length) return [];
   return members[0].receipt.effortLevels.filter((level) => members.every((item) => item.receipt.effortLevels.includes(level))).filter(isRelayReasoningLevel);
 }
+function checkReasoning(members, level) {
+  if (level === void 0) return;
+  const levels = commonEffortLevels(members);
+  if (!levels.includes(level)) {
+    throw new RelayCoreError(
+      "UNSUPPORTED_REASONING_LEVEL",
+      `Relay Free Pool cannot apply reasoning level "${level}": every member must have verified it (verified by all: ${levels.join(", ") || "none"}).`,
+      { routeId: RELAY_POOL_ROUTE_ID }
+    );
+  }
+}
 function relayPoolDescriptor(now = Date.now(), registryPath) {
   const state = loadPoolState(registryPath);
   if (!state) return void 0;
   const members = servableMembers(state, now, false);
-  const entry = members.length ? poolCatalogEntry(state.pool, state.pool.receipts, "core", now) : void 0;
+  const entry = poolCatalogEntry(state.pool, members.map((item) => item.receipt), "core", now);
   if (!entry) return void 0;
   const levels = commonEffortLevels(members);
   return {
@@ -3054,14 +3320,26 @@ function wrapPoolError(error) {
   return error;
 }
 var sessions = new PoolSessionRoutes();
-async function memberModel(routeId, context) {
-  const { createRelayModel } = await import("./model-IM4X6RX4.js");
-  return createRelayModel(routeId, {
+function currentMemberRegistry(item, context) {
+  const state = loadPoolState(void 0, context.state.copilotPlans, context.options?.ignoreEnabled === true, item);
+  if (!state || state.registry.providers.length !== 1) return void 0;
+  const original = context.state.registry.providers.find((provider) => provider.id === item.provider.id);
+  if (!original || !sameProviderTarget(state.registry.providers[0], original)) return void 0;
+  const [current] = servableMembers(state, Date.now());
+  if (!current || current.routeId !== item.routeId || current.revision !== item.revision || current.model.useResponsesLite !== item.model.useResponsesLite || current.model.preferWebSockets !== item.model.preferWebSockets || !isDeepStrictEqual(current.receipt, item.receipt)) return void 0;
+  return state.registry;
+}
+async function memberModel(item, context, signal) {
+  const { createRegistryModel } = await import("./model-3YKULOH3.js");
+  signal.throwIfAborted();
+  const registry = currentMemberRegistry(item, context);
+  if (!registry) return void 0;
+  return createRegistryModel(item.routeId, {
     sessionId: context.sessionId,
     ...context.options?.onDebug ? { onDebug: context.options.onDebug } : {},
     ...context.options?.fetchImpl ? { fetchImpl: context.options.fetchImpl } : {},
     ...context.options?.reasoning !== void 0 ? { reasoning: context.options.reasoning } : {}
-  });
+  }, registry);
 }
 function buildRoutes(members, context, skips) {
   return members.map((item) => {
@@ -3082,7 +3360,7 @@ function buildRoutes(members, context, skips) {
       effortLevels: item.receipt.effortLevels,
       contextFits: true,
       contextVerified: true
-    }, async () => {
+    }, async (signal) => {
       const gone = (reason) => {
         skips.push(label + ": " + reason);
         return { skip: reason };
@@ -3102,7 +3380,8 @@ function buildRoutes(members, context, skips) {
       }
       let model;
       try {
-        model = await memberModel(item.routeId, context);
+        model = await memberModel(item, context, signal);
+        if (!model) return gone("member or saved Test changed");
       } catch (error) {
         if (isRelayCoreError(error) && (error.code === "CREDENTIAL_UNAVAILABLE" || error.code === "OAUTH_REFRESH_FAILED")) {
           return gone("no credential");
@@ -3150,25 +3429,29 @@ function buildRoutes(members, context, skips) {
               });
             }
           })();
-        }, { store: context.health, scopes, accountScopes })
+        }, { store: context.health, scopes, accountScopes }, () => currentMemberRegistry(item, context) !== void 0)
       };
     });
   });
 }
 async function* runPool(options, call) {
-  const now = Date.now();
+  const signal = call.abortSignal ?? new AbortController().signal;
+  signal.throwIfAborted();
   const state = await loadPoolStateForCall(options?.ignoreEnabled === true);
+  signal.throwIfAborted();
   if (!state) {
     throw new RelayCoreError("UNSUPPORTED_MODEL", "Relay Free Pool is not enabled or has no members \u2014 set it up with `relay-ai pool` or relay-ai ui.", { routeId: RELAY_POOL_ROUTE_ID });
   }
+  const now = Date.now();
   const members = servableMembers(state, now);
+  if (members.length) checkReasoning(members, options?.reasoning);
   const skips = [];
   const requestId = randomUUID2().slice(0, 8);
-  const signal = call.abortSignal ?? new AbortController().signal;
   const started = { at: Date.now() };
   let answering;
   const routes = buildRoutes(members, {
     options,
+    state,
     call,
     requestId,
     now,
@@ -3180,7 +3463,7 @@ async function* runPool(options, call) {
   const events = dispatchFreePool(state.pool, routes, {
     target: "core",
     tools: hasTools,
-    effort: "auto",
+    effort: options?.reasoning ?? "auto",
     signal,
     ...options?.sessionId ? { conversationScope: options.sessionId } : {}
   }, {
@@ -3200,10 +3483,13 @@ async function* runPool(options, call) {
     }
   });
   let served = false;
+  const hosted = /* @__PURE__ */ new Set();
   try {
     for await (const event of events) {
       if (event.type === "finish") served = true;
-      yield rawPart(event);
+      const part = rawPart(event);
+      if (part.type === "tool-input-start" && part.providerExecuted) hosted.add(part.id);
+      yield part.type === "tool-call" && hosted.has(part.toolCallId) ? { ...part, providerExecuted: true } : part;
     }
   } catch (error) {
     if (!signal.aborted) {
@@ -3219,98 +3505,13 @@ async function* runPool(options, call) {
   const answered = answering ? poolRouteMember(answering) : void 0;
   if (served && answered) recordPoolActivity({ target: "core", event: "served", ...answered, requestId, ms: Date.now() - started.at });
 }
-async function generateFromStream(parts) {
-  const text = /* @__PURE__ */ new Map();
-  const reasoning = /* @__PURE__ */ new Map();
-  const content = [];
-  const order = [];
-  let warnings = [];
-  let finishReason = void 0;
-  let usage = void 0;
-  let providerMetadata;
-  const open = (map, kind, id, meta) => {
-    if (!map.has(id)) {
-      map.set(id, { text: "", ...meta ? { meta } : {} });
-      order.push({ kind, id });
-    }
-  };
-  for await (const part of parts) {
-    const p = part;
-    switch (p.type) {
-      case "stream-start":
-        warnings = p.warnings;
-        break;
-      case "text-start":
-        open(text, "text", p.id, p.providerMetadata);
-        break;
-      case "text-delta":
-        open(text, "text", p.id);
-        text.get(p.id).text += p.delta ?? "";
-        break;
-      case "text-end":
-        if (p.providerMetadata) {
-          open(text, "text", p.id);
-          text.get(p.id).meta = p.providerMetadata;
-        }
-        break;
-      case "reasoning-start":
-        open(reasoning, "reasoning", p.id, p.providerMetadata);
-        break;
-      case "reasoning-delta":
-        open(reasoning, "reasoning", p.id);
-        reasoning.get(p.id).text += p.delta ?? "";
-        break;
-      case "reasoning-end":
-        if (p.providerMetadata) {
-          open(reasoning, "reasoning", p.id);
-          reasoning.get(p.id).meta = p.providerMetadata;
-        }
-        break;
-      case "tool-call":
-      case "file":
-      case "source":
-        order.push({ kind: "text", id: "" });
-        content.push(p);
-        break;
-      case "finish":
-        finishReason = p.finishReason;
-        usage = p.usage;
-        providerMetadata = p.providerMetadata;
-        break;
-      default:
-        break;
-    }
-  }
-  const leading = [];
-  for (const entry of order) {
-    if (entry.id === "") continue;
-    const source = (entry.kind === "text" ? text : reasoning).get(entry.id);
-    leading.push({ type: entry.kind, text: source.text, ...source.meta ? { providerMetadata: source.meta } : {} });
-  }
-  return {
-    content: [...leading, ...content],
-    finishReason,
-    usage,
-    warnings,
-    ...providerMetadata ? { providerMetadata } : {}
-  };
-}
 function createRelayPoolModel(options) {
   const state = loadPoolState(void 0, void 0, options?.ignoreEnabled === true);
   const members = state ? servableMembers(state, Date.now(), false) : [];
   if (!state || members.length === 0) {
     throw new RelayCoreError("UNSUPPORTED_MODEL", "Relay Free Pool is not enabled or has no usable members \u2014 set it up with `relay-ai pool` or relay-ai ui.", { routeId: RELAY_POOL_ROUTE_ID });
   }
-  if (options?.reasoning !== void 0) {
-    const levels = commonEffortLevels(members);
-    if (!levels.includes(options.reasoning)) {
-      throw new RelayCoreError(
-        "UNSUPPORTED_REASONING_LEVEL",
-        `Relay Free Pool cannot apply reasoning level "${options.reasoning}": every member must have verified it (verified by all: ${levels.join(", ") || "none"}).`,
-        { routeId: RELAY_POOL_ROUTE_ID }
-      );
-    }
-  }
+  checkReasoning(members, options?.reasoning);
   const model = {
     specificationVersion: "v4",
     provider: "relay",
@@ -3340,8 +3541,7 @@ function createRelayPoolModel(options) {
       return { stream };
     },
     async doGenerate(call) {
-      const result = await generateFromStream({ [Symbol.asyncIterator]: () => runPool(options, call) });
-      return result;
+      return generateFromStream(runPool(options, call));
     }
   };
   return model;
@@ -3403,9 +3603,12 @@ export {
   FREE_POOL_PROVIDER_ID,
   DEFAULT_POOL_LIMITS,
   CodexPoolRuntime,
+  currentCatalogReceipts,
   poolCatalogEntry,
   codexPoolCatalogEntry,
   codexPoolCatalogModel,
+  streamOAuth,
+  generateViaStream,
   RelayCoreError,
   isRelayCoreError,
   reasoningNpmForRoute,
@@ -3425,4 +3628,4 @@ export {
   parseRelayRouteId,
   loadCoreRegistry
 };
-//# sourceMappingURL=chunk-5YQQDM6F.js.map
+//# sourceMappingURL=chunk-IVF6JBEV.js.map

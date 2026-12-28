@@ -3,18 +3,20 @@ import {
   RELAY_POOL_ROUTE_ID,
   RelayCoreError,
   createRelayPoolModel,
+  generateViaStream,
   isRelayCoreError,
   loadCoreRegistry,
   parseRelayRouteId,
   reasoningNpmForRoute,
   resolveReasoningProviderOptions,
+  streamOAuth,
   withReasoningProviderOptions,
   withRequestHeaders
-} from "./chunk-5YQQDM6F.js";
+} from "./chunk-IVF6JBEV.js";
 import {
   providerRefreshToken,
   reconcileCachedModelProtocol
-} from "./chunk-KJDVNA3L.js";
+} from "./chunk-VRSR7FGG.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -22,27 +24,25 @@ import {
   applyGoogleThinkingLevelToBody,
   createLanguageModel,
   extractGoogleThinkingLevelHeader,
-  getProviderModels,
+  isStreamOnlyModel,
   openCodeGoHeaders,
   withProviderRequestDefaults
-} from "./chunk-D5VXHRU4.js";
+} from "./chunk-PYGO7XZ6.js";
 import {
   ANTIGRAVITY_API_VERSION,
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
+  getProviderModels,
   isProviderKind,
   providerKind,
   resolveProviderCredential,
   resolveProviderOAuthAccountId,
-  resolveProviderOAuthProviderData
-} from "./chunk-6MKWHYFM.js";
+  resolveProviderOAuthProviderData,
+  routeTokenRefresh
+} from "./chunk-SBBP2ELC.js";
 import {
-  getTemplateById,
-  init_provider_templates
-} from "./chunk-YXIZAIDM.js";
-
-// src/core/model.ts
-init_provider_templates();
+  getTemplateById
+} from "./chunk-75RZD75S.js";
 
 // src/core/antigravity-model.ts
 import { randomUUID } from "crypto";
@@ -249,7 +249,8 @@ function createCloudCodeSseUnwrapper() {
   });
 }
 function createCloudCodeFetch(options, fetchImpl) {
-  let accessToken = options.accessToken;
+  const state = { apiKey: options.accessToken };
+  const refresh = routeTokenRefresh(state, options.refreshToken);
   return async (input, init) => {
     const startedAt = options.onDebug ? performance.now() : 0;
     const diagnosticId = options.onDebug ? randomUUID() : "";
@@ -335,13 +336,12 @@ function createCloudCodeFetch(options, fetchImpl) {
       debug('end {"outcome":"failed","phase":"fetch"}');
       throw lastError ?? new Error("All Cloud Code Assist endpoints failed");
     };
-    const tokenUsed = accessToken;
+    const tokenUsed = state.apiKey;
     let { response, index: servedByIndex } = await sendWithFailover(tokenUsed);
-    if (response.status === 401 && options.refreshToken && !signal?.aborted) {
+    if (response.status === 401 && refresh && !signal?.aborted) {
       debug("status=401 \u2014 refreshing credential");
-      const refreshed = await options.refreshToken().catch(() => null);
+      const refreshed = await refresh(tokenUsed).catch(() => null);
       if (refreshed && refreshed !== tokenUsed && !signal?.aborted) {
-        accessToken = refreshed;
         discardResponse(response);
         ({ response } = await sendWithFailover(refreshed, servedByIndex));
         debug(`retry after refresh status=${response.status}`);
@@ -436,10 +436,14 @@ function abortError(signal, cause) {
 // src/core/model.ts
 async function withPortableToolSchemas(model, npm) {
   const { wrapLanguageModel } = await import("ai");
+  const streamOnly = isStreamOnlyModel(model);
   return wrapLanguageModel({
     model,
     middleware: {
       specificationVersion: "v4",
+      // External generateText bypasses Relay’s launcher helpers. Check the marker before wrapping.
+      wrapGenerate: streamOnly ? generateViaStream : void 0,
+      wrapStream: streamOnly ? streamOAuth : void 0,
       transformParams: async ({ params }) => {
         const tools = params.tools;
         if (!tools?.length) return params;
@@ -502,10 +506,12 @@ async function resolveCredential(provider, routeId) {
   }
 }
 async function createRelayModel(routeId, options) {
-  const { providerId, modelId } = parseRelayRouteId(routeId);
   if (routeId === RELAY_POOL_ROUTE_ID) return createRelayPoolModel(options);
-  const registry = loadCoreRegistry();
-  const found = findRoute(registry, providerId, modelId, routeId);
+  return createRegistryModel(routeId, options);
+}
+async function createRegistryModel(routeId, options, registry) {
+  const { providerId, modelId } = parseRelayRouteId(routeId);
+  const found = findRoute(registry ?? loadCoreRegistry(), providerId, modelId, routeId);
   const provider = found.provider;
   const model = reconcileCachedModelProtocol(found.model, provider);
   const reasoningOptions = options?.reasoning === void 0 ? void 0 : resolveReasoningProviderOptions(options.reasoning, provider, model, routeId);
@@ -594,6 +600,7 @@ async function createRelayModel(routeId, options) {
 
 export {
   withPortableToolSchemas,
-  createRelayModel
+  createRelayModel,
+  createRegistryModel
 };
-//# sourceMappingURL=chunk-J44UQGTT.js.map
+//# sourceMappingURL=chunk-FXU3BC2N.js.map

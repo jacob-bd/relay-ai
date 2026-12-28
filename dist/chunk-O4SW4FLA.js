@@ -1,44 +1,41 @@
 #!/usr/bin/env node
 import {
   translateRequest
-} from "./chunk-RB6YDBRM.js";
+} from "./chunk-CAR3HUEU.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
 import {
-  contextWindowError,
   createLanguageModel,
+  openSdkStream
+} from "./chunk-PYGO7XZ6.js";
+import {
+  contextWindowError,
   getProviderModels,
   isVertexAnthropicProvider,
   loadRegistry,
   localIsoTimestamp,
   modelIdError,
+  resolveProviderCredential,
   saveRegistry,
   supportsManualModels,
   vertexAnthropicSetupError,
   vertexModelDisplayName
-} from "./chunk-D5VXHRU4.js";
-import {
-  resolveProviderCredential
-} from "./chunk-6MKWHYFM.js";
+} from "./chunk-SBBP2ELC.js";
 
 // src/registry/validate-manual-model.ts
 import { randomUUID } from "crypto";
-import { streamText } from "ai";
 async function completeStream(model, params, signal) {
   const { subagentRouting: _routing, ...call } = params;
-  const result = streamText({ model, ...call, maxRetries: 0, abortSignal: signal, onError: () => {
-  } });
+  const { result, stream } = openSdkStream({ model, ...call, maxRetries: 0, abortSignal: signal });
   const output = Promise.all([result.text, result.toolCalls, result.finishReason, result.responseMessages]);
   output.catch(() => {
   });
-  let error;
   let finished = false;
-  for await (const part of result.stream) {
-    if (part.type === "error" && error === void 0) error = part.error;
+  for await (const part of stream) {
+    if (part.type === "error") throw part.error ?? new Error("Model validation failed");
     if (part.type === "finish") finished = true;
   }
-  if (error !== void 0) throw error;
   signal.throwIfAborted();
   if (!finished) throw new Error("Validation stream ended before completion. Try again.");
   const [text, calls, finishReason, messages] = await output;
@@ -164,4 +161,4 @@ export {
   addManualModel,
   removeManualModel
 };
-//# sourceMappingURL=chunk-RLHKYQ35.js.map
+//# sourceMappingURL=chunk-O4SW4FLA.js.map

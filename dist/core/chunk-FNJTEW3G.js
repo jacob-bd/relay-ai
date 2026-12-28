@@ -77,8 +77,13 @@ function hasApplicationDefaultCredentials(home = homedir2(), adcPath = defaultAd
   return existsSync(adcPath);
 }
 function loadVertexModelEntries(env = process.env) {
-  const configPath = getVertexModelsPath(env);
-  if (!existsSync(configPath)) return DEFAULT_VERTEX_MODELS;
+  let configPath = getVertexModelsPath(env);
+  if (!existsSync(configPath)) {
+    const legacy = getLegacyAppHome(env);
+    if (existsSync(getConfigPath(env)) || !existsSync(join2(legacy, "config.json"))) return DEFAULT_VERTEX_MODELS;
+    configPath = join2(legacy, "vertex-models.json");
+    if (!existsSync(configPath)) return DEFAULT_VERTEX_MODELS;
+  }
   try {
     const parsed = JSON.parse(readFileSync(configPath, "utf8"));
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_VERTEX_MODELS;
@@ -125,4 +130,4 @@ export {
   saveVertexModelEntries,
   resetVertexModelEntries
 };
-//# sourceMappingURL=chunk-EH4R3WCO.js.map
+//# sourceMappingURL=chunk-FNJTEW3G.js.map

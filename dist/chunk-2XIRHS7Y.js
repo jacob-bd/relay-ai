@@ -1,70 +1,26 @@
 #!/usr/bin/env node
 import {
   cachedModelCount,
-  copilotPlanTier,
-  deriveBrand,
   effectiveProviderBaseUrl,
-  getModels,
   isLikelyPlaceholderKey,
-  normalizeCopilotModels,
-  normalizeGoogleDisplayName,
-  normalizeGoogleModelId,
   resolveProviderTemplate,
   resolveRefreshCredential,
   skipWithCachedModels,
   syntheticTemplate
-} from "./chunk-QXNCSBTI.js";
+} from "./chunk-VRSR7FGG.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
 import {
-  MAX_CONTEXT_WINDOW_OVERRIDE,
-  MIN_CONTEXT_WINDOW_OVERRIDE,
-  MODEL_DISPLAY_NAME_MAX_LENGTH,
-  MODEL_KINDS,
-  VERTEX_ANTHROPIC_PROVIDER_ID,
-  applyModelsDevContextWindows,
-  buildPricingIndex,
-  classifyFreeStatus,
   createLanguageModel,
-  customProviderId,
-  enrichModelsForProviderPricing,
-  enrichPricingAsync,
-  fetchModelsDevCache,
-  findModelsDevModel,
-  findProviderNameConflict,
   formatUpstreamError,
-  getAgentProviderModels,
-  getModelDisplayNameOverride,
-  getProviderDebugLogPath,
-  getProviderModels,
-  isAntigravityCloudCodeHelperSlot,
-  isFreeStatus,
-  isValidContextWindow,
-  isValidProviderId,
   loadPreferences,
-  loadPricingCache,
-  loadRegistry,
-  localIsoTimestamp,
-  localTimestamp,
-  makeTraceLogger,
   mergeHeaders,
-  modelIdError,
   modelPrefersResponsesApi,
-  normalizeModelDisplayName,
-  normalizeProviderName,
   resolveCodexClientVersion,
   savePreferences,
-  saveRegistry,
-  shouldHideModel,
-  slugifyProviderId,
-  uniqueProviderName,
-  validateProviderName,
-  vertexAnthropicCachedModels,
-  vertexAnthropicSetupError,
-  wireApiKey,
-  writeSecureLogLine
-} from "./chunk-D5VXHRU4.js";
+  wireApiKey
+} from "./chunk-PYGO7XZ6.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -73,58 +29,77 @@ import {
   CLINE_PASS_HOST,
   CLINE_PASS_SDK_BASE_URL,
   CLINE_PASS_VALIDATION_URL,
+  MAX_CONTEXT_WINDOW_OVERRIDE,
+  MIN_CONTEXT_WINDOW_OVERRIDE,
+  MODEL_DISPLAY_NAME_MAX_LENGTH,
+  MODEL_KINDS,
   VERTEX_ANTHROPIC_NPM,
+  VERTEX_ANTHROPIC_PROVIDER_ID,
+  applyModelsDevContextWindows,
+  buildPricingIndex,
+  classifyFreeStatus,
+  copilotPlanTier,
+  customProviderId,
   deleteProviderCredential,
+  deriveBrand,
   enrichGithubCopilotOAuthProviderData,
+  enrichModelsForProviderPricing,
+  enrichPricingAsync,
   fetchClaudeCodeModels,
+  fetchModelsDevCache,
+  findModelsDevModel,
+  findProviderNameConflict,
   formatClineRuntimeCredential,
+  getAgentProviderModels,
+  getModelDisplayNameOverride,
+  getModels,
+  getProviderDebugLogPath,
+  getProviderModels,
+  isAntigravityCloudCodeHelperSlot,
+  isFreeStatus,
+  isPaidCost,
+  isValidContextWindow,
+  isValidProviderId,
+  loadPricingCache,
+  loadRegistry,
+  localIsoTimestamp,
+  localTimestamp,
+  makeTraceLogger,
+  modelIdError,
+  normalizeCopilotModels,
+  normalizeGoogleDisplayName,
+  normalizeGoogleModelId,
+  normalizeModelDisplayName,
+  normalizeProviderName,
   parseAuthRef,
   providerKind,
+  providerModelsById,
   readGlobalOpencodeCredential,
   readStoredProviderCredential,
   resolveContextWindow,
   resolveProviderCredential,
   resolveProviderOAuthProviderData,
+  sameProviderTarget,
   saveProviderCredential,
-  saveToCredentialStore
-} from "./chunk-6MKWHYFM.js";
+  saveRegistry,
+  saveToCredentialStore,
+  shouldHideModel,
+  slugifyProviderId,
+  uniqueProviderName,
+  validateProviderName,
+  vertexAnthropicCachedModels,
+  vertexAnthropicSetupError,
+  writeSecureLogLine
+} from "./chunk-SBBP2ELC.js";
 import {
-  getTemplateById,
-  init_provider_templates
-} from "./chunk-YXIZAIDM.js";
+  getTemplateById
+} from "./chunk-75RZD75S.js";
 import {
   DEFAULT_VERTEX_MODELS,
   loadVertexModelEntries,
   resolveVertexProject,
   saveVertexModelEntries
-} from "./chunk-W32XKRNU.js";
-
-// src/registry/builtins.ts
-function zenRegistryStub(subscriptionFilter, account) {
-  return {
-    id: account?.id ?? "zen",
-    templateId: "zen",
-    name: account?.name ?? "OpenCode Zen",
-    ...account?.nameCustomized ? { nameCustomized: true } : {},
-    enabled: true,
-    authRef: account?.authRef ?? "keyring:global:opencode",
-    api: {},
-    ...subscriptionFilter ? { subscriptionFilter } : {},
-    addedAt: localIsoTimestamp()
-  };
-}
-function goRegistryStub(account) {
-  return {
-    id: account?.id ?? "go",
-    templateId: "go",
-    name: account?.name ?? "OpenCode Go",
-    ...account?.nameCustomized ? { nameCustomized: true } : {},
-    enabled: true,
-    authRef: account?.authRef ?? "keyring:global:opencode",
-    api: {},
-    addedAt: localIsoTimestamp()
-  };
-}
+} from "./chunk-MOCB2MGN.js";
 
 // src/tls-trust.ts
 import tls from "tls";
@@ -194,6 +169,33 @@ function untrustedCertificateMessage() {
   };
 }
 var TRUST_SYSTEM_CERTS_NOTICE = "Relay will trust every certificate authority your computer trusts (the same list your browser uses), including company ones added by your employer or IT tools. Only turn this on if you trust this computer's setup.";
+
+// src/registry/builtins.ts
+function zenRegistryStub(subscriptionFilter, account) {
+  return {
+    id: account?.id ?? "zen",
+    templateId: "zen",
+    name: account?.name ?? "OpenCode Zen",
+    ...account?.nameCustomized ? { nameCustomized: true } : {},
+    enabled: true,
+    authRef: account?.authRef ?? "keyring:global:opencode",
+    api: {},
+    ...subscriptionFilter ? { subscriptionFilter } : {},
+    addedAt: localIsoTimestamp()
+  };
+}
+function goRegistryStub(account) {
+  return {
+    id: account?.id ?? "go",
+    templateId: "go",
+    name: account?.name ?? "OpenCode Go",
+    ...account?.nameCustomized ? { nameCustomized: true } : {},
+    enabled: true,
+    authRef: account?.authRef ?? "keyring:global:opencode",
+    api: {},
+    addedAt: localIsoTimestamp()
+  };
+}
 
 // src/registry/endpoint-timeout.ts
 import ipaddr from "ipaddr.js";
@@ -354,31 +356,55 @@ function modelsUrl(baseUrl, template) {
   return `${trimmed}/v1/models`;
 }
 function toNumber(value) {
-  if (value === void 0) return void 0;
+  if (typeof value !== "number" && !(typeof value === "string" && value.trim())) return void 0;
   const num = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(num) ? num : void 0;
+  return Number.isFinite(num) && num >= 0 ? num : void 0;
 }
 function perMillion(value) {
   if (value === void 0) return void 0;
   return Number((value * 1e6).toPrecision(12));
 }
 function parseNativePricing(pricing) {
-  if (!pricing) return void 0;
-  const inputPerToken = toNumber(pricing.prompt) ?? toNumber(pricing.input) ?? toNumber(pricing.input_cost_per_token) ?? toNumber(pricing.inputCostPerToken);
-  const outputPerToken = toNumber(pricing.completion) ?? toNumber(pricing.output) ?? toNumber(pricing.output_cost_per_token) ?? toNumber(pricing.outputCostPerToken);
-  const inputPerMillion = toNumber(pricing.input_per_1m_tokens) ?? toNumber(pricing.input_per_million) ?? toNumber(pricing.inputPer1MTokens);
-  const outputPerMillion = toNumber(pricing.output_per_1m_tokens) ?? toNumber(pricing.output_per_million) ?? toNumber(pricing.outputPer1MTokens);
-  const input = perMillion(inputPerToken) ?? inputPerMillion;
-  const output = perMillion(outputPerToken) ?? outputPerMillion;
-  if (input === void 0 && output === void 0) return void 0;
+  if (pricing == null) return void 0;
+  if (typeof pricing !== "object" || Array.isArray(pricing)) return null;
+  const price = (perToken, perMillionFields) => {
+    let fallback;
+    let unpublished = false;
+    for (const fields of [perToken, perMillionFields]) {
+      for (const raw of fields) {
+        if (raw === void 0) continue;
+        if (raw === null) {
+          unpublished = true;
+          continue;
+        }
+        const value = fields === perToken ? perMillion(toNumber(raw)) : toNumber(raw);
+        if (value && Number.isFinite(value)) return value;
+        if (value !== 0) fallback = null;
+        else if (fallback === void 0) fallback = 0;
+      }
+    }
+    return fallback === void 0 && unpublished ? null : fallback;
+  };
+  const input = price(
+    [pricing.prompt, pricing.input, pricing.input_cost_per_token, pricing.inputCostPerToken],
+    [pricing.input_per_1m_tokens, pricing.input_per_million, pricing.inputPer1MTokens]
+  );
+  const output = price(
+    [pricing.completion, pricing.output, pricing.output_cost_per_token, pricing.outputCostPerToken],
+    [pricing.output_per_1m_tokens, pricing.output_per_million, pricing.outputPer1MTokens]
+  );
+  const listed = (...values) => values.filter((value) => value !== null);
+  const cacheRead = price(listed(pricing.input_cache_read, pricing.cache_read), listed(pricing.cache_read_input_per_million));
+  const cacheWrite = price(listed(pricing.input_cache_write, pricing.cache_write), listed(pricing.cache_write_input_per_million));
   const cost = {
     input: input ?? 0,
-    output: output ?? 0
+    output: output ?? 0,
+    ...cacheRead != null ? { cache_read: cacheRead } : {},
+    ...cacheWrite != null ? { cache_write: cacheWrite } : {}
   };
-  const cacheRead = perMillion(toNumber(pricing.input_cache_read) ?? toNumber(pricing.cache_read)) ?? toNumber(pricing.cache_read_input_per_million);
-  const cacheWrite = perMillion(toNumber(pricing.input_cache_write) ?? toNumber(pricing.cache_write)) ?? toNumber(pricing.cache_write_input_per_million);
-  if (cacheRead !== void 0) cost.cache_read = cacheRead;
-  if (cacheWrite !== void 0) cost.cache_write = cacheWrite;
+  if (isPaidCost(cost)) return cost;
+  if ([input, output, cacheRead, cacheWrite].includes(null)) return null;
+  if (input === void 0 && output === void 0) return void 0;
   return cost;
 }
 function parseCloudflarePricing(priceValue) {
@@ -389,8 +415,11 @@ function parseCloudflarePricing(priceValue) {
     if (typeof item !== "object" || !item) continue;
     const row = item;
     const unit = String(row.unit || "").toLowerCase();
-    const price = Number(row.price);
-    if (!Number.isFinite(price)) continue;
+    const price = toNumber(row.price);
+    if (price === void 0) {
+      if (unit.includes("input") || unit.includes("output")) return void 0;
+      continue;
+    }
     if (unit.includes("input")) input = price;
     else if (unit.includes("output")) output = price;
   }
@@ -403,21 +432,25 @@ var LEGACY_NON_TOOL_MODELS = /* @__PURE__ */ new Set([
   "@cf/meta-llama/llama-2-7b-chat-hf-lora",
   "@cf/mistral/mistral-7b-instruct-v0.2-lora"
 ]);
-function parseModelList(body, npm) {
-  const rows = body.data ?? body.models ?? body.result ?? [];
+function parseModelList(body, template) {
+  const { npm } = template;
+  const rows = body?.data ?? body?.models ?? body?.result;
+  if (!Array.isArray(rows)) return [];
   const format = modelFormatForNpm(npm);
   const models = [];
   for (const row of rows) {
-    const rawId = (row.name?.startsWith("@cf/") || row.name?.startsWith("@hf/") ? row.name : row.id)?.trim();
+    const name = typeof row?.name === "string" ? row.name : void 0;
+    const idField = name?.startsWith("@cf/") || name?.startsWith("@hf/") ? name : row?.id;
+    const rawId = typeof idField === "string" ? idField.trim() : "";
     if (!rawId) continue;
     let contextWindowFromProps;
     let isFreeFromProps;
     let costFromProps;
-    if (Array.isArray(row.properties)) {
+    if (template.id === "cloudflare" && Array.isArray(row.properties)) {
       if (LEGACY_NON_TOOL_MODELS.has(rawId)) continue;
-      const cwProp = row.properties.find((p) => p.property_id === "context_window");
+      const cwProp = row.properties.find((p) => p?.property_id === "context_window");
       if (cwProp?.value) contextWindowFromProps = toNumber(cwProp.value);
-      const priceProp = row.properties.find((p) => p.property_id === "price");
+      const priceProp = row.properties.find((p) => p?.property_id === "price");
       const isRestrictedPaidPlan = rawId.includes("/glm-") || rawId.includes("/kimi-");
       if (isRestrictedPaidPlan) {
         costFromProps = parseCloudflarePricing(priceProp?.value);
@@ -431,9 +464,10 @@ function parseModelList(body, npm) {
     }
     const { id, upstreamModelId } = normalizeGoogleModelId(rawId, npm);
     const family = id.replace(/^@[a-z0-9_-]+\//i, "").split(/[-/:]/)[0] ?? id;
-    const cost = costFromProps ?? parseNativePricing(row.pricing);
+    const parsedCost = costFromProps ?? parseNativePricing(row.pricing);
+    const cost = parsedCost ?? void 0;
     const freeStatus = classifyFreeStatus({
-      model: { cost, isFree: row.isFree },
+      model: { cost, isFree: isFreeFromProps ?? (parsedCost !== null && row.isFree) },
       // Cloudflare standard models carry a list price but are covered by the free
       // daily Neuron allowance, so free access is a provider rule, not a price.
       freeAccess: isFreeFromProps === true
@@ -442,7 +476,7 @@ function parseModelList(body, npm) {
     const contextWindow2 = reportedWindow ?? resolveContextWindow(id);
     models.push({
       id,
-      name: normalizeGoogleDisplayName(row.name, id),
+      name: normalizeGoogleDisplayName(name, id),
       upstreamModelId,
       family,
       brand: deriveBrand(family),
@@ -559,13 +593,13 @@ async function fetchTemplateModels(template, apiKey, baseUrlOverride, extraHeade
     }
     if (template.id === "cheaper-inference") {
       const chat = "/v1/chat/completions";
-      const data = json.data?.filter((row) => Array.isArray(row.supported_endpoints) && row.supported_endpoints.includes(chat)).map((row) => ({
+      const data = json.data?.filter((row) => Array.isArray(row?.supported_endpoints) && row.supported_endpoints.includes(chat)).map((row) => ({
         ...row,
         supported_parameters: Array.isArray(row.supported_parameters) ? row.supported_parameters : row.supported_parameters?.[chat]
       }));
       json = { data };
     }
-    const models = parseModelList(json, template.npm);
+    const models = parseModelList(json, template);
     if (models.length === 0) {
       return {
         models: [],
@@ -1280,7 +1314,6 @@ async function fetchCommandCodeModels(baseUrl = COMMANDCODE_BASE_URL, apiKey) {
 }
 
 // src/registry/model-source.ts
-init_provider_templates();
 var MANUAL_ONLY_TEMPLATE_IDS = /* @__PURE__ */ new Set(["vertex", "bedrock", "azure"]);
 var MANUAL_ONLY_PROVIDER_IDS = /* @__PURE__ */ new Set(["google-vertex", "vertex", "bedrock", "azure"]);
 var MANUAL_ONLY_NPMS = /* @__PURE__ */ new Set([
@@ -1848,21 +1881,13 @@ async function refreshApiListProvider(provider, apiKey) {
     baseUrl: fetched.baseUrl
   };
 }
-function updateProviderCache(registry, providerId, models, baseUrl) {
-  const idx = registry.providers.findIndex((p) => p.id === providerId);
-  if (idx < 0) return;
+function saveProviderCache(provider, models, baseUrl) {
+  const current = loadRegistry(void 0, { persist: false });
+  const idx = current.providers.findIndex((p) => p.id === provider.id);
+  const existing = current.providers[idx];
+  if (!existing || !sameProviderTarget(existing, provider)) return void 0;
   const now = localIsoTimestamp();
-  const currentProviders = new Map(loadRegistry().providers.map((p) => [p.id, p]));
-  for (const entry of registry.providers) {
-    const current = currentProviders.get(entry.id);
-    if (current) {
-      entry.manualModels = current.manualModels;
-      if (current.modelDisplayNameOverrides) entry.modelDisplayNameOverrides = current.modelDisplayNameOverrides;
-      else delete entry.modelDisplayNameOverrides;
-    }
-  }
-  const existing = registry.providers[idx];
-  registry.providers[idx] = {
+  const updated = {
     ...existing,
     refreshedAt: now,
     api: baseUrl ? { ...existing.api, url: baseUrl } : existing.api,
@@ -1871,6 +1896,9 @@ function updateProviderCache(registry, providerId, models, baseUrl) {
       models
     }
   };
+  current.providers[idx] = updated;
+  saveRegistry(current);
+  return updated;
 }
 function compatibleCachedModels(provider, models) {
   if (providerKind(provider.id) !== "antigravity") return models;
@@ -1880,7 +1908,7 @@ function compatibleCachedModels(provider, models) {
     agent: "claude"
   }));
 }
-async function refreshProviderModels(providerId, apiKey, registry = loadRegistry()) {
+async function refreshProviderModels(providerId, apiKey, registry = loadRegistry(), serverUrl) {
   const provider = registry.providers.find((p) => p.id === providerId);
   if (!provider) {
     return { id: providerId, name: providerId, ok: false, reason: "Provider not found." };
@@ -2002,7 +2030,8 @@ async function refreshProviderModels(providerId, apiKey, registry = loadRegistry
           reason: "API key not available \u2014 cannot refresh models."
         };
       }
-      const fetched = await refreshApiListProvider(provider, effectiveKey ?? "");
+      const target = serverUrl ? { ...provider, api: { ...provider.api, url: serverUrl } } : provider;
+      const fetched = await refreshApiListProvider(target, effectiveKey ?? "");
       if (fetched.error) {
         if ((fetched.error.includes("rejected") || fetched.error.includes("401") || fetched.error.includes("403")) && cachedModelCount(provider) > 0) {
           return skipWithCachedModels(
@@ -2034,14 +2063,18 @@ async function refreshProviderModels(providerId, apiKey, registry = loadRegistry
         reason: "Cloud Code returned no usable Antigravity models \u2014 kept the existing model cache."
       };
     }
-    updateProviderCache(registry, providerId, enriched, baseUrl);
-    saveRegistry(registry);
+    const updated = saveProviderCache(provider, enriched, baseUrl);
+    if (!updated) {
+      return { id: provider.id, name: provider.name, ok: false, reason: "Provider was removed or changed during refresh. Try again." };
+    }
+    const idx = registry.providers.indexOf(provider);
+    if (idx >= 0) registry.providers[idx] = updated;
     enrichPricingAsync();
     return {
       id: provider.id,
-      name: provider.name,
+      name: updated.name,
       ok: true,
-      modelCount: getAgentProviderModels(registry.providers.find((p) => p.id === providerId)).length,
+      modelCount: getAgentProviderModels(updated).length,
       previousModelCount: provider.refreshedAt ? previousModelCount : void 0,
       reason: [oauthFallbackReason, incompleteReason].filter(Boolean).join(" ") || void 0,
       ...refreshNotice ? { notice: refreshNotice } : {}
@@ -2070,8 +2103,8 @@ async function refreshProviderModelsBatch(providers, resolveKey, registry) {
   return { refreshed };
 }
 async function refreshAllProviderModels(resolveKey) {
-  const registry = loadRegistry();
   const opencodeKey = await readGlobalOpencodeCredential();
+  const registry = loadRegistry();
   if (opencodeKey) {
     let changed = false;
     if (!registry.providers.some((p) => p.id === "zen")) {
@@ -2120,19 +2153,25 @@ async function removeProviderFromRegistry(id, opts) {
   if (index < 0) {
     return { removed: false, id, credentialDeleted: false, error: `Provider not found: ${id}` };
   }
+  const { freePool } = loadPreferences();
+  const receipts = freePool?.receipts.filter((receipt) => receipt.member.providerId !== id);
+  if (freePool && receipts && receipts.length !== freePool.receipts.length) {
+    savePreferences({ freePool: { ...freePool, receipts } });
+  }
   const [removedProvider] = registry.providers.splice(index, 1);
   saveRegistry(registry);
-  const favorites = loadPreferences().favoriteModels ?? [];
-  const remainingFavorites = favorites.filter((favorite) => favorite.providerId !== id);
-  if (remainingFavorites.length !== favorites.length) {
-    savePreferences({ favoriteModels: remainingFavorites });
-  }
   let credentialDeleted = false;
-  if (opts?.deleteCredential !== false) {
-    const parsed = parseAuthRef(removedProvider.authRef);
-    const shouldDelete = !credentialStillReferenced(removedProvider.authRef, registry.providers);
-    if (shouldDelete && parsed?.kind === "keyring") {
-      credentialDeleted = await deleteProviderCredential(removedProvider.authRef);
+  try {
+    const favorites = loadPreferences().favoriteModels ?? [];
+    const remainingFavorites = favorites.filter((favorite) => favorite.providerId !== id);
+    if (remainingFavorites.length !== favorites.length) savePreferences({ favoriteModels: remainingFavorites });
+  } finally {
+    if (opts?.deleteCredential !== false) {
+      const parsed = parseAuthRef(removedProvider.authRef);
+      const shouldDelete = !credentialStillReferenced(removedProvider.authRef, registry.providers);
+      if (shouldDelete && parsed?.kind === "keyring") {
+        credentialDeleted = await deleteProviderCredential(removedProvider.authRef);
+      }
     }
   }
   return {
@@ -2163,9 +2202,9 @@ function setModelHidden(providerId, modelId, hidden) {
   const registry = loadRegistry();
   const provider = registry.providers.find((p) => p.id === providerId);
   if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
-  if (!getProviderModels(provider).some((m) => m.id === modelId)) {
-    return { ok: false, error: `Model not found: ${modelId}` };
-  }
+  const model = providerModelsById(provider).get(modelId);
+  if (!model) return { ok: false, error: `Model not found: ${modelId}` };
+  modelId = model.id;
   const ids = new Set(provider.hiddenModelIds ?? []);
   if (hidden) ids.add(modelId);
   else ids.delete(modelId);
@@ -2191,9 +2230,9 @@ function setModelMarkedFree(providerId, modelId, free) {
   const registry = loadRegistry();
   const provider = registry.providers.find((p) => p.id === providerId);
   if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
-  if (!getProviderModels(provider).some((m) => m.id === modelId)) {
-    return { ok: false, error: `Model not found: ${modelId}` };
-  }
+  const model = providerModelsById(provider).get(modelId);
+  if (!model) return { ok: false, error: `Model not found: ${modelId}` };
+  modelId = model.id;
   const ids = new Set(provider.freeModelIds ?? []);
   if (free) ids.add(modelId);
   else ids.delete(modelId);
@@ -2206,11 +2245,12 @@ function setModelsHidden(providerId, modelIds, hidden) {
   const registry = loadRegistry();
   const provider = registry.providers.find((p) => p.id === providerId);
   if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
-  const known = new Set(getProviderModels(provider).map((m) => m.id));
+  const known = providerModelsById(provider);
   const ids = new Set(provider.hiddenModelIds ?? []);
   let changed = 0;
-  for (const id of modelIds) {
-    if (!known.has(id) || ids.has(id) === hidden) continue;
+  for (const modelId of modelIds) {
+    const id = known.get(modelId)?.id;
+    if (!id || ids.has(id) === hidden) continue;
     if (hidden) ids.add(id);
     else ids.delete(id);
     changed++;
@@ -2245,7 +2285,7 @@ function setModelKindOverride(providerId, modelId, kind) {
   const registry = loadRegistry();
   const provider = registry.providers.find((p) => p.id === providerId);
   if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
-  if (!getProviderModels(provider).some((m) => m.id === modelId)) return { ok: false, error: `Model not found: ${modelId}` };
+  if (!providerModelsById(provider).has(modelId)) return { ok: false, error: `Model not found: ${modelId}` };
   if (kind !== null && !MODEL_KINDS.includes(kind)) return { ok: false, error: `Unknown model type: ${kind}` };
   const kinds = { ...provider.modelKindOverrides ?? {} };
   if (kind === null) delete kinds[modelId];
@@ -2259,9 +2299,9 @@ function setContextWindowOverride(providerId, modelId, contextWindow2, source = 
   const registry = loadRegistry();
   const provider = registry.providers.find((p) => p.id === providerId);
   if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
-  if (!getProviderModels(provider).some((m) => m.id === modelId)) {
-    return { ok: false, error: `Model not found: ${modelId}` };
-  }
+  const model = providerModelsById(provider).get(modelId);
+  if (!model) return { ok: false, error: `Model not found: ${modelId}` };
+  modelId = model.id;
   const overrides = { ...provider.contextWindowOverrides ?? {} };
   if (contextWindow2 === null) {
     delete overrides[modelId];
@@ -2423,13 +2463,6 @@ async function addOpencodeCloudAccount(key) {
     } : {}
   };
 }
-function setRegistrySubscriptionFilter(providerId, filter) {
-  const registry = loadRegistry();
-  const provider = registry.providers.find((p) => p.id === providerId);
-  if (!provider) return;
-  provider.subscriptionFilter = filter;
-  saveRegistry(registry);
-}
 function toggleProviderEnabled(id) {
   const registry = loadRegistry();
   const provider = registry.providers.find((p) => p.id === id);
@@ -2437,16 +2470,6 @@ function toggleProviderEnabled(id) {
   provider.enabled = !provider.enabled;
   saveRegistry(registry);
   return { toggled: true, enabled: provider.enabled };
-}
-function setProviderServerUrl(id, baseUrl) {
-  const registry = loadRegistry();
-  const provider = registry.providers.find((p) => p.id === id);
-  if (!provider) throw new Error(`Provider not found: ${id}`);
-  provider.api = { ...provider.api, url: baseUrl };
-  if (provider.modelsCache) {
-    provider.modelsCache = { ...provider.modelsCache, models: provider.modelsCache.models.map((m) => ({ ...m, apiUrl: baseUrl })) };
-  }
-  saveRegistry(registry);
 }
 
 export {
@@ -2483,12 +2506,8 @@ export {
   setModelKindOverride,
   setContextWindowOverride,
   setModelDisplayNameOverride,
-  addZenRegistryStub,
-  addGoRegistryStub,
   ensureOpencodeCloudProviders,
   addOpencodeCloudFromApiKey,
-  setRegistrySubscriptionFilter,
-  toggleProviderEnabled,
-  setProviderServerUrl
+  toggleProviderEnabled
 };
-//# sourceMappingURL=chunk-EPNSVYXT.js.map
+//# sourceMappingURL=chunk-2XIRHS7Y.js.map

@@ -2,21 +2,23 @@
 import {
   buildIntelligenceLookup,
   loadIntelligenceCache
-} from "./chunk-LBMWNUK4.js";
+} from "./chunk-QKKPOTWC.js";
 import {
   clearDisabledPoolMember,
   clearPoolMemberHealth,
   disabledMessage,
   disabledPoolMembers,
-  readBody,
-  recordTestPoolFailure,
-  sendJson
-} from "./chunk-GOL7FHHR.js";
+  memberEndpointRevision,
+  recordTestPoolFailure
+} from "./chunk-3OAVTLDC.js";
+import {
+  modelTestGuard
+} from "./chunk-AT5QVJGH.js";
 import {
   recordModelTestResult
-} from "./chunk-EPNSVYXT.js";
+} from "./chunk-2XIRHS7Y.js";
 import {
-  fetchProviderCatalog,
+  fetchPoolCatalog,
   groupPoolActivity,
   meetsContextFloor,
   poolDiagnostic,
@@ -25,36 +27,32 @@ import {
   readPoolActivity,
   summarizePoolEvents,
   verifyConfiguredPoolMember
-} from "./chunk-KJDVNA3L.js";
+} from "./chunk-VRSR7FGG.js";
 import {
   addFreePoolMember,
-  classifyFreeStatus,
   currentPoolReceipt,
-  guessModelKindFromName,
   loadPreferences,
-  loadRegistry,
-  modelsDevModelKind,
+  memberUnchanged,
   moveFreePoolMemberTo,
-  nameKindOutranksChatTest,
   parseFreePool,
-  poolEndpointRevision,
+  poolModelRevision,
   removeFreePoolMember,
   savePreferences
-} from "./chunk-D5VXHRU4.js";
+} from "./chunk-PYGO7XZ6.js";
+import {
+  classifyFreeStatus,
+  guessModelKindFromName,
+  loadRegistry,
+  modelsDevModelKind,
+  nameKindOutranksChatTest,
+  readBody,
+  responseAbortSignal,
+  sendJson
+} from "./chunk-SBBP2ELC.js";
 
 // src/ui/pool-api.ts
 var verifying = /* @__PURE__ */ new Set();
 var memberKey = (member) => JSON.stringify([member.providerId, member.modelId]);
-function revision(provider, model) {
-  return poolEndpointRevision({
-    providerId: provider.id,
-    authRef: provider.authRef,
-    npm: model.npm,
-    baseURL: model.apiBaseUrl,
-    upstreamModelId: model.upstreamModelId,
-    headers: provider.headers
-  });
-}
 function candidateKind(providerId, modelId) {
   const provider = loadRegistry().providers.find((item) => item.id === providerId);
   if (!provider) return {};
@@ -73,7 +71,7 @@ function isFreeListEntry(model) {
   return Boolean(model.isFree || model.freeStatus === "verified_free" || model.freeStatus === "free_provider" || model.cost && model.cost.input === 0 && model.cost.output === 0);
 }
 function contextSourceFor(providerId, model) {
-  const override = loadRegistry().providers.find((item) => item.id === providerId)?.contextWindowOverrides?.[model.id];
+  const override = loadRegistry().providers.find((item) => item.id === providerId)?.contextWindowOverrides?.[model.registryModelId ?? model.id];
   if (override?.source === "user") return "set";
   if (override?.source === "measured") return "measured";
   return model.contextWindowEstimated === true ? "estimate" : void 0;
@@ -111,17 +109,37 @@ function testResultFor(providerId, modelId) {
 function poolMember(pool, member) {
   return pool.members.some((item) => item.providerId === member.providerId && item.modelId === member.modelId);
 }
-function saveReceipts(member, receipt) {
-  const current = parseFreePool(loadPreferences().freePool);
-  const next = parseFreePool({
-    ...current,
-    receipts: [
-      ...current.receipts.filter((item) => item.member.providerId !== member.providerId || item.member.modelId !== member.modelId),
-      ...receipt ? [receipt] : []
-    ]
-  });
-  savePreferences({ freePool: next });
-  return next;
+async function beginVerification(member, providers, signal, initial, startedAt, sameTest, alreadyTested = false) {
+  const revision = memberEndpointRevision(providers, member);
+  const disabled = (await disabledPoolMembers(providers, { members: [member] })).get(member.providerId + "/" + member.modelId);
+  signal.throwIfAborted();
+  if (alreadyTested && disabled && disabled.since >= startedAt) throw new Error("Pool member changed during Test");
+  const unchanged = (guard) => (pool = loadPreferences().freePool) => !signal.aborted && memberUnchanged(member, initial, pool) && guard(revision);
+  const current = unchanged(sameTest.canVerify);
+  const canRecord = unchanged(sameTest.canRecord);
+  function save(receipt) {
+    const pool = parseFreePool(loadPreferences().freePool);
+    signal.throwIfAborted();
+    const unchanged2 = receipt ? current(pool) : canRecord(pool);
+    if (!unchanged2) throw new Error("Pool member changed during verification");
+    const receipts = pool.receipts.filter((item) => item.member.providerId !== member.providerId || item.member.modelId !== member.modelId);
+    if (receipt) receipts.push(receipt);
+    savePreferences({ freePool: parseFreePool({ ...pool, receipts }) });
+  }
+  return {
+    current,
+    canRecord,
+    invalidate: () => save(),
+    confirm: async (receipt) => {
+      const accepted = await clearDisabledPoolMember(member, receipt.endpointRevision, void 0, {
+        signal,
+        disabled,
+        startedAt,
+        beforeClear: () => save(receipt)
+      });
+      if (!accepted) throw new Error("Pool health changed or the receipt could not be saved");
+    }
+  };
 }
 function invalidateUiPoolMember(providerId, modelId) {
   try {
@@ -136,29 +154,53 @@ function invalidateUiPoolMember(providerId, modelId) {
 }
 async function verifyUiPoolMember(providerId, modelId, signal, options = {}) {
   try {
-    const providers = await fetchProviderCatalog();
+    const startedAt = options.startedAt ?? Date.now();
+    const initial = options.initial ?? parseFreePool(loadPreferences().freePool);
+    const sameTest = modelTestGuard({ providerId, modelId });
+    const providers = options.providers ?? await fetchPoolCatalog().catch((error) => {
+      if (options.evidence?.tools === "failed") return [];
+      throw error;
+    });
     const provider = providers.find((item) => item.id === providerId);
     const model = provider?.models.find((item) => item.id === modelId);
     const member = { providerId, modelId };
+    if (options.evidence?.tools === "failed") {
+      signal.throwIfAborted();
+      if (!memberUnchanged(member, initial, loadPreferences().freePool) || !sameTest.canRetire(provider && model?.npm ? poolModelRevision(provider, model) : void 0)) {
+        return { ok: false, status: "skipped", reason: "pool-member-changed" };
+      }
+      invalidateUiPoolMember(providerId, modelId);
+    }
     if (!provider || !model || poolMembershipProblem(provider, model)) return void 0;
     if (poolRoutingProblem(provider, model)) return { ok: false, status: "skipped", reason: "unverified-context-window" };
+    if (options.evidence?.tools === "failed") return { ok: false, status: "skipped", reason: "probe-failed" };
     const key = memberKey(member);
     if (verifying.has(key)) return { ok: false, status: "skipped", reason: "verification-in-progress" };
     verifying.add(key);
     try {
-      const result = await verifyConfiguredPoolMember(member, providers, signal, options);
+      signal.throwIfAborted();
+      const check = await beginVerification(member, providers, signal, initial, startedAt, sameTest, !!options.evidence);
+      if (!check.current()) return { ok: false, status: "skipped", reason: "pool-member-changed" };
+      const result = await verifyConfiguredPoolMember(member, providers, signal, {
+        evidence: options.evidence,
+        reasoning: options.reasoning,
+        current: check.current
+      });
+      signal.throwIfAborted();
       if (result.status !== "verified") {
+        if (result.poolFailure?.kind === "canceled") return { ok: false, status: "skipped", reason: "verification-canceled" };
+        if (result.reason === "pool-member-changed") return { ok: false, status: "skipped", reason: result.reason };
         if (result.poolFailure && (result.poolFailure.kind === "disabled" || result.poolFailure.kind === "missing")) {
           try {
             const currentPool = parseFreePool(loadPreferences().freePool);
             if (poolMember(currentPool, member)) {
-              await recordTestPoolFailure(member, providers, result.poolFailure);
+              await recordTestPoolFailure(member, providers, result.poolFailure, void 0, check.current);
             }
           } catch {
           }
         }
         try {
-          saveReceipts(member, void 0);
+          check.invalidate();
         } catch (error) {
           return { ok: false, status: "skipped", reason: "receipt-save-failed", diagnostic: poolDiagnostic(error) };
         }
@@ -170,28 +212,38 @@ async function verifyUiPoolMember(providerId, modelId, signal, options = {}) {
         };
       }
       try {
-        saveReceipts(member, result.receipt);
+        await check.confirm(result.receipt);
       } catch (error) {
         return { ok: false, status: "skipped", reason: "receipt-save-failed", diagnostic: poolDiagnostic(error) };
       }
-      await clearDisabledPoolMember(member, result.receipt.endpointRevision);
       return { ok: true, status: "verified", receipt: result.receipt };
     } finally {
       verifying.delete(key);
     }
   } catch (error) {
+    if (signal.aborted) {
+      return { ok: false, status: "skipped", reason: signal.reason?.name === "TimeoutError" ? "probe-timeout" : "verification-canceled" };
+    }
     return { ok: false, status: "skipped", reason: "pool-verification-failed", diagnostic: poolDiagnostic(error) };
   }
 }
-async function recordUiPoolTestFailure(providerId, modelId, failure) {
+async function recordUiPoolTestFailure(providerId, modelId, failure, signal) {
   if (!failure || failure.kind !== "disabled" && failure.kind !== "missing") {
     return { disabled: false };
   }
   try {
     const pool = parseFreePool(loadPreferences().freePool);
-    if (!poolMember(pool, { providerId, modelId })) return { disabled: false };
-    const providers = await fetchProviderCatalog();
-    return await recordTestPoolFailure({ providerId, modelId }, providers, failure);
+    const member = { providerId, modelId };
+    if (!poolMember(pool, member)) return { disabled: false };
+    const sameTest = modelTestGuard(member);
+    const providers = await fetchPoolCatalog();
+    return await recordTestPoolFailure(
+      member,
+      providers,
+      failure,
+      void 0,
+      () => !signal?.aborted && memberUnchanged(member, pool, loadPreferences().freePool) && sameTest.canRecord(memberEndpointRevision(providers, member))
+    );
   } catch {
     return { disabled: false };
   }
@@ -199,7 +251,9 @@ async function recordUiPoolTestFailure(providerId, modelId, failure) {
 async function checkUiPoolMember(providerId, modelId, signal, options = {}) {
   const started = Date.now();
   try {
-    const providers = options.providers ?? await fetchProviderCatalog();
+    const initial = parseFreePool(loadPreferences().freePool);
+    const sameTest = modelTestGuard({ providerId, modelId });
+    const providers = options.providers ?? await fetchPoolCatalog();
     const provider = providers.find((item) => item.id === providerId);
     const model = provider?.models.find((item) => item.id === modelId);
     const member = { providerId, modelId };
@@ -220,30 +274,38 @@ async function checkUiPoolMember(providerId, modelId, signal, options = {}) {
     }
     verifying.add(key);
     try {
-      const result = await verifyConfiguredPoolMember(member, providers, signal);
+      signal.throwIfAborted();
+      const check = await beginVerification(member, providers, signal, initial, started, sameTest);
+      if (!check.current()) return { ok: false, status: "unavailable", reason: "Pool member changed during verification" };
+      const result = await verifyConfiguredPoolMember(member, providers, signal, { current: check.current });
+      signal.throwIfAborted();
       const latencyMs = Date.now() - started;
       if (result.status === "verified") {
         try {
-          saveReceipts(member, result.receipt);
+          await check.confirm(result.receipt);
         } catch (error) {
           return { ok: false, status: "failed", reason: "receipt-save-failed", diagnostic: poolDiagnostic(error), latencyMs };
         }
-        await clearDisabledPoolMember(member, result.receipt.endpointRevision);
         try {
-          const prev = testResultFor(provider.id, model.id);
-          const ctxConfirmed = prev?.contextConfirmed === true || contextSourceFor(provider.id, model) === "measured" || contextSourceFor(provider.id, model) === "set";
-          recordModelTestResult(provider.id, model.id, {
-            ok: true,
-            latencyMs,
-            toolsPassed: true,
-            ...ctxConfirmed ? { contextConfirmed: true } : {},
-            ...result.receipt.contextWindow ? { contextWindow: result.receipt.contextWindow } : {}
-          });
+          if (!signal.aborted && sameTest.canVerify()) {
+            const prev = testResultFor(provider.id, model.id);
+            const ctxConfirmed = prev?.contextConfirmed === true || contextSourceFor(provider.id, model) === "measured" || contextSourceFor(provider.id, model) === "set";
+            recordModelTestResult(provider.id, model.id, {
+              ok: true,
+              latencyMs,
+              toolsPassed: true,
+              ...ctxConfirmed ? { contextConfirmed: true } : {},
+              ...result.receipt.contextWindow ? { contextWindow: result.receipt.contextWindow } : {}
+            });
+          }
         } catch {
         }
         return { ok: true, status: "verified", latencyMs };
       }
       const failure = result.poolFailure;
+      if (failure?.kind === "canceled") {
+        return { ok: false, status: "transient", transient: true, reason: "Verification canceled", latencyMs };
+      }
       const rateLimited = failure?.kind === "rate-limit" || failure?.kind === "quota";
       const isTransient = rateLimited || failure?.kind === "transient" || result.reason === "probe-timeout";
       let disabled = false;
@@ -251,14 +313,17 @@ async function checkUiPoolMember(providerId, modelId, signal, options = {}) {
       if (failure?.kind === "disabled" || failure?.kind === "missing") {
         const currentPool = parseFreePool(loadPreferences().freePool);
         if (poolMember(currentPool, member)) {
-          const recorded = await recordTestPoolFailure(member, providers, failure);
+          const recorded = await recordTestPoolFailure(member, providers, failure, void 0, check.current);
           disabled = recorded.disabled;
           disabledNote = recorded.note ?? failure.note;
         }
       }
+      if (result.reason === "pool-member-changed" || !check.canRecord()) {
+        return { ok: false, status: "unavailable", reason: "Pool member changed during verification" };
+      }
       if (!isTransient || !options.preserveReceiptOnTransient) {
         try {
-          saveReceipts(member, void 0);
+          check.invalidate();
         } catch {
         }
       }
@@ -338,6 +403,10 @@ async function checkUiPoolMember(providerId, modelId, signal, options = {}) {
       verifying.delete(key);
     }
   } catch (error) {
+    if (signal.aborted) {
+      const reason = signal.reason?.name === "TimeoutError" ? "Timed out waiting for response" : "Verification canceled";
+      return { ok: false, status: "transient", transient: true, reason, latencyMs: Date.now() - started };
+    }
     return {
       ok: false,
       status: "transient",
@@ -351,63 +420,60 @@ async function checkUiPoolMember(providerId, modelId, signal, options = {}) {
 async function handlePoolApi(req, res) {
   try {
     let catalog;
-    const loadCatalog = async () => catalog ??= await fetchProviderCatalog();
-    let pool = parseFreePool(loadPreferences().freePool);
+    const loadCatalog = async () => catalog ??= await fetchPoolCatalog();
+    const readPool = () => parseFreePool(loadPreferences().freePool);
     if (req.method === "POST") {
       const body = JSON.parse(await readBody(req));
       if ("receipts" in body) throw new Error("Capability receipts are created only by verification");
-      if (body.action === "effort") pool = parseFreePool({ ...pool, effort: body.effort });
+      let pool2 = readPool();
+      if (body.action === "effort") pool2 = parseFreePool({ ...pool2, effort: body.effort });
       else if (body.action === "enabled") {
         if (typeof body.enabled !== "boolean") throw new Error("enabled must be true or false");
-        pool = parseFreePool({ ...pool, enabled: body.enabled });
-      } else if (body.action === "remove-batch") {
-        if (!Array.isArray(body.members) || body.members.length === 0) {
+        pool2 = parseFreePool({ ...pool2, enabled: body.enabled });
+      } else if (body.action === "remove" || body.action === "remove-batch") {
+        const batch = body.action === "remove-batch";
+        const members = batch ? body.members : [body];
+        if (!Array.isArray(members) || members.length === 0) {
           throw new Error("Provide a non-empty list of members to remove");
         }
         const targets = [];
-        for (const item of body.members) {
+        for (const item of members) {
           if (!item || typeof item.providerId !== "string" || typeof item.modelId !== "string") {
-            throw new Error("Each member to remove must specify providerId and modelId");
+            throw new Error(batch ? "Each member to remove must specify providerId and modelId" : "Choose a provider account and model");
           }
           targets.push({ providerId: item.providerId, modelId: item.modelId });
         }
         const providers2 = await loadCatalog().catch(() => []);
-        let latest = parseFreePool(loadPreferences().freePool);
+        let latest = readPool();
         const oldReceipts = latest.receipts;
         let removed = 0;
         for (const target of targets) {
           const before = latest.members.length;
           latest = removeFreePoolMember(latest, target);
           if (latest.members.length < before) removed += 1;
-          await clearPoolMemberHealth(target, providers2, oldReceipts);
         }
         savePreferences({ freePool: latest });
-        sendJson(res, 200, { ok: true, removed });
+        for (const target of targets) await clearPoolMemberHealth(target, providers2, oldReceipts);
+        if (!res.destroyed) sendJson(res, 200, batch ? { ok: true, removed } : { ok: true });
         return;
       } else {
         const member = { providerId: body.providerId, modelId: body.modelId };
         if (typeof member.providerId !== "string" || typeof member.modelId !== "string") throw new Error("Choose a provider account and model");
-        const index = pool.members.findIndex((item) => item.providerId === member.providerId && item.modelId === member.modelId);
+        const index = pool2.members.findIndex((item) => item.providerId === member.providerId && item.modelId === member.modelId);
         if (body.action === "add") {
           const provider = (await loadCatalog()).find((item) => item.id === member.providerId);
           const model = provider?.models.find((item) => item.id === member.modelId);
           if (!provider || !model) throw new Error("Model is unavailable or hidden");
           const reason = poolMembershipProblem(provider, model) ?? failedTestProblem(member.providerId, member.modelId);
           if (reason) throw new Error(reason);
-          pool = addFreePoolMember(pool, member);
-        } else if (body.action === "remove") {
-          const providers2 = await loadCatalog().catch(() => []);
-          const fresh = parseFreePool(loadPreferences().freePool);
-          const oldReceipts = fresh.receipts;
-          pool = removeFreePoolMember(fresh, member);
-          await clearPoolMemberHealth(member, providers2, oldReceipts);
+          pool2 = addFreePoolMember(readPool(), member);
         } else if (body.action === "move") {
           if (index < 0) throw new Error("Invalid priority change");
           if (Number.isInteger(body.toIndex)) {
-            pool = moveFreePoolMemberTo(pool, member, body.toIndex);
+            pool2 = moveFreePoolMemberTo(pool2, member, body.toIndex);
           } else if ([-1, 1].includes(body.direction)) {
             const next = index + body.direction;
-            if (next >= 0 && next < pool.members.length) pool = moveFreePoolMemberTo(pool, member, next);
+            if (next >= 0 && next < pool2.members.length) pool2 = moveFreePoolMemberTo(pool2, member, next);
           } else throw new Error("Invalid priority change");
         } else if (body.action === "check") {
           if (index < 0) throw new Error("Add the model to the pool first");
@@ -431,23 +497,33 @@ async function handlePoolApi(req, res) {
           return;
         } else if (body.action === "verify") {
           if (index < 0) throw new Error("Add the model to the pool first");
+          const disconnected = responseAbortSignal(res);
+          if (disconnected.aborted) return;
+          const sameTest = modelTestGuard(member);
           const provider = (await loadCatalog()).find((item) => item.id === member.providerId);
+          if (res.destroyed || disconnected.aborted) return;
           const model = provider?.models.find((item) => item.id === member.modelId);
           if (!provider || !model) throw new Error("Model is unavailable or hidden");
-          const result = await verifyUiPoolMember(member.providerId, member.modelId, AbortSignal.timeout(body.reasoning === true ? 1e5 : 2e4), { reasoning: body.reasoning === true });
+          if (!sameTest.canVerify(poolModelRevision(provider, model))) throw new Error("Pool member changed during verification");
+          const reasoning = body.reasoning === true;
+          const signal = AbortSignal.any([disconnected, AbortSignal.timeout(reasoning ? 1e5 : 2e4)]);
+          const result = await verifyUiPoolMember(member.providerId, member.modelId, signal, { reasoning, initial: pool2, providers: catalog });
+          if (res.destroyed || disconnected.aborted) return;
           if (!result) throw new Error("Model is not eligible for the free pool");
           if (!result.ok) throw new Error(result.reason ?? "Verification failed");
-          pool = parseFreePool(loadPreferences().freePool);
+          sendJson(res, 200, { ok: true });
+          return;
         } else throw new Error("Unknown pool action");
       }
-      savePreferences({ freePool: pool });
-      sendJson(res, 200, { ok: true });
+      savePreferences({ freePool: pool2 });
+      if (!res.destroyed) sendJson(res, 200, { ok: true });
       return;
     }
+    const pool = readPool();
     const providers = await loadCatalog();
     sendJson(res, 200, { ...poolView(providers, pool, await disabledPoolMembers(providers, pool)), activity: poolActivityView() });
   } catch (error) {
-    sendJson(res, 400, { error: error instanceof Error ? error.message : "Unable to update the free pool" });
+    if (!res.destroyed) sendJson(res, 400, { error: error instanceof Error ? error.message : "Unable to update the free pool" });
   }
 }
 function poolActivityView() {
@@ -477,7 +553,7 @@ function poolView(providers, pool, disabled = /* @__PURE__ */ new Map()) {
     };
     const membershipProblem = poolMembershipProblem(provider, model);
     const routingProblem = poolRoutingProblem(provider, model);
-    const receipt = membershipProblem ? void 0 : currentPoolReceipt(pool.receipts, raw, revision(provider, model), Date.now());
+    const receipt = routingProblem ? void 0 : currentPoolReceipt(pool.receipts, raw, poolModelRevision(provider, model), Date.now(), model);
     const off = membershipProblem ? void 0 : disabled.get(raw.providerId + "/" + raw.modelId);
     const lastTest = testResultFor(provider.id, model.id);
     const noToolsNote = !receipt && lastTest?.ok && lastTest.toolsPassed === false ? "Tool calling was not confirmed in the last test (required for the Relay Free Pool)." : void 0;
@@ -486,7 +562,7 @@ function poolView(providers, pool, disabled = /* @__PURE__ */ new Map()) {
       ...raw,
       status: membershipProblem ? "Unavailable" : off ? "Disabled" : routingProblem ? "Needs test" : receipt ? "Ready" : "Needs test",
       reason: membershipProblem ?? (off ? disabledMessage(off.note) : routingProblem ?? noToolsNote),
-      // The window routing actually uses is the one saved by the last Test; it can lag a size set or measured since.
+      // A higher limit still needs a new Test.
       routingContextWindow: receipt?.contextWindow,
       ...lastTest ? { testResult: lastTest } : {},
       targets: receipt?.targets ?? [],
@@ -524,4 +600,4 @@ export {
   handlePoolApi,
   poolView
 };
-//# sourceMappingURL=chunk-XCREVZXG.js.map
+//# sourceMappingURL=chunk-3Q5VKJQO.js.map

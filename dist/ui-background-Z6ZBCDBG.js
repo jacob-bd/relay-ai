@@ -8,7 +8,6 @@ import {
 } from "./chunk-4BVKM3FX.js";
 import "./chunk-K3VLZXMD.js";
 import "./chunk-XEH2JMTL.js";
-import "./chunk-JIDIH7DS.js";
 export {
   announceBackgroundUi,
   ensureBackgroundUi,
@@ -16,4 +15,4 @@ export {
   releaseBackgroundUi,
   shouldEnsureBackgroundUi
 };
-//# sourceMappingURL=ui-background-QC2VFK67.js.map
+//# sourceMappingURL=ui-background-Z6ZBCDBG.js.map

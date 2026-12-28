@@ -9,9 +9,8 @@ import {
   resolveVertexLocation,
   resolveVertexProject,
   saveVertexModelEntries
-} from "./chunk-W32XKRNU.js";
+} from "./chunk-MOCB2MGN.js";
 import "./chunk-XEH2JMTL.js";
-import "./chunk-JIDIH7DS.js";
 export {
   DEFAULT_VERTEX_MODELS,
   defaultAdcCredentialsPath,
@@ -23,4 +22,4 @@ export {
   resolveVertexProject,
   saveVertexModelEntries
 };
-//# sourceMappingURL=vertex-env-PEFD3YSA.js.map
+//# sourceMappingURL=vertex-env-XUIFWCCD.js.map

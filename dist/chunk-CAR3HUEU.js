@@ -6,17 +6,26 @@ import {
   anthropicErrorType,
   deepMergeProviderOptions,
   effortProviderOptions,
+  generateTextStreamingIfRequired,
+  generatedParts,
+  openSdkStream,
+  thinkingProviderOptions,
+  upstreamHttpStatus
+} from "./chunk-PYGO7XZ6.js";
+import {
+  MAX_MODEL_CATALOG,
   encodeToolUseId,
   grabRoundTripSignature,
+  isProviderTool,
+  isToolInput,
+  isTruncated,
   serializeToolResultContent,
   splitToolUseId,
   sseChunk,
-  thinkingProviderOptions,
-  upstreamHttpStatus
-} from "./chunk-D5VXHRU4.js";
-import {
-  MAX_MODEL_CATALOG
-} from "./chunk-6MKWHYFM.js";
+  streamFinishError,
+  withoutToolCalls,
+  wrapToolInput
+} from "./chunk-SBBP2ELC.js";
 
 // src/subagent-route-registry.ts
 import { randomUUID } from "crypto";
@@ -208,8 +217,7 @@ function normalizeClaudeAgentInput(input, routing) {
   }
   throw new UnavailableSubagentModelError(selector, routing);
 }
-function prepareClaudeAgentInput(input, routing) {
-  const normalized = normalizeClaudeAgentInput(input, routing);
+function registerClaudeAgentInput(normalized, routing) {
   const decision = normalized.decision;
   if (decision.kind === "fork") return normalized;
   if (!routing.registerSubagentRoute) return normalized;
@@ -253,7 +261,7 @@ function augmentClaudeAgentTool(tool2, routing) {
 }
 
 // src/sdk-adapter.ts
-import { streamText, generateText, tool, jsonSchema } from "ai";
+import { tool, jsonSchema } from "ai";
 
 // src/tool-search.ts
 var TOOL_SEARCH_TYPE_PREFIX = "tool_search_tool";
@@ -376,20 +384,18 @@ function toolResultOutput(content) {
 }
 function annotateToolNames(messages) {
   const nameById = /* @__PURE__ */ new Map();
+  const unmatched = [];
   for (const msg of messages) {
     if (!Array.isArray(msg.content)) continue;
     for (const b of msg.content) {
       if (b.type === "tool_use" && b.id && b.name) nameById.set(splitToolUseId(b.id).rawId, b.name);
-    }
-  }
-  for (const msg of messages) {
-    if (!Array.isArray(msg.content)) continue;
-    for (const b of msg.content) {
       if (b.type === "tool_result" && b.tool_use_id) {
         b._name = nameById.get(splitToolUseId(b.tool_use_id).rawId);
+        if (!b._name) unmatched.push(b);
       }
     }
   }
+  for (const b of unmatched) b._name = nameById.get(splitToolUseId(b.tool_use_id).rawId);
 }
 function thinkingToSdkPart(block, npm) {
   const text = block.thinking ?? "";
@@ -481,7 +487,7 @@ function translateTools(anthropicTools, npm) {
 }
 function translateToolChoice(tc) {
   if (!tc) return void 0;
-  if (tc.type === "auto") return "auto";
+  if (tc.type === "auto" || tc.type === "none") return tc.type;
   if (tc.type === "any") return "required";
   if (tc.type === "tool" && tc.name) return { type: "tool", toolName: tc.name };
   return void 0;
@@ -536,6 +542,19 @@ function logSubagentDecision(log, decision) {
   if (!log || decision.kind === "fork" || decision.kind === "explicit") return;
   log(() => decision.kind === "family-fallback" ? `sdk Agent model "${decision.requestedModelId}" unavailable; using parent ${decision.resolvedModelId}` : `sdk Agent model ${decision.kind}: ${"requestedModelId" in decision ? `${decision.requestedModelId} -> ` : ""}${decision.resolvedModelId}`);
 }
+function deferredToolUse(part, seen, routing, log, start) {
+  const { toolName: name, toolCallId: id } = part;
+  const input = part.input == null ? part.input : wrapToolInput(part.input);
+  if (!id?.trim() || seen.has(id) || !name?.trim() || input == null || start?.toolName && start.toolName !== name) throw new Error("Invalid tool call");
+  seen.add(id);
+  const agent = routing && name === "Agent" ? normalizeClaudeAgentInput(input, routing) : void 0;
+  const signature = (start && grabRoundTripSignature(start)) ?? grabRoundTripSignature(part);
+  return Object.assign(() => {
+    const args = agent && routing ? registerClaudeAgentInput(agent, routing).input : input;
+    if (agent) logSubagentDecision(log, agent.decision);
+    return { type: "tool_use", id: part.getToolUseId?.() ?? encodeToolUseId(id, signature), name, input: stripNullInputs(args) };
+  }, { cutOff: !isToolInput(part.input) });
+}
 async function writeAnthropicStream(fullStream, modelId, write, log, estimatedInputTokens = 0, subagentRouting) {
   const messageId = "msg_" + Date.now();
   let blockIndex = -1;
@@ -544,6 +563,7 @@ async function writeAnthropicStream(fullStream, modelId, write, log, estimatedIn
   let pendingThinkingSig;
   const pendingToolStarts = /* @__PURE__ */ new Map();
   let finishReason = "end_turn";
+  let finished = false;
   let usage = { input_tokens: estimatedInputTokens, output_tokens: 0 };
   const emit = (event, data) => write(sseChunk(event, data));
   const ensureStart = () => {
@@ -563,8 +583,8 @@ async function writeAnthropicStream(fullStream, modelId, write, log, estimatedIn
     });
     started = true;
   };
-  const closeOpen = () => {
-    if (openType === "thinking") {
+  const closeOpen = (complete = true) => {
+    if (openType === "thinking" && (complete || pendingThinkingSig)) {
       emit("content_block_delta", {
         type: "content_block_delta",
         index: blockIndex,
@@ -582,7 +602,7 @@ async function writeAnthropicStream(fullStream, modelId, write, log, estimatedIn
     openType = type;
     emit("content_block_start", { type: "content_block_start", index: blockIndex, content_block: contentBlock });
   };
-  for await (const part of fullStream) {
+  const writeContent = (part) => {
     switch (part.type) {
       case "start":
         ensureStart();
@@ -614,74 +634,116 @@ async function writeAnthropicStream(fullStream, modelId, write, log, estimatedIn
           delta: { type: "text_delta", text: part.text ?? "" }
         });
         break;
-      case "text-end":
+    }
+  };
+  const pending = [];
+  const flushVisibleText = () => {
+    let newBlock = true;
+    for (const item of pending.splice(0)) {
+      if (typeof item === "function" || item.type !== "text-delta") {
+        newBlock = true;
+      } else if (item.text) {
+        if (newBlock) closeOpen(false);
+        writeContent(item);
+        newBlock = false;
+      }
+    }
+  };
+  const fail = (message, type = "api_error") => {
+    flushVisibleText();
+    emit("error", { type: "error", error: { type, message } });
+    return false;
+  };
+  const seen = /* @__PURE__ */ new Set();
+  const hosted = /* @__PURE__ */ new Set();
+  let incomplete = false;
+  const consume = (part) => {
+    switch (part.type) {
+      case "tool-input-start": {
+        const id = part.id ?? part.toolCallId ?? "";
+        if (isProviderTool(hosted, id, part)) break;
+        const previous = pendingToolStarts.get(id);
+        if (previous?.toolName && part.toolName && previous.toolName !== part.toolName) return fail("Invalid tool call");
+        pendingToolStarts.set(id, previous ? {
+          ...part,
+          toolName: previous.toolName || part.toolName,
+          providerMetadata: grabRoundTripSignature(previous) ? previous.providerMetadata : part.providerMetadata
+        } : part);
         break;
-      // Complete tool arguments before opening a block: calls may interleave.
-      case "tool-input-start":
-        pendingToolStarts.set(part.id ?? "", part);
-        break;
+      }
       case "tool-input-delta":
       case "tool-input-end":
         break;
       case "tool-call": {
-        finishReason = "tool_use";
-        const toolCallId = part.toolCallId ?? "";
-        const pendingStart = pendingToolStarts.get(toolCallId);
-        pendingToolStarts.delete(toolCallId);
-        closeOpen();
-        let input = part.input ?? {};
-        if (subagentRouting && part.toolName === "Agent") {
-          try {
-            const normalized = prepareClaudeAgentInput(part.input, subagentRouting);
-            logSubagentDecision(log, normalized.decision);
-            input = normalized.input;
-          } catch (error) {
-            if (error instanceof UnavailableSubagentModelError) {
-              emit("error", {
-                type: "error",
-                error: { type: anthropicErrorType(error.statusCode), message: error.message }
-              });
-              return;
-            }
-            throw error;
-          }
+        const inputId = part.toolCallId ?? "";
+        const start = pendingToolStarts.get(inputId);
+        pendingToolStarts.delete(inputId);
+        if (isProviderTool(hosted, inputId, part)) break;
+        try {
+          pending.push(deferredToolUse(part, seen, subagentRouting, log, start));
+        } catch (error) {
+          if (!(error instanceof UnavailableSubagentModelError)) return fail("Invalid tool call");
+          return fail(error.message, anthropicErrorType(error.statusCode));
         }
-        const sig = grabRoundTripSignature(pendingStart ?? part) ?? grabRoundTripSignature(part);
-        openBlock("tool", {
-          type: "tool_use",
-          id: encodeToolUseId(toolCallId, sig),
-          name: part.toolName,
-          input: {}
-        });
-        emit("content_block_delta", {
-          type: "content_block_delta",
-          index: blockIndex,
-          delta: { type: "input_json_delta", partial_json: JSON.stringify(stripNullInputs(input)) }
-        });
-        closeOpen();
         break;
       }
-      case "finish":
+      case "abort":
+        return fail(part.reason || "Upstream stream aborted");
+      case "finish": {
+        const failure = streamFinishError(part.finishReason, part.rawFinishReason);
+        if (failure) return fail(failure);
+        incomplete = isTruncated(part.finishReason);
+        if (pendingToolStarts.size && !incomplete) {
+          return fail("Upstream stream ended with incomplete tool arguments");
+        }
+        finished = true;
         if (part.totalUsage) {
           usage = toAnthropicUsage(part.totalUsage, estimatedInputTokens);
         }
-        if (part.finishReason === "tool-calls") finishReason = "tool_use";
+        if (!incomplete && (seen.size || !hosted.size && part.finishReason === "tool-calls")) finishReason = "tool_use";
         else if (part.finishReason === "length") finishReason = "max_tokens";
-        else if (part.finishReason === "stop" && finishReason !== "tool_use") finishReason = "end_turn";
         break;
+      }
       case "error": {
         const e = part.error;
-        const errMsg = e?.message || (typeof part.error === "string" ? part.error : JSON.stringify(e?.data ?? part.error));
+        const errMsg = e?.message || (typeof part.error === "string" ? part.error : JSON.stringify(e?.data ?? part.error)) || "Upstream stream failed";
         const errorType = anthropicErrorType(upstreamHttpStatus(part.error, errMsg));
         log?.(() => `sdk stream error (${errorType}): ${errMsg}`);
-        pendingToolStarts.clear();
-        closeOpen();
-        emit("error", { type: "error", error: { type: errorType, message: errMsg } });
-        return;
+        return fail(errMsg, errorType);
       }
       default:
-        break;
+        if (!pending.length) writeContent(part);
+        else if (part.type.startsWith("text-") || part.type.startsWith("reasoning-")) pending.push(part);
     }
+    return true;
+  };
+  try {
+    for await (const part of fullStream) if (!consume(part)) return;
+  } catch (error) {
+    try {
+      flushVisibleText();
+    } catch {
+    }
+    throw error;
+  }
+  if (!finished) {
+    fail("Upstream stream ended without a finish event");
+    return;
+  }
+  for (const item of pending) {
+    if (typeof item !== "function") {
+      writeContent(item);
+      continue;
+    }
+    if (incomplete && item.cutOff) continue;
+    const tool2 = item();
+    openBlock("tool", { ...tool2, input: {} });
+    emit("content_block_delta", {
+      type: "content_block_delta",
+      index: blockIndex,
+      delta: { type: "input_json_delta", partial_json: JSON.stringify(tool2.input) }
+    });
+    closeOpen();
   }
   closeOpen();
   ensureStart();
@@ -690,20 +752,9 @@ async function writeAnthropicStream(fullStream, modelId, write, log, estimatedIn
 }
 async function streamAnthropicResponse(model, params, modelId, write, log, estimatedInputTokens = 0) {
   const { subagentRouting, ...providerParams } = params;
-  const result = streamText({ model, ...providerParams, onError: () => {
-  } });
-  Promise.resolve(result.text).catch(() => {
-  });
-  Promise.resolve(result.toolCalls).catch(() => {
-  });
-  Promise.resolve(result.toolResults).catch(() => {
-  });
-  Promise.resolve(result.finishReason).catch(() => {
-  });
-  Promise.resolve(result.usage).catch(() => {
-  });
+  const { stream } = openSdkStream({ model, ...providerParams });
   await writeAnthropicStream(
-    result.stream,
+    params.toolChoice === "none" ? withoutToolCalls(stream) : stream,
     modelId,
     write,
     log,
@@ -713,53 +764,32 @@ async function streamAnthropicResponse(model, params, modelId, write, log, estim
 }
 async function generateAnthropicResponse(model, params, modelId, options) {
   const { subagentRouting, ...providerParams } = params;
-  let text;
-  let toolCalls;
-  let finishReason;
-  let usage;
-  if (options?.forceStream) {
-    let firstStreamError;
-    const r = streamText({
-      model,
-      ...providerParams,
-      onError: (event) => {
-        firstStreamError ??= event;
-      }
-    });
-    Promise.resolve(r.toolResults).catch(() => {
-    });
-    try {
-      [text, toolCalls, finishReason, usage] = await Promise.all([r.text, r.toolCalls, r.finishReason, r.usage]);
-    } catch (error) {
-      throw firstStreamError ? firstStreamError.error : error;
+  const result = await generateTextStreamingIfRequired(
+    { model, ...providerParams },
+    options?.forceStream
+  );
+  const { finishReason, usage } = result;
+  if (finishReason === "error") throw new Error("Upstream generation failed");
+  const seen = /* @__PURE__ */ new Set();
+  const content = [];
+  let hosted = false;
+  for (const part of generatedParts(result)) {
+    if (part.type === "text" && part.text) content.push({ type: "text", text: part.text });
+    if (part.type !== "tool-call" || params.toolChoice === "none") continue;
+    if (isTruncated(finishReason) && !isToolInput(part.input)) continue;
+    if (part.providerExecuted) {
+      hosted = true;
+      continue;
     }
-  } else {
-    const r = await generateText({ model, ...providerParams });
-    ({ text, toolCalls, finishReason, usage } = r);
+    content.push(deferredToolUse(part, seen, subagentRouting, options?.log));
   }
   return {
     id: "msg_" + Date.now(),
     type: "message",
     role: "assistant",
     model: modelId,
-    content: [
-      ...text ? [{ type: "text", text }] : [],
-      ...toolCalls.map((tc) => {
-        let input = tc.input;
-        if (subagentRouting && tc.toolName === "Agent") {
-          const normalized = prepareClaudeAgentInput(tc.input, subagentRouting);
-          logSubagentDecision(options?.log, normalized.decision);
-          input = normalized.input;
-        }
-        return {
-          type: "tool_use",
-          id: encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc)),
-          name: tc.toolName,
-          input: stripNullInputs(input)
-        };
-      })
-    ],
-    stop_reason: finishReason === "tool-calls" ? "tool_use" : finishReason === "length" ? "max_tokens" : "end_turn",
+    content: content.map((part) => typeof part === "function" ? part() : part),
+    stop_reason: seen.size && !isTruncated(finishReason) || params.toolChoice !== "none" && !hosted && finishReason === "tool-calls" ? "tool_use" : finishReason === "length" ? "max_tokens" : "end_turn",
     usage: toAnthropicUsage(usage)
   };
 }
@@ -774,4 +804,4 @@ export {
   streamAnthropicResponse,
   generateAnthropicResponse
 };
-//# sourceMappingURL=chunk-RB6YDBRM.js.map
+//# sourceMappingURL=chunk-CAR3HUEU.js.map

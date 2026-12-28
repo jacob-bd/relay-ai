@@ -4,7 +4,7 @@ import {
   invalidateUiPoolMember,
   recordUiPoolTestFailure,
   verifyUiPoolMember
-} from "./chunk-XCREVZXG.js";
+} from "./chunk-3Q5VKJQO.js";
 import {
   AA_SITE_URL,
   IntelligenceError,
@@ -14,7 +14,7 @@ import {
   loadIntelligenceCache,
   refreshIntelligence,
   removeIntelligence
-} from "./chunk-LBMWNUK4.js";
+} from "./chunk-QKKPOTWC.js";
 import {
   addProviderFromTemplate,
   buildDedupedModelRows,
@@ -32,10 +32,10 @@ import {
   gatewayProviderLabel,
   getRelayAccountUsage,
   hostFromHeader,
+  indexGatewayModels,
   isSubscriptionOAuthAcknowledgement,
   loadServerCatalog,
   normalizeFavoriteModels,
-  openAiIdCollisions,
   prepareServerPool,
   providerOptionsFromCatalog,
   readOAuthAccountLabel,
@@ -48,11 +48,8 @@ import {
   subscriptionOAuthRiskLines,
   summarizeServerProviders,
   supportsClaudeTransparentMode
-} from "./chunk-7KQJHWNM.js";
-import {
-  readBody,
-  sendJson
-} from "./chunk-GOL7FHHR.js";
+} from "./chunk-QKYQUVCR.js";
+import "./chunk-3OAVTLDC.js";
 import {
   DEFAULT_SERVER_UI_PORT,
   checkExistingServer,
@@ -63,6 +60,11 @@ import {
   removeOwnUiLock,
   writeUiLock
 } from "./chunk-K3VLZXMD.js";
+import "./chunk-CAR3HUEU.js";
+import {
+  modelTestGuard,
+  recordCompletedTest
+} from "./chunk-AT5QVJGH.js";
 import {
   TRUST_SYSTEM_CERTS_NOTICE,
   addCustomEndpointProvider,
@@ -71,11 +73,11 @@ import {
   ensureOpencodeCloudProviders,
   isSystemCaActive,
   isSystemCaSupported,
-  recordModelTestResult,
   refreshAllProviderModels,
   refreshProviderModels,
   removeProviderFromRegistry,
   renameProvider,
+  resolveModelSource,
   revertSystemCaTrust,
   setContextWindowOverride,
   setModelDisplayNameOverride,
@@ -84,50 +86,34 @@ import {
   setModelMarkedFree,
   setModelsHidden,
   updateCustomEndpointProvider
-} from "./chunk-EPNSVYXT.js";
+} from "./chunk-2XIRHS7Y.js";
 import {
+  currentCatalogReceipts,
   poolCatalogEntry
-} from "./chunk-5YQQDM6F.js";
+} from "./chunk-IVF6JBEV.js";
 import {
+  blacklistAgentForTarget,
   clearPoolActivity,
   fetchProviderCatalog,
   providersForCodexSubagents,
   providersForTarget
-} from "./chunk-KJDVNA3L.js";
-import {
-  copilotPlanTier
-} from "./chunk-QXNCSBTI.js";
-import "./chunk-RB6YDBRM.js";
+} from "./chunk-VRSR7FGG.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
 import "./chunk-UR4QFFSQ.js";
 import {
-  MODEL_KINDS,
-  classifyFreeStatus,
-  freeStatusLabel,
-  getAgentProviderModels,
   getAppPathOverride,
   getEnvServerPassword,
-  getModelDisplayNameOverride,
-  getProviderModels,
   getSavedServerPassword,
-  getServerDebugLogPath,
   getServerExposedProviders,
   getServerFavoritesOnly,
   getServerFreeModelsOnly,
   getServerListenMode,
   getServerMaskGatewayIds,
   getTrustSystemCertificates,
-  getUiDebugLogPath,
-  guessModelKindFromName,
-  isFreeStatus,
   loadPreferences,
-  loadRegistry,
-  localTimestamp,
-  makeTraceLogger,
-  modelsDevModelKind,
-  nameKindOutranksChatTest,
+  memberUnchanged,
   parseFreePool,
   recordLaunchFolder,
   resolveServerAutostart,
@@ -140,23 +126,35 @@ import {
   setServerFreeModelsOnly,
   setServerListenMode,
   setServerMaskGatewayIds,
-  setTrustSystemCertificates,
-  supportsManualModels,
-  writeSecureLogLine
-} from "./chunk-D5VXHRU4.js";
+  setTrustSystemCertificates
+} from "./chunk-PYGO7XZ6.js";
 import {
   BACKENDS,
   CODEX_SUBAGENT_MODEL_CAP,
   MAX_MODEL_CATALOG,
+  MODEL_KINDS,
   VERSION,
   buildAntigravityAuthUrl,
   buildClaudeCodeAuthUrl,
   completeAntigravityExchange,
   completeClaudeCodeExchange,
+  copilotPlanTier,
   describeOAuthAccount,
   formatOAuthAccount,
+  freeStatusLabel,
+  getAgentProviderModels,
+  getModelDisplayNameOverride,
+  getProviderModels,
+  getServerDebugLogPath,
+  getUiDebugLogPath,
+  guessModelKindFromName,
   guiCallbackRedirectUri,
   isProviderKind,
+  loadRegistry,
+  localTimestamp,
+  makeTraceLogger,
+  modelsDevModelKind,
+  nameKindOutranksChatTest,
   openAiDeviceCodeUrl,
   pollClinePassDeviceCode,
   pollGithubDeviceCodeToken,
@@ -164,29 +162,30 @@ import {
   pollXaiDeviceCodeToken,
   preferredRelayCredentialAuthRef,
   providerKind,
+  providerModelsById,
+  readBody,
   readStoredProviderCredential,
   requestClinePassDeviceCode,
   requestGithubDeviceCode,
   requestOpenAiDeviceCode,
   requestXaiDeviceCode,
   resolveProviderCredential,
+  sameProviderTarget,
   saveProviderCredential,
-  supportsAdditionalOAuthAccounts
-} from "./chunk-6MKWHYFM.js";
+  sendJson,
+  supportsAdditionalOAuthAccounts,
+  supportsManualModels,
+  writeSecureLogLine
+} from "./chunk-SBBP2ELC.js";
 import {
   getTemplateById,
-  init_provider_templates,
   listAccountTemplates,
   listAddableTemplates,
   listVisibleOAuthTemplates,
-  provider_templates_exports,
   supportsAdditionalApiAccounts
-} from "./chunk-YXIZAIDM.js";
-import "./chunk-W32XKRNU.js";
+} from "./chunk-75RZD75S.js";
+import "./chunk-MOCB2MGN.js";
 import "./chunk-XEH2JMTL.js";
-import {
-  __toCommonJS
-} from "./chunk-JIDIH7DS.js";
 
 // src/ui-command.ts
 import { createServer } from "http";
@@ -207,7 +206,6 @@ var isMac = process.platform === "darwin";
 var SUPPORTED_APPS = [
   { id: "claude", name: "Claude Code CLI", type: "cli", detectId: "claude", relayCommand: "claude" },
   { id: "codex", name: "Codex CLI", type: "cli", detectId: "codex", relayCommand: "codex" },
-  { id: "gemini", name: "Gemini CLI", type: "cli", detectId: "gemini", relayCommand: "gemini" },
   { id: "agy", name: "Antigravity CLI", type: "cli", detectId: "agy", relayCommand: "agy" },
   {
     id: "antigravity",
@@ -263,16 +261,6 @@ function fallbackPathsForApp(id, platform = process.platform) {
         join(homedir(), ".npm", "bin", "codex"),
         "/usr/local/bin/codex",
         "/opt/homebrew/bin/codex"
-      ];
-    case "gemini":
-      return windows ? [
-        join(appData, "npm", "gemini.cmd"),
-        join(appData, "npm", "gemini")
-      ] : [
-        join(homedir(), ".local", "bin", "gemini"),
-        join(homedir(), ".npm", "bin", "gemini"),
-        "/usr/local/bin/gemini",
-        "/opt/homebrew/bin/gemini"
       ];
     case "agy":
       return windows ? [
@@ -432,7 +420,6 @@ var POOL_LAUNCH_APPS = /* @__PURE__ */ new Set([
   "claude-app",
   "codex",
   "codex-app",
-  "gemini",
   "antigravity",
   "antigravity-ide",
   "agy"
@@ -495,11 +482,11 @@ import { exec } from "child_process";
 import { promisify } from "util";
 import { existsSync as existsSync2, statSync } from "fs";
 import { randomUUID } from "crypto";
-init_provider_templates();
 
 // src/ui/server-control.ts
 var running = null;
 var startInFlight = null;
+var stopInFlight = null;
 var SAVED_PASSWORD_CACHE_TTL_MS = 3e4;
 var hasSavedPasswordCache = null;
 async function hasSavedPasswordCached() {
@@ -517,10 +504,10 @@ function buildModelRows(models, gateway) {
     if (list) list.push(model);
     else groups.set(label, [model]);
   }
-  const collisions = openAiIdCollisions(models);
+  const index = indexGatewayModels(models, gateway);
   const rows = [];
   for (const [providerLabel, groupModels] of groups) {
-    for (const row of buildDedupedModelRows(groupModels, gateway, collisions)) rows.push({ providerLabel, ...row });
+    for (const row of buildDedupedModelRows(groupModels, gateway, index)) rows.push({ providerLabel, ...row });
   }
   return rows.sort((a, b) => a.providerLabel.localeCompare(b.providerLabel) || a.name.localeCompare(b.name));
 }
@@ -571,18 +558,24 @@ async function getServerStatus(opts) {
   return payload;
 }
 function startGatewayServer(req, opts) {
+  if (stopInFlight) return Promise.resolve({ ok: false, error: "Server is stopping. Try again when it stops." });
   if (running) return Promise.resolve({ ok: false, error: "Server is already running. Stop it first." });
-  if (startInFlight) return startInFlight;
-  startInFlight = doStartGatewayServer(req, opts).finally(() => {
-    startInFlight = null;
+  if (startInFlight) return startInFlight.result;
+  const attempt = { binding: false };
+  const result = doStartGatewayServer(req, attempt, opts).finally(() => {
+    if (startInFlight?.attempt === attempt) startInFlight = null;
   });
-  return startInFlight;
+  startInFlight = { attempt, result };
+  return result;
 }
-async function doStartGatewayServer(req, opts) {
+async function doStartGatewayServer(req, attempt, opts) {
   if (req.listenMode !== "local" && req.listenMode !== "network") {
     return { ok: false, error: "Invalid listen mode." };
   }
+  const isCanceled = () => startInFlight?.attempt !== attempt;
+  const canceled = { ok: false, error: "Server start canceled." };
   const apiKey = await resolveServerUpstreamApiKey();
+  if (isCanceled()) return canceled;
   if (!apiKey) {
     return { ok: false, error: "No providers configured. Add a provider in Providers & Keys first." };
   }
@@ -611,11 +604,13 @@ async function doStartGatewayServer(req, opts) {
         }
       }
     }
+    if (isCanceled()) return canceled;
   }
   let models;
   let poolSetup;
   try {
     const loaded = await loadServerCatalog();
+    if (isCanceled()) return canceled;
     models = loaded.models;
     poolSetup = prepareServerPool(loaded.providers);
   } catch (err) {
@@ -654,9 +649,22 @@ async function doStartGatewayServer(req, opts) {
   }
   const host = req.listenMode === "network" ? "0.0.0.0" : "127.0.0.1";
   const gateway = req.maskGatewayIds ? { maskGatewayIds: true } : void 0;
-  let handle;
+  attempt.binding = true;
   try {
-    handle = await startServer({
+    const prepared = {
+      serverPassword,
+      config: {
+        favoritesOnly: req.favoritesOnly,
+        freeModelsOnly: req.freeModelsOnly,
+        exposedProviders: req.exposedProviders,
+        maskGatewayIds: req.maskGatewayIds,
+        listenMode: req.listenMode,
+        autostart: req.autostart ?? resolveServerAutostart()
+      },
+      providerSummary: summarizeServerProviders(models),
+      modelRows: buildModelRows(models, gateway)
+    };
+    const handle = await startServer({
       host,
       port: 17645,
       apiKey,
@@ -667,34 +675,42 @@ async function doStartGatewayServer(req, opts) {
       ...poolSetup ? { pool: poolSetup.options } : {},
       debugLogPath: getServerDebugLogPath()
     });
+    running = { handle, ...prepared };
   } catch (err) {
     const code = err?.code;
     const message = code === "EADDRINUSE" ? "Port 17645 is already in use \u2014 stop the other relay-ai server instance first." : `Failed to start server: ${err instanceof Error ? err.message : String(err)}`;
     return { ok: false, error: message };
+  } finally {
+    attempt.binding = false;
   }
-  running = {
-    handle,
-    serverPassword,
-    config: {
-      favoritesOnly: req.favoritesOnly,
-      freeModelsOnly: req.freeModelsOnly,
-      exposedProviders: req.exposedProviders,
-      maskGatewayIds: req.maskGatewayIds,
-      listenMode: req.listenMode,
-      autostart: req.autostart ?? resolveServerAutostart()
-    },
-    providerSummary: summarizeServerProviders(models),
-    modelRows: buildModelRows(models, gateway)
-  };
-  return { ok: true, status: await getServerStatus({ requestHost: opts?.requestHost }) };
+  if (isCanceled()) return canceled;
+  const status = await getServerStatus({ requestHost: opts?.requestHost });
+  return isCanceled() ? canceled : { ok: true, status };
 }
 async function stopGatewayServer() {
-  if (running) {
-    await running.handle.close();
-    running = null;
-    return { ok: true, stopped: true };
+  if (stopInFlight) {
+    await stopInFlight;
+    return { ok: true, stopped: false };
   }
-  return { ok: true, stopped: false };
+  const binding = startInFlight?.attempt.binding ? startInFlight.result : null;
+  startInFlight = null;
+  if (!running && !binding) return { ok: true, stopped: false };
+  stopInFlight = doStopGatewayServer(binding).finally(() => {
+    stopInFlight = null;
+  });
+  return { ok: true, stopped: await stopInFlight };
+}
+async function doStopGatewayServer(binding) {
+  if (binding) await binding;
+  if (!running) return false;
+  try {
+    await running.handle.close();
+  } catch (err) {
+    if (running.handle.server.listening === false) running = null;
+    throw err;
+  }
+  running = null;
+  return true;
 }
 async function startGatewayServerFromSavedConfig(opts) {
   const req = {
@@ -953,7 +969,8 @@ function accountField(p2) {
 async function handleGetModels(res, target, codexSubagents = false, uiMode, manageNames = false) {
   try {
     const includeHidden = !target && !codexSubagents;
-    let catalog = (await fetchModelsWithTimeout(includeHidden ? { includeHidden: true } : void 0)).filter((provider) => provider.authType !== "oauth" || isUiCatalogOAuthProvider(provider.id, uiMode));
+    const agent = target ? blacklistAgentForTarget(target) : "codex";
+    let catalog = (await fetchModelsWithTimeout(includeHidden ? { includeHidden: true } : { agent })).filter((provider) => provider.authType !== "oauth" || isUiCatalogOAuthProvider(provider.id, uiMode));
     if (codexSubagents) catalog = providersForCodexSubagents(catalog);
     else if (target) catalog = providersForTarget(catalog, target);
     const registry = loadRegistry();
@@ -984,11 +1001,7 @@ async function handleGetModels(res, target, codexSubagents = false, uiMode, mana
       name: p2.name,
       favoriteName: favoriteProviderDisplayName(p2),
       hasKey: Boolean(p2.apiKey),
-      freeAccess: !p2.apiKey && (() => {
-        const t = registry.providers.find((rp) => rp.id === p2.id)?.templateId ?? p2.id;
-        const { getTemplateById: getTemplateById2 } = (init_provider_templates(), __toCommonJS(provider_templates_exports));
-        return getTemplateById2(t)?.anonymousFreeModels === true;
-      })(),
+      freeAccess: !p2.apiKey && getTemplateById(registryById.get(p2.id)?.templateId ?? p2.id)?.anonymousFreeModels === true,
       authType: p2.authType ?? "api",
       ...accountField(p2),
       ...canAddAccountField(p2.id, p2.authType, uiMode),
@@ -1014,8 +1027,8 @@ async function handleGetModels(res, target, codexSubagents = false, uiMode, mana
         claudeTransparentCompatible: supportsClaudeTransparentMode(m),
         ...m.hidden ? { hidden: true } : {},
         ...modelKindFields(registryById.get(p2.id), m.id),
-        ...m.contextWindow !== void 0 && estimatedIdsByProvider.get(p2.id)?.has(m.id) ? { contextWindowEstimate: estimatedIdsByProvider.get(p2.id).get(m.id) } : {},
-        ...registryById.get(p2.id)?.contextWindowOverrides?.[m.id] ? { contextWindowOverride: registryById.get(p2.id).contextWindowOverrides[m.id].source } : {},
+        ...m.contextWindow !== void 0 && estimatedIdsByProvider.get(p2.id)?.has(m.registryModelId ?? m.id) ? { contextWindowEstimate: estimatedIdsByProvider.get(p2.id).get(m.registryModelId ?? m.id) } : {},
+        ...registryById.get(p2.id)?.contextWindowOverrides?.[m.registryModelId ?? m.id] ? { contextWindowOverride: registryById.get(p2.id).contextWindowOverrides[m.registryModelId ?? m.id].source } : {},
         ...registryById.get(p2.id)?.modelTestResults?.[m.id] ? { testResult: registryById.get(p2.id).modelTestResults[m.id] } : {},
         ...manualIdsByProvider.get(p2.id)?.has(m.id) ? { source: "manual" } : {}
       }))
@@ -1102,7 +1115,7 @@ async function handleGetModels(res, target, codexSubagents = false, uiMode, mana
     const poolTarget = target ? POOL_TARGET_FOR_LAUNCH[target] : void 0;
     if (poolTarget) {
       const pool = parseFreePool(loadPreferences().freePool);
-      const entry = poolCatalogEntry(pool, pool.receipts, poolTarget);
+      const entry = poolCatalogEntry(pool, currentCatalogReceipts(pool, catalog, poolTarget), poolTarget);
       if (entry) providers.unshift({
         id: "relay-free-pool",
         name: "Relay Free Pool",
@@ -1245,12 +1258,13 @@ async function handleMeasureContextWindow(req, res) {
     return;
   }
   const provider = loadRegistry().providers.find((p2) => p2.id === body.providerId);
-  const cachedModel = provider?.enabled ? getProviderModels(provider).find((model) => model.id === body.modelId) : void 0;
+  const cachedModel = provider?.enabled ? providerModelsById(provider).get(body.modelId) : void 0;
   if (!provider || !cachedModel) {
     sendJson(res, 400, { ok: false, error: "Model is unavailable." });
     return;
   }
-  if (!customEndpointKind(provider) && !isFreeStatus(classifyFreeStatus({ model: cachedModel, providerId: provider.id, templateId: provider.templateId }))) {
+  const guard = modelTestGuard({ providerId: provider.id, modelId: body.modelId }, [provider]);
+  if (!guard.measureAllowed) {
     sendJson(res, 400, { ok: false, error: "Measuring context sizes is only available for custom endpoints and free models." });
     return;
   }
@@ -1259,7 +1273,11 @@ async function handleMeasureContextWindow(req, res) {
     if (!res.writableEnded) controller.abort();
   });
   try {
-    const { checkContextWindow } = await import("./test-model-34UWLY7T.js");
+    const { checkContextWindow } = await import("./test-model-NLRCWSCS.js");
+    if (controller.signal.aborted || !guard.canMeasure()) {
+      if (!res.destroyed) sendJson(res, 200, { ok: false, error: "Model changed during context check." });
+      return;
+    }
     const context = await checkContextWindow(provider.id, body.modelId, controller.signal);
     if (!res.destroyed) sendJson(res, 200, { ok: true, context });
   } catch {
@@ -1286,7 +1304,7 @@ async function handleManualModel(req, res, action) {
     return;
   }
   try {
-    const { addManualModel, removeManualModel } = await import("./manual-models-2QLE7JKU.js");
+    const { addManualModel, removeManualModel } = await import("./manual-models-X4JLZIMQ.js");
     const result = action === "add" ? await addManualModel({
       providerId: providerId.trim(),
       modelId: modelId.trim(),
@@ -1523,7 +1541,7 @@ async function handleAddProvider(req, res) {
       sendJson(res, 400, { error: "templateId required" });
       return;
     }
-    const { listSupportedTemplates, listAccountTemplates: listAccountTemplates2 } = await import("./provider-templates-JF3GLEJV.js");
+    const { listSupportedTemplates, listAccountTemplates: listAccountTemplates2 } = await import("./provider-templates-ROSGKCQW.js");
     const addAccount = body.addAccount === true;
     const template = (addAccount ? listAccountTemplates2() : listSupportedTemplates()).find((t) => t.id === templateId) ?? (addAccount ? listSupportedTemplates().find((t) => t.id === templateId) : void 0);
     if (!template) {
@@ -1618,47 +1636,49 @@ async function handleTestModel(req, res) {
   };
   res.on("close", cancel);
   try {
-    const { testModel } = await import("./test-model-34UWLY7T.js");
-    const result = await testModel(body.providerId.trim(), body.modelId.trim(), controller.signal);
-    if (!result.ok) {
-      invalidateUiPoolMember(body.providerId.trim(), body.modelId.trim());
-      if (result.poolFailure && !controller.signal.aborted) {
-        await recordUiPoolTestFailure(body.providerId.trim(), body.modelId.trim(), result.poolFailure);
-      }
+    const member = { providerId: body.providerId.trim(), modelId: body.modelId.trim() };
+    const initial = parseFreePool(loadPreferences().freePool);
+    const startedAt = Date.now();
+    const guard = modelTestGuard(member);
+    const { testModel } = await import("./test-model-NLRCWSCS.js");
+    const result = await testModel(member.providerId, member.modelId, controller.signal);
+    const sameTest = result.ok && result.toolsPassed ? guard.canProbe : guard.canRecord;
+    const current = () => memberUnchanged(member, initial, loadPreferences().freePool) && sameTest();
+    if (!result.ok && result.poolFailure?.kind === "canceled" || !current()) {
+      if (!res.destroyed) sendJson(res, 200, result);
+      return;
     }
     let context;
-    if (result.ok && !controller.signal.aborted) {
+    if (result.ok && !controller.signal.aborted && guard.canProbe()) {
       try {
-        const provider = loadRegistry().providers.find((p2) => p2.id === body.providerId.trim());
-        const cachedModel = provider ? getProviderModels(provider).find((m) => m.id === body.modelId.trim()) : void 0;
+        const provider = loadRegistry().providers.find((p2) => p2.id === member.providerId);
+        const cachedModel = provider ? providerModelsById(provider).get(member.modelId) : void 0;
         if (provider && cachedModel) {
-          const probeAllowed = customEndpointKind(provider) || isFreeStatus(classifyFreeStatus({ model: cachedModel, providerId: provider.id, templateId: provider.templateId }));
+          const probeAllowed = guard.measureAllowed;
           if (probeAllowed || providerKind(provider.id) === "ollama") {
-            const { checkContextWindow } = await import("./test-model-34UWLY7T.js");
-            context = await checkContextWindow(provider.id, cachedModel.id, controller.signal, { lookupOnly: !probeAllowed });
+            const { checkContextWindow } = await import("./test-model-NLRCWSCS.js");
+            context = await checkContextWindow(provider.id, member.modelId, controller.signal, { lookupOnly: !probeAllowed });
           }
         }
       } catch {
       }
     }
-    if (!controller.signal.aborted) {
-      try {
-        const measuredCtx = typeof context?.measured === "number" && context.measured > 0 ? context.measured : void 0;
-        recordModelTestResult(body.providerId.trim(), body.modelId.trim(), result.ok ? {
-          ok: true,
-          latencyMs: result.latencyMs,
-          toolsPassed: result.toolsPassed,
-          ...context ? { contextConfirmed: measuredCtx !== void 0 } : {},
-          ...measuredCtx ? { contextWindow: measuredCtx } : {}
-        } : {
-          ok: false,
-          ...result.error ? { error: result.error } : {},
-          ..."transient" in result && result.transient ? { transient: true } : {}
-        });
-      } catch {
+    if (result.ok && !current()) {
+      if (!res.destroyed) sendJson(res, 200, { ...result, context });
+      return;
+    }
+    if (!controller.signal.aborted) recordCompletedTest(member, result, context);
+    if (!result.ok && !controller.signal.aborted) {
+      invalidateUiPoolMember(member.providerId, member.modelId);
+      if (result.poolFailure) {
+        await recordUiPoolTestFailure(member.providerId, member.modelId, result.poolFailure, controller.signal);
       }
     }
-    const poolResult = result.ok ? await verifyUiPoolMember(body.providerId.trim(), body.modelId.trim(), controller.signal, { evidence: { text: "passed", tools: result.toolsPassed ? "passed" : "failed" } }) : void 0;
+    const poolResult = result.ok && !controller.signal.aborted ? await verifyUiPoolMember(member.providerId, member.modelId, controller.signal, {
+      initial,
+      startedAt,
+      evidence: { text: "passed", tools: result.toolsPassed ? "passed" : "failed" }
+    }) : void 0;
     if (!res.destroyed) sendJson(res, 200, { ...result, ...context ? { context } : {}, ...poolResult ? { pool: poolResult } : {} });
   } catch {
     if (!res.destroyed) sendJson(res, 500, { ok: false, error: "Model test failed. Try again." });
@@ -1683,10 +1703,11 @@ async function handleProviderRefresh(req, res) {
     const explicitKey = typeof body.key === "string" ? body.key.trim() : "";
     const apiKey = explicitKey || await resolveProviderCredential(providerId, registryProvider.authRef);
     const result = await refreshProviderModels(providerId, apiKey, registry);
-    if (result.ok) {
+    const unverified = explicitKey && result.skipped && resolveModelSource(registryProvider) !== "manual-only";
+    if (result.ok && !unverified) {
       sendJson(res, 200, {
         ok: true,
-        count: result.modelCount ?? result.previousModelCount ?? 0,
+        count: result.modelCount ?? result.previousModelCount ?? getAgentProviderModels(registryProvider).length,
         ...result.notice ? { notice: result.notice } : {},
         ...result.reason ? { warning: result.reason } : {}
       });
@@ -1730,13 +1751,13 @@ async function handleIntelligenceKey(req, res) {
       sendJson(res, 400, { ok: false, error: "Paste your Artificial Analysis API key." });
       return;
     }
-    const { fetchIntelligenceScores, saveIntelligenceKey: save } = await import("./artificial-analysis-YEGXOSZJ.js");
+    const { fetchIntelligenceScores, saveIntelligenceKey: save } = await import("./artificial-analysis-3PV4EWIJ.js");
     const cache = await fetchIntelligenceScores(key);
     if (!await save(key)) {
       sendJson(res, 200, { ok: false, error: "Could not store the key in the system credential store." });
       return;
     }
-    const { writeIntelligenceCache } = await import("./artificial-analysis-YEGXOSZJ.js");
+    const { writeIntelligenceCache } = await import("./artificial-analysis-3PV4EWIJ.js");
     writeIntelligenceCache(cache);
     sendJson(res, 200, { ok: true, ...await intelligenceStatusBody() });
   } catch (err) {
@@ -1803,17 +1824,19 @@ async function handleEditServerUrl(req, res) {
       sendJson(res, 400, { ok: false, error: valid.error ?? "Invalid URL", hint: valid.hint });
       return;
     }
-    const { setProviderServerUrl } = await import("./crud-HL7R7YQC.js");
     const previous = provider.api.url ?? "";
     if (previous.replace(/\/+$/, "") === newUrl) {
       sendJson(res, 200, { ok: true, unchanged: true });
       return;
     }
-    setProviderServerUrl(provider.id, newUrl);
     const apiKey = await resolveProviderCredential(provider.id, provider.authRef);
-    const refreshed = await refreshProviderModels(provider.id, apiKey, loadRegistry());
-    if (!refreshed.ok) {
-      setProviderServerUrl(provider.id, previous);
+    const current = loadRegistry().providers.find((p2) => p2.id === provider.id);
+    if (!current || !sameProviderTarget(current, provider)) {
+      sendJson(res, 200, { ok: false, error: "Provider was changed during the edit. Try again." });
+      return;
+    }
+    const refreshed = await refreshProviderModels(provider.id, apiKey, registry, valid.normalizedUrl ?? newUrl);
+    if (!refreshed.ok || refreshed.skipped) {
       sendJson(res, 200, { ok: false, error: refreshed.reason ?? "Could not read models from that address." });
       return;
     }
@@ -2137,7 +2160,6 @@ var POOL_TARGET_FOR_LAUNCH = {
   "claude-app": "claude",
   codex: "codex",
   "codex-app": "codex",
-  gemini: "core",
   antigravity: "antigravity"
 };
 var APP_ID_TO_LAUNCH_TARGET = {
@@ -2145,7 +2167,6 @@ var APP_ID_TO_LAUNCH_TARGET = {
   "claude-app": "claude-app",
   codex: "codex",
   "codex-app": "codex-app",
-  gemini: "gemini",
   agy: "antigravity",
   antigravity: "antigravity",
   "antigravity-ide": "antigravity"
@@ -2704,4 +2725,4 @@ export {
   runUiCommand,
   stopUiServer
 };
-//# sourceMappingURL=ui-command-U25UEWZ4.js.map
+//# sourceMappingURL=ui-command-PNDPOUWJ.js.map

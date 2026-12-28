@@ -1,37 +1,45 @@
 #!/usr/bin/env node
 import {
+  modelTestGuard
+} from "./chunk-AT5QVJGH.js";
+import {
   setContextWindowOverride,
   setModelNotChat
-} from "./chunk-EPNSVYXT.js";
+} from "./chunk-2XIRHS7Y.js";
 import {
+  createRegistryModel,
   createRelayModel
-} from "./chunk-J44UQGTT.js";
-import "./chunk-5YQQDM6F.js";
+} from "./chunk-FXU3BC2N.js";
+import {
+  loadCoreRegistry
+} from "./chunk-IVF6JBEV.js";
 import {
   TEST_MAX_OUTPUT_TOKENS,
   cachedModelToLocal,
+  isValidProbeCall,
   poolFailure
-} from "./chunk-KJDVNA3L.js";
-import "./chunk-QXNCSBTI.js";
+} from "./chunk-VRSR7FGG.js";
 import "./chunk-5HGLQHX6.js";
 import "./chunk-UR4QFFSQ.js";
 import {
+  openSdkStream,
+  upstreamHttpStatus
+} from "./chunk-PYGO7XZ6.js";
+import {
   getProviderModels,
   loadRegistry,
-  upstreamHttpStatus
-} from "./chunk-D5VXHRU4.js";
-import {
   providerKind,
-  resolveProviderCredential
-} from "./chunk-6MKWHYFM.js";
-import "./chunk-YXIZAIDM.js";
-import "./chunk-W32XKRNU.js";
+  providerModelsById,
+  resolveProviderCredential,
+  streamFinishError
+} from "./chunk-SBBP2ELC.js";
+import "./chunk-75RZD75S.js";
+import "./chunk-MOCB2MGN.js";
 import "./chunk-XEH2JMTL.js";
-import "./chunk-JIDIH7DS.js";
 
 // src/test-model.ts
 import { randomUUID } from "crypto";
-import { streamText, tool, jsonSchema } from "ai";
+import { tool, jsonSchema } from "ai";
 var CONTEXT_PROBE_MAX_TOKENS = 1e8;
 var CONTEXT_LIMIT_PATTERNS = [
   /max_model_len\s*=\s*(?:max_total_tokens\s*=\s*)?(\d[\d,_]*)/i,
@@ -60,7 +68,8 @@ function isNotChatRefusal(error) {
   const letters = text.toLowerCase().replace(/[^a-z]/g, "");
   return status === 404 && /^(?:detail|notfound)+$/.test(letters);
 }
-async function probeModel(providerId, modelId, signal) {
+async function probeModel(providerId, modelId, signal, registry = loadCoreRegistry(), current = modelTestGuard({ providerId, modelId }, registry.providers).canMeasure) {
+  if (signal.aborted || !current()) return {};
   const inspect = (error) => {
     const limit = parseContextLimit(errorText(error));
     if (limit !== void 0) return { limit, chat: true };
@@ -68,21 +77,16 @@ async function probeModel(providerId, modelId, signal) {
   };
   const controller = new AbortController();
   try {
-    const model = await createRelayModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` });
-    const result = streamText({
+    const model = await createRegistryModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` }, registry);
+    if (signal.aborted || !current()) return {};
+    const { stream } = openSdkStream({
       model,
       prompt: "Reply with OK.",
       maxOutputTokens: CONTEXT_PROBE_MAX_TOKENS,
       maxRetries: 0,
-      abortSignal: AbortSignal.any([signal, controller.signal]),
-      onError: () => {
-      }
+      abortSignal: AbortSignal.any([signal, controller.signal])
     });
-    for (const promise of [result.text, result.toolCalls, result.toolResults, result.finishReason, result.usage, result.response]) {
-      Promise.resolve(promise).catch(() => {
-      });
-    }
-    for await (const part of result.stream) {
+    for await (const part of stream) {
       if (part.type === "error") return inspect(part.error);
       if (part.type === "text-delta") {
         controller.abort();
@@ -109,9 +113,11 @@ function rememberChatResult(providerId, modelId, chat) {
 async function ollamaContextLimit(providerId, modelId, signal) {
   try {
     const provider = loadRegistry().providers.find((p) => p.id === providerId);
-    if (!provider || providerKind(provider.id) !== "ollama" || !provider.api.url) return void 0;
+    if (!provider?.enabled || providerKind(provider.id) !== "ollama" || !provider.api.url || signal.aborted) return void 0;
+    const { canVerify } = modelTestGuard({ providerId, modelId }, [provider]);
     const root = provider.api.url.replace(/\/+$/, "").replace(/\/v1$/, "");
     const key = await resolveProviderCredential(provider.id, provider.authRef).catch(() => "");
+    if (signal.aborted || !canVerify()) return void 0;
     const upstream = getProviderModels(provider).find((m) => m.id === modelId)?.upstreamModelId ?? modelId;
     const response = await fetch(`${root}/api/show`, {
       method: "POST",
@@ -131,37 +137,48 @@ async function ollamaContextLimit(providerId, modelId, signal) {
 async function checkContextWindow(providerId, modelId, signal, opts) {
   const timeout = AbortSignal.timeout(2e4);
   const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const probe = opts?.lookupOnly ? {} : await probeModel(providerId, modelId, bounded);
-  const measured = probe.limit ?? await ollamaContextLimit(providerId, modelId, bounded);
+  const registry = loadCoreRegistry();
+  const provider = registry.providers.find((p) => p.id === providerId);
+  const cached = provider?.enabled ? providerModelsById(provider).get(modelId) : void 0;
+  if (!provider || !cached) throw new Error("Model is unavailable.");
+  const guard = modelTestGuard({ providerId, modelId }, [provider]);
+  if (!opts?.lookupOnly && !guard.measureAllowed) {
+    throw new Error("Measuring context sizes is only available for custom endpoints and free models.");
+  }
+  const current = opts?.lookupOnly ? guard.canVerify : guard.canMeasure;
+  const probe = opts?.lookupOnly ? {} : await probeModel(providerId, cached.id, bounded, registry, current);
+  const measured = probe.limit ?? (providerKind(provider.id) === "ollama" && !bounded.aborted && current() ? await ollamaContextLimit(providerId, modelId, bounded) : void 0);
+  if (bounded.aborted || !current()) return { updated: false, keptManual: false };
   rememberChatResult(providerId, modelId, probe.chat);
   const notChat = probe.chat === void 0 ? {} : { notChat: !probe.chat };
-  const provider = loadRegistry().providers.find((p) => p.id === providerId);
-  const cached = provider ? getProviderModels(provider).find((m) => m.id === modelId) : void 0;
-  const previous = provider && cached ? cachedModelToLocal(cached, provider)?.contextWindow : void 0;
-  const keptManual = provider?.contextWindowOverrides?.[modelId]?.source === "user";
+  const previous = cachedModelToLocal(cached, provider)?.contextWindow;
+  const keptManual = provider.contextWindowOverrides?.[cached.id]?.source === "user";
   const confirmsGuess = measured !== void 0 && measured === previous && (cached?.contextWindowSource === void 0 || cached.contextWindowSource === "models.dev");
   if (measured === void 0 || keptManual || measured === previous && !confirmsGuess) {
     return { measured, previous, updated: false, keptManual: keptManual && measured !== void 0 && measured !== previous, ...notChat };
   }
   let saved = false;
   try {
-    saved = setContextWindowOverride(providerId, modelId, measured, "measured").ok;
+    saved = setContextWindowOverride(providerId, cached.id, measured, "measured").ok;
   } catch {
   }
   return { measured, previous, updated: saved && measured !== previous, saved, keptManual: false, ...notChat };
 }
 async function testModel(providerId, modelId, signal, opts) {
   const provider = loadRegistry().providers.find((p) => p.id === providerId);
-  if (!provider?.enabled || !getProviderModels(provider).some((m) => m.id === modelId)) {
+  const cached = provider?.enabled ? providerModelsById(provider).get(modelId) : void 0;
+  if (!provider || !cached) {
     return { ok: false, error: "Model is no longer available. Refresh this provider." };
   }
+  const { canRecord, canProbe } = modelTestGuard({ providerId, modelId }, [provider]);
   const started = Date.now();
   const timeout = AbortSignal.timeout(3e4);
   const abortSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
-    const model = await createRelayModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` });
+    const model = await createRelayModel(`${providerId}::${cached.id}`, { sessionId: `relay-test-${randomUUID()}` });
     abortSignal.throwIfAborted();
-    const result = streamText({
+    if (!canProbe()) throw new DOMException("Model changed during Test", "AbortError");
+    const { stream } = openSdkStream({
       model,
       prompt: opts?.withoutTools ? "Say OK." : 'Call relay_pool_probe with value "ok". Do not perform any other action.',
       maxOutputTokens: TEST_MAX_OUTPUT_TOKENS,
@@ -180,25 +197,23 @@ async function testModel(providerId, modelId, signal, opts) {
         }
       },
       maxRetries: 0,
-      abortSignal,
-      onError: () => {
-      }
+      abortSignal
     });
-    for (const promise of [result.text, result.toolCalls, result.toolResults, result.finishReason, result.usage, result.response]) {
-      Promise.resolve(promise).catch(() => {
-      });
-    }
     let text = "";
     let finished = false;
     let hitLimit = false;
-    let toolsPassed = false;
-    for await (const part of result.stream) {
+    let toolsPassed;
+    for await (const part of stream) {
       if (part.type === "error") throw part.error;
+      if (part.type === "abort") throw new DOMException("Provider canceled the test", "AbortError");
+      if (part.type === "tool-input-start" && part.providerExecuted) toolsPassed = false;
       if (part.type === "text-delta") text += part.text;
-      if (part.type === "tool-call") toolsPassed = part.toolName === "relay_pool_probe" && part.input?.value === "ok";
+      if (part.type === "tool-call") toolsPassed = toolsPassed !== false && isValidProbeCall(part);
       if (part.type === "finish") {
-        finished = part.finishReason !== "length";
         hitLimit = part.finishReason === "length";
+        if (streamFinishError(part.finishReason, part.rawFinishReason)) throw new Error("invalid-finish");
+        finished = !hitLimit && part.finishReason !== "content-filter";
+        if (part.finishReason === "other") toolsPassed = false;
       }
     }
     abortSignal.throwIfAborted();
@@ -209,14 +224,18 @@ async function testModel(providerId, modelId, signal, opts) {
       return { ok: false, error: "The model returned no complete text response. Try again or choose another model." };
     }
     const latencyMs = Date.now() - started;
-    rememberChatResult(providerId, modelId, true);
-    return { ok: true, latencyMs, notChat: false, toolsPassed };
+    if (canRecord()) rememberChatResult(providerId, modelId, true);
+    return { ok: true, latencyMs, notChat: false, toolsPassed: toolsPassed === true };
   } catch (error) {
+    const classified = abortSignal.aborted ? void 0 : poolFailure(error);
+    if (classified?.kind === "canceled" || !canRecord()) {
+      return { ok: false, error: "The test was canceled.", transient: true, poolFailure: { kind: "canceled" } };
+    }
     const errTxt = errorText(error);
-    if (!opts?.withoutTools && !opts?.autoToolChoice && !abortSignal.aborted && /tool_choice|auto tool choice|choice.*required|required.*tool/i.test(errTxt)) {
+    if (!opts?.withoutTools && !opts?.autoToolChoice && !abortSignal.aborted && /tool_choice|auto tool choice|choice.*required|required.*tool/i.test(errTxt) && canProbe()) {
       return testModel(providerId, modelId, signal, { autoToolChoice: true });
     }
-    if (!opts?.withoutTools && !abortSignal.aborted && /does not support tools|tools? (?:are|is) not supported|tool calling/i.test(errTxt)) {
+    if (!opts?.withoutTools && !abortSignal.aborted && /does not support tools|tools? (?:are|is) not supported|tool calling/i.test(errTxt) && canProbe()) {
       return testModel(providerId, modelId, signal, { withoutTools: true });
     }
     if (!abortSignal.aborted && isNotChatRefusal(error)) {
@@ -225,7 +244,6 @@ async function testModel(providerId, modelId, signal, opts) {
     }
     const status = upstreamHttpStatus(error, "");
     const text = errorText(error);
-    const classified = abortSignal.aborted ? void 0 : poolFailure(error);
     const message = abortSignal.aborted ? "No response within 30 seconds, or the test was cancelled." : classified?.kind === "disabled" && classified.note ? `Model unavailable: ${classified.note}.` : status === 404 && /unsupported_path|not an? (?:\w+ )?surface/i.test(text) ? "This provider's endpoint doesn't serve this model. Try the same model on your other provider for this gateway (e.g. the OpenAI-style one)." : status === 403 && /subscription .* does not include model/i.test(text) ? "Your plan doesn't include this model." : status === 401 || status === 403 ? "Access denied. Check the provider key or sign in again." : status === 429 ? "Provider rate limit reached. Try again later." : status === 402 ? "Provider quota or credits exhausted." : "The model could not respond. Check the provider credentials and connection, then try again.";
     const transient = abortSignal.aborted || status === 429 || status === 402 || status === void 0 || typeof status === "number" && status >= 500;
     return {
@@ -245,4 +263,4 @@ export {
   probeModel,
   testModel
 };
-//# sourceMappingURL=test-model-34UWLY7T.js.map
+//# sourceMappingURL=test-model-NLRCWSCS.js.map

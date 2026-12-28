@@ -3,15 +3,12 @@ import {
   PROVIDER_TEMPLATES,
   filterTemplates,
   getTemplateById,
-  init_provider_templates,
   listAccountTemplates,
   listAddableTemplates,
   listSupportedTemplates,
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
-} from "./chunk-YXIZAIDM.js";
-import "./chunk-JIDIH7DS.js";
-init_provider_templates();
+} from "./chunk-75RZD75S.js";
 export {
   PROVIDER_TEMPLATES,
   filterTemplates,
@@ -22,4 +19,4 @@ export {
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
 };
-//# sourceMappingURL=provider-templates-JF3GLEJV.js.map
+//# sourceMappingURL=provider-templates-ROSGKCQW.js.map

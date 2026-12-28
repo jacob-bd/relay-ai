@@ -1,59 +1,60 @@
 #!/usr/bin/env node
 import {
-  copilotPlanTier,
-  deriveBrand,
-  filterCachedCopilotModels,
-  isLikelyPlaceholderKey,
-  normalizeGoogleDisplayName,
-  normalizeGoogleModelId
-} from "./chunk-QXNCSBTI.js";
-import {
-  EFFORT_RANK,
   NO_RECEIPT_EXPIRY,
-  buildPricingIndex,
-  classifyFreeStatus,
   createLanguageModel,
   effortProviderOptions,
-  enrichModelsForProviderPricing,
-  findModelsDevModel,
   formatUpstreamError,
+  getReasoningCapabilities,
+  normalizeProviders,
+  openCodeGoHeaders,
+  openSdkStream,
+  poolModelRevision,
+  resolveEndpoint,
+  upstreamHttpStatus
+} from "./chunk-PYGO7XZ6.js";
+import {
+  BACKENDS,
+  CLINE_PASS_LEGACY_DEFAULT_CONTEXT_WINDOW,
+  EFFORT_RANK,
+  MAX_MODEL_CATALOG,
+  MIN_CONTEXT_WINDOW,
+  buildPricingIndex,
+  classifyFreeStatus,
+  classifyModelFormat,
+  copilotPlanTier,
+  deriveBrand,
+  enrichModelsForProviderPricing,
+  filterCachedCopilotModels,
+  findModelsDevModel,
+  forceRefreshProviderCredential,
   getAgentProviderModels,
   getModelDisplayNameOverride,
   getProviderModels,
-  getReasoningCapabilities,
   isFreeStatus,
+  isOpencodeApi,
+  isOpencodeOAuth,
+  isProviderKind,
+  isToolInput,
   isValidProviderId,
   loadModelsDevCache,
   loadPricingCache,
   loadRegistry,
   modelsDevCrossVendorContextWindow,
-  openCodeGoHeaders,
-  poolEndpointRevision,
+  normalizeGoogleDisplayName,
+  normalizeGoogleModelId,
   poolFreeStatus,
-  resolveModelReasoningMetadata,
-  shouldHideModel,
-  upstreamHttpStatus
-} from "./chunk-D5VXHRU4.js";
-import {
-  BACKENDS,
-  CLINE_PASS_LEGACY_DEFAULT_CONTEXT_WINDOW,
-  MAX_MODEL_CATALOG,
-  MIN_CONTEXT_WINDOW,
-  classifyModelFormat,
-  forceRefreshProviderCredential,
-  isOpencodeApi,
-  isOpencodeOAuth,
-  isProviderKind,
   providerKind,
   resolveContextWindow,
+  resolveModelReasoningMetadata,
   resolveProviderCredential,
   resolveProviderOAuthAccountId,
-  resolveProviderOAuthProviderData
-} from "./chunk-6MKWHYFM.js";
+  resolveProviderOAuthProviderData,
+  shouldHideModel,
+  streamFinishError
+} from "./chunk-SBBP2ELC.js";
 import {
-  getTemplateById,
-  init_provider_templates
-} from "./chunk-YXIZAIDM.js";
+  getTemplateById
+} from "./chunk-75RZD75S.js";
 import {
   getAppHome,
   getLogsPath
@@ -79,66 +80,7 @@ function reconcileCachedModelProtocol(model, provider, metadata = loadModelsDevC
   };
 }
 
-// src/providers.ts
-function resolveEndpoint(npm, apiUrl) {
-  if (!npm) return null;
-  if (npm === "@ai-sdk/anthropic") {
-    return {
-      format: "anthropic",
-      baseUrl: (apiUrl || "https://api.anthropic.com").replace(/\/v1\/?$/, "")
-    };
-  }
-  if (npm === "@ai-sdk/openai-compatible") {
-    if (!apiUrl) return null;
-    return {
-      format: "openai",
-      completionsUrl: apiUrl.replace(/\/$/, "") + "/chat/completions"
-    };
-  }
-  return { format: "openai" };
-}
-function normalizeProviders(raw, opts) {
-  const agent = opts?.agent ?? "claude";
-  const result = [];
-  for (const provider of raw) {
-    const hasKey = !!provider.key?.trim();
-    if (!hasKey && !opts?.includeOAuthPlaceholders) continue;
-    const models = [];
-    for (const model of Object.values(provider.models ?? {})) {
-      if (shouldHideModel({ providerId: provider.id, modelId: model.id, agent })) continue;
-      const endpoint = resolveEndpoint(model.api?.npm ?? "", model.api?.url ?? "");
-      if (endpoint === null) continue;
-      models.push({
-        id: model.id,
-        name: model.name ?? model.id,
-        family: model.family ?? "",
-        brand: deriveBrand(model.family ?? ""),
-        modelFormat: endpoint.format,
-        upstreamModelId: model.api?.id ?? model.id,
-        baseUrl: endpoint.baseUrl,
-        completionsUrl: endpoint.completionsUrl,
-        npm: model.api?.npm,
-        apiBaseUrl: model.api?.url,
-        cost: model.cost,
-        contextWindow: resolveContextWindow(model.id, model.limit?.context),
-        supportedParameters: model.supportedParameters ?? model.supported_parameters,
-        reasoning: model.reasoning,
-        interleavedReasoningField: model.interleaved?.field
-      });
-    }
-    if (models.length === 0) continue;
-    result.push({
-      id: provider.id,
-      name: provider.name,
-      apiKey: provider.key?.trim() ?? "",
-      models
-    });
-  }
-  return result;
-}
-
 // src/registry/materialize.ts
-init_provider_templates();
 function cachedModelToLocal(cached, provider, metadata = loadModelsDevCache(), agent = "claude") {
   const reconciled = reconcileCachedModelProtocol(cached, provider, metadata);
   cached = reconciled;
@@ -278,6 +220,61 @@ function clinePassEstimatedWindow(modelId) {
   return modelsDevCrossVendorContextWindow(modelId.replace(/^cline-pass\//, ""));
 }
 
+// src/registry/refresh-credentials.ts
+var PLACEHOLDER_KEYS = /* @__PURE__ */ new Set([
+  "anything",
+  "local",
+  "ollama",
+  "none",
+  "n/a",
+  "na",
+  "placeholder",
+  "test",
+  "no-key"
+]);
+var ENV_FALLBACK_BY_PROVIDER = {
+  anthropic: ["ANTHROPIC_API_KEY"],
+  openai: ["OPENAI_API_KEY"]
+};
+function isPlaceholderProviderKey(key) {
+  if (!key?.trim()) return true;
+  return PLACEHOLDER_KEYS.has(key.trim().toLowerCase());
+}
+function isLikelyPlaceholderKey(key) {
+  if (isPlaceholderProviderKey(key)) return true;
+  const trimmed = key?.trim() ?? "";
+  if (trimmed.length <= 2) return true;
+  return false;
+}
+function cachedModelCount(provider) {
+  return getProviderModels(provider).length;
+}
+function skipWithCachedModels(provider, reason) {
+  const count = getAgentProviderModels(provider).length;
+  return {
+    id: provider.id,
+    name: provider.name,
+    ok: true,
+    skipped: true,
+    modelCount: count > 0 ? count : void 0,
+    reason
+  };
+}
+async function resolveRefreshCredential(provider, resolveKey) {
+  let key;
+  try {
+    key = await resolveKey(provider);
+  } catch {
+    key = null;
+  }
+  if (!isLikelyPlaceholderKey(key)) return key;
+  for (const envVar of ENV_FALLBACK_BY_PROVIDER[provider.id] ?? []) {
+    const fromEnv = process.env[envVar]?.trim();
+    if (fromEnv && !isLikelyPlaceholderKey(fromEnv)) return fromEnv;
+  }
+  return key;
+}
+
 // src/registry/import-build.ts
 function oauthAuthRef(providerId) {
   return `keyring:oauth:provider:${providerId}`;
@@ -375,6 +372,7 @@ async function loadRegistryProviders(diag, opts) {
   const oauthAccountIds = /* @__PURE__ */ new Map();
   const oauthProviderData = /* @__PURE__ */ new Map();
   await Promise.all(registry.providers.map(async (provider) => {
+    if (!provider.enabled) return;
     try {
       const key = await resolveProviderCredential(provider.id, provider.authRef, diag);
       if (key) keys.set(provider.id, key);
@@ -415,7 +413,6 @@ async function loadRegistryProviders(diag, opts) {
 }
 
 // src/provider-catalog.ts
-init_provider_templates();
 async function fetchProviderCatalog(opts) {
   return loadRegistryProviders(void 0, opts);
 }
@@ -512,12 +509,6 @@ function localProvidersToServerModels(localProviders) {
   );
 }
 
-// src/provider-runtime.ts
-function providerRefreshToken(providerId, authType, authRef) {
-  if (authType !== "oauth" || !providerId) return void 0;
-  return () => forceRefreshProviderCredential(providerId, authRef ?? oauthAuthRef(providerId));
-}
-
 // src/pool/errors.ts
 var GONE_PATTERN = new RegExp([
   String.raw`model[_ -]?not[_ -]?found`,
@@ -580,13 +571,44 @@ function retryPoolFailure(error) {
   return poolFailure(error).kind !== "canceled";
 }
 
+// src/provider-runtime.ts
+function providerRefreshToken(providerId, authType, authRef) {
+  if (authType !== "oauth" || !providerId) return void 0;
+  return (rejectedToken) => forceRefreshProviderCredential(providerId, authRef ?? oauthAuthRef(providerId), void 0, rejectedToken);
+}
+
+// src/pool/provider-model.ts
+import { randomUUID } from "crypto";
+
 // src/pool/session-id.ts
 function poolProviderHeaders(provider, model, sessionId) {
   return openCodeGoHeaders(provider.id, model.apiBaseUrl, sessionId, provider.headers) ?? provider.headers;
 }
 
+// src/pool/provider-model.ts
+function createPoolLanguageModel(provider, model, apiKey, sessionId) {
+  return createLanguageModel({
+    npm: model.npm,
+    modelId: model.upstreamModelId,
+    apiKey,
+    baseURL: model.apiBaseUrl,
+    providerId: provider.id,
+    authType: provider.authType,
+    oauthAccountId: provider.oauthAccountId,
+    providerData: provider.providerData,
+    useResponsesLite: model.useResponsesLite,
+    preferWebSockets: model.preferWebSockets,
+    sessionId,
+    headers: poolProviderHeaders(provider, model, sessionId),
+    refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef)
+  });
+}
+function createPoolProbeModel(provider, model, apiKey) {
+  return createPoolLanguageModel(provider, model, apiKey, `relay-pool-verify-${randomUUID()}`);
+}
+
 // src/pool/health.ts
-import { createHash, randomUUID } from "crypto";
+import { createHash, randomUUID as randomUUID2 } from "crypto";
 import { mkdir, open, readFile, rename, unlink, writeFile } from "fs/promises";
 import { join } from "path";
 
@@ -652,6 +674,9 @@ function sanitizePoolScopeLabel(scope) {
     return part.replace(/[^A-Za-z0-9._-]/g, "_");
   }).join("");
   return label.length > MAX_LABEL_CHARS ? label.slice(0, MAX_LABEL_CHARS) + "~" : label;
+}
+function disabledVerdict(entry) {
+  return entry?.reason === "disabled" ? { note: entry.note ?? "disabled after an error", since: entry.updatedAt } : void 0;
 }
 var DISABLED_FOR_MS = 100 * 365 * 864e5;
 var MISSING_NOTE = "missing";
@@ -749,7 +774,7 @@ async function removeOwnerIfContentMatches(lockPath, expected) {
   }
 }
 async function acquireLock(lockPath, timeoutMs) {
-  const token = randomUUID();
+  const token = randomUUID2();
   const payload = JSON.stringify({ token, pid: process.pid, createdAt: Date.now() });
   await mkdir(join(lockPath, ".."), { recursive: true, mode: 448 });
   const deadline = Date.now() + Math.max(1, timeoutMs);
@@ -821,7 +846,7 @@ var PoolHealthStore = class {
   }
   async writeState(state) {
     await mkdir(this.root, { recursive: true, mode: 448 });
-    const temp = this.statePath + ".tmp-" + randomUUID();
+    const temp = this.statePath + ".tmp-" + randomUUID2();
     await writeFile(temp, JSON.stringify(state), { mode: 384 });
     await rename(temp, this.statePath);
   }
@@ -850,7 +875,7 @@ var PoolHealthStore = class {
    * short escalating cooldown (FAILURE_COOLDOWN_BASE_MS); cancellation, context and invalid failures are never written.
    * Throws PoolHealthLockTimeoutError when a live process holds the lock.
    */
-  async record(scopes, failure) {
+  async record(scopes, failure, ifCurrent) {
     const cooled = failure.kind === "missing" ? "access" : failure.kind;
     const shortBase = cooled in FAILURE_COOLDOWN_BASE_MS ? FAILURE_COOLDOWN_BASE_MS[cooled] : void 0;
     if (failure.kind !== "rate-limit" && failure.kind !== "quota" && failure.kind !== "disabled" && shortBase === void 0) return { recorded: false, reason: failure.kind };
@@ -858,12 +883,14 @@ var PoolHealthStore = class {
     if (!unique.length) return { recorded: false, reason: "no-scopes" };
     const now = this.now();
     return this.mutate((state, touch) => {
+      if (ifCurrent && !ifCurrent()) return { recorded: false, reason: "superseded" };
       let until = 0;
       let disabledNote;
       for (const scope of unique) {
         const key = hashScope(scope);
         const previous = state.entries[key];
         if (previous?.reason === "disabled") {
+          if (failure.kind === "disabled") previous.updatedAt = Math.max(previous.updatedAt + 1, now);
           until = Math.max(until, previous.until);
           disabledNote = previous.note;
           continue;
@@ -948,9 +975,21 @@ var PoolHealthStore = class {
     }
     if (!unique.length) return 0;
     return this.mutate((state, touch) => {
+      if (options.ifCurrent && !options.ifCurrent()) return 0;
       let removed = 0;
       for (const scope of unique) {
         const key = hashScope(scope);
+        if (options.verification) {
+          const { signal, disabled } = options.verification;
+          signal.throwIfAborted();
+          const current = disabledVerdict(state.entries[key]);
+          if (current?.since !== disabled?.since || current?.note !== disabled?.note) {
+            throw new Error("Pool member status changed during verification");
+          }
+          options.verification.beforeClear();
+          const entry = state.entries[key];
+          if (entry?.recovery || entry && !current && entry.updatedAt >= options.verification.startedAt) continue;
+        }
         if (state.entries[key]) {
           delete state.entries[key];
           removed += 1;
@@ -964,8 +1003,8 @@ var PoolHealthStore = class {
   async disabledFor(scopes) {
     const state = await this.readState();
     for (const scope of scopes) {
-      const entry = state.entries[hashScope(scope)];
-      if (entry?.reason === "disabled") return { note: entry.note ?? "disabled after an error", since: entry.updatedAt };
+      const verdict = disabledVerdict(state.entries[hashScope(scope)]);
+      if (verdict) return verdict;
     }
     return void 0;
   }
@@ -1009,7 +1048,7 @@ var PoolHealthStore = class {
       const stale = relevant.filter(([, entry]) => entry.recovery);
       const expiredCooldown = relevant.filter(([, entry]) => entry.until <= now);
       if (!stale.length && !expiredCooldown.length) return {};
-      const token2 = randomUUID();
+      const token2 = randomUUID2();
       for (const [scope] of relevant) {
         const entry = state.entries[hashScope(scope)];
         if (!entry) continue;
@@ -1219,11 +1258,13 @@ async function followPoolActivity(onEntry, signal, pollMs = 400) {
   let partial = "";
   while (!signal.aborted) {
     await new Promise((resolve) => {
-      const timer = setTimeout(resolve, pollMs);
-      signal.addEventListener("abort", () => {
+      const finish = () => {
         clearTimeout(timer);
+        signal.removeEventListener("abort", finish);
         resolve();
-      }, { once: true });
+      };
+      const timer = setTimeout(finish, pollMs);
+      signal.addEventListener("abort", finish, { once: true });
     });
     if (signal.aborted) return;
     try {
@@ -1903,6 +1944,8 @@ function buildAntigravityRoutes(resolvedFavorites, maxRoutes = MAX_MODEL_CATALOG
       ...modelFormat ? { modelFormat } : {},
       npm,
       apiKey: fav.apiKey,
+      useResponsesLite: favModel.useResponsesLite,
+      preferWebSockets: favModel.preferWebSockets,
       ...fav.authType ? { authType: fav.authType } : {},
       ...fav.oauthAccountId ? { oauthAccountId: fav.oauthAccountId } : {},
       ...fav.providerData ? { providerData: fav.providerData } : {},
@@ -2297,10 +2340,17 @@ async function verifyPoolMember(member, providers, signal, deps, now = Date.now(
   if (freeStatus !== "verified_free") {
     return { member, status: "skipped", reason: "billing-safeguard-unverified" };
   }
+  signal.throwIfAborted();
   const apiKey = await deps.resolveKey(provider);
+  signal.throwIfAborted();
+  const changed = { member, status: "skipped", reason: "pool-member-changed" };
+  if (deps.current?.() === false) return changed;
   if (!apiKey) return { member, status: "skipped", reason: "missing-credential" };
   const languageModel = await deps.createModel(provider, model, apiKey);
+  signal.throwIfAborted();
+  if (deps.current?.() === false) return changed;
   const probe = await deps.probe(languageModel, signal);
+  signal.throwIfAborted();
   if (probe.text !== "passed" || probe.tools !== "passed") {
     return {
       member,
@@ -2315,17 +2365,14 @@ async function verifyPoolMember(member, providers, signal, deps, now = Date.now(
     const declared = (model.reasoningEffortLevels ?? []).filter((level) => ["low", "medium", "high", "xhigh", "max"].includes(level));
     const candidates = [...new Set(declared.length > 0 ? declared : ["high"])].slice(0, 4);
     for (const level of candidates) {
-      if (await deps.probeEffort(languageModel, level, signal)) effortLevels.push(level);
+      if (deps.current?.() === false) return changed;
+      const result = await deps.probeEffort(languageModel, level, signal);
+      signal.throwIfAborted();
+      if (result === "canceled") return { member, status: "skipped", reason: "probe-provider", poolFailure: { kind: "canceled" } };
+      if (result) effortLevels.push(level);
     }
   }
-  const revision = poolEndpointRevision({
-    providerId: provider.id,
-    authRef: provider.authRef,
-    npm: model.npm,
-    baseURL: model.apiBaseUrl,
-    upstreamModelId: model.upstreamModelId,
-    headers: provider.headers
-  });
+  const revision = poolModelRevision(provider, model);
   return {
     member,
     status: "verified",
@@ -2347,14 +2394,18 @@ async function verifyPoolMember(member, providers, signal, deps, now = Date.now(
 }
 
 // src/pool/probe.ts
-import { streamText, tool, jsonSchema } from "ai";
+import { tool, jsonSchema } from "ai";
 var TEST_MAX_OUTPUT_TOKENS = 1024;
+function isValidProbeCall(part) {
+  return !part.invalid && !part.providerExecuted && part.toolName === "relay_pool_probe" && isToolInput(part.input) && part.input.value === "ok" && Object.keys(part.input).length === 1;
+}
 async function probePoolModel(model, signal, timeoutMs = 2e4, onError) {
   const result = { text: "failed", tools: "failed" };
+  const timeout = AbortSignal.timeout(timeoutMs);
   const call = async () => {
-    const timeout = AbortSignal.timeout(timeoutMs);
     const abortSignal = AbortSignal.any([signal, timeout]);
-    const response = streamText({
+    abortSignal.throwIfAborted();
+    const { stream } = openSdkStream({
       model,
       abortSignal,
       maxRetries: 0,
@@ -2366,19 +2417,22 @@ async function probePoolModel(model, signal, timeoutMs = 2e4, onError) {
           description: "Harmless enrollment capability probe; it is never executed.",
           inputSchema: jsonSchema({ type: "object", properties: { value: { type: "string", enum: ["ok"] } }, required: ["value"], additionalProperties: false })
         })
-      },
-      onError: () => {
       }
     });
-    for (const promise of [response.text, response.toolCalls, response.finishReason, response.usage, response.response]) Promise.resolve(promise).catch(() => {
-    });
-    let validTool = false;
+    let validTool;
     let finish = "";
-    for await (const part of response.stream) {
+    for await (const part of stream) {
       if (part.type === "error") throw part.error;
-      if (part.type === "tool-call") validTool = part.toolName === "relay_pool_probe" && part.input?.value === "ok";
-      if (part.type === "finish") finish = part.finishReason;
+      if (part.type === "abort") throw new DOMException("Provider canceled the probe", "AbortError");
+      if (part.type === "tool-input-start" && part.providerExecuted) validTool = false;
+      if (part.type === "tool-call") validTool = validTool !== false && isValidProbeCall(part);
+      if (part.type === "finish") {
+        if (streamFinishError(part.finishReason, part.rawFinishReason)) throw new Error("invalid-finish");
+        finish = part.finishReason;
+      }
     }
+    abortSignal.throwIfAborted();
+    if (!finish) throw new Error("missing-valid-finish");
     if (finish === "length") return "truncated";
     return validTool && finish === "tool-calls";
   };
@@ -2391,7 +2445,7 @@ async function probePoolModel(model, signal, timeoutMs = 2e4, onError) {
   } catch (error) {
     if (signal.aborted) throw signal.reason;
     onError?.(error);
-    const isTimeout = error?.name === "TimeoutError";
+    const isTimeout = timeout.aborted || error?.name === "TimeoutError";
     const classified = isTimeout ? { kind: "transient" } : poolFailure(error);
     return {
       ...result,
@@ -2401,41 +2455,37 @@ async function probePoolModel(model, signal, timeoutMs = 2e4, onError) {
   }
 }
 async function probePoolEffort(model, providerOptions, signal, timeoutMs = 2e4, onError) {
+  const timeout = AbortSignal.timeout(timeoutMs);
   try {
-    const abortSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-    const response = streamText({
+    const abortSignal = AbortSignal.any([signal, timeout]);
+    abortSignal.throwIfAborted();
+    const { stream } = openSdkStream({
       model,
       abortSignal,
       maxRetries: 0,
       maxOutputTokens: 32,
       prompt: "Reply with exactly OK.",
-      providerOptions,
-      onError: () => {
-      }
+      providerOptions
     });
-    for (const promise of [response.text, response.toolCalls, response.finishReason, response.usage, response.response]) {
-      Promise.resolve(promise).catch(() => {
-      });
-    }
     let text = "";
     let finish = "";
-    for await (const part of response.stream) {
-      if (part.type === "error") {
-        onError?.(part.error);
-        return false;
-      }
+    for await (const part of stream) {
+      if (part.type === "error") throw part.error;
+      if (part.type === "abort") throw new DOMException("Provider canceled the effort check", "AbortError");
       if (part.type === "text-delta") text += part.text;
       if (part.type === "finish") finish = part.finishReason;
     }
-    return finish === "stop" && text.trim().length > 0;
+    return !abortSignal.aborted && finish === "stop" && text.trim().length > 0;
   } catch (error) {
     onError?.(error);
-    return false;
+    return !timeout.aborted && poolFailure(error).kind === "canceled" ? "canceled" : false;
   }
 }
 
 // src/pool/verify.ts
-import { randomUUID as randomUUID2 } from "crypto";
+function fetchPoolCatalog() {
+  return fetchProviderCatalog({ agent: "codex" });
+}
 function poolMembershipProblem(provider, model) {
   if (poolFreeStatus({ model, providerId: provider.id }) !== "verified_free") return "Requires verified zero pricing";
   if (!model.npm || model.modelFormat === "cloud-code") return "Unsupported pool transport";
@@ -2468,21 +2518,9 @@ async function verifyConfiguredPoolMember(member, providers, signal, options = {
   if (routingProblem) return { member, status: "skipped", reason: routingProblem };
   try {
     return await verifyPoolMember(member, providers, signal, {
+      current: options.current,
       resolveKey: resolveLocalProviderApiKey,
-      createModel: (provider2, model2, apiKey) => createLanguageModel({
-        npm: model2.npm,
-        modelId: model2.upstreamModelId,
-        apiKey,
-        baseURL: model2.apiBaseUrl,
-        providerId: provider2.id,
-        authType: provider2.authType,
-        oauthAccountId: provider2.oauthAccountId,
-        providerData: provider2.providerData,
-        // Some gateways (OpenCode Go) reject requests that carry no session id header.
-        sessionId: `relay-pool-verify-${randomUUID2()}`,
-        headers: poolProviderHeaders(provider2, model2, `relay-pool-verify-${randomUUID2()}`),
-        refreshToken: providerRefreshToken(provider2.id, provider2.authType, provider2.authRef)
-      }),
+      createModel: createPoolProbeModel,
       probe: options.evidence ? async () => options.evidence : probePoolModel,
       probeEffort: options.reasoning ? (languageModel, level) => probePoolEffort(
         languageModel,
@@ -2505,12 +2543,60 @@ async function verifyConfiguredPoolMember(member, providers, signal, options = {
   }
 }
 
+// src/registry/resolve-template.ts
+var TEMPLATE_ID_ALIASES = {
+  "google-vertex": "vertex"
+};
+var NPM_DEFAULT_BASE_URL = {
+  "@ai-sdk/anthropic": "https://api.anthropic.com"
+};
+function resolveProviderTemplate(provider) {
+  const candidates = [
+    TEMPLATE_ID_ALIASES[provider.templateId],
+    provider.templateId,
+    TEMPLATE_ID_ALIASES[provider.id],
+    provider.id
+  ].filter(Boolean);
+  for (const id of candidates) {
+    const template = getTemplateById(id);
+    if (template) return template;
+  }
+  return void 0;
+}
+function effectiveProviderBaseUrl(provider, template) {
+  const fromRegistry = provider.api.url?.trim();
+  if (fromRegistry) return fromRegistry;
+  if (template?.defaultBaseUrl?.trim()) return template.defaultBaseUrl.trim();
+  const npm = provider.api.npm?.trim();
+  if (npm && NPM_DEFAULT_BASE_URL[npm]) return NPM_DEFAULT_BASE_URL[npm];
+  return void 0;
+}
+function syntheticTemplate(provider, baseUrl) {
+  const npm = provider.api.npm ?? "@ai-sdk/openai-compatible";
+  return {
+    id: provider.id,
+    name: provider.name,
+    authType: "api",
+    npm,
+    defaultBaseUrl: baseUrl,
+    modelSource: "api-list",
+    supported: true
+  };
+}
+
 export {
+  isLikelyPlaceholderKey,
+  cachedModelCount,
+  skipWithCachedModels,
+  resolveRefreshCredential,
   oauthAuthRef,
   toOAuthRegistryId,
   buildImportProviderList,
   isOAuthImportProvider,
   listCredentialSkippedProviders,
+  resolveProviderTemplate,
+  effectiveProviderBaseUrl,
+  syntheticTemplate,
   reconcileCachedModelProtocol,
   cachedModelToLocal,
   materializeRegistry,
@@ -2521,10 +2607,11 @@ export {
   formatRegistryAuthLabel,
   resolveProvidersForDisplay,
   localProvidersToServerModels,
-  providerRefreshToken,
   poolFailure,
   retryPoolFailure,
-  poolProviderHeaders,
+  providerRefreshToken,
+  createPoolLanguageModel,
+  createPoolProbeModel,
   processAlive,
   poolAccountScope,
   poolEndpointScope,
@@ -2556,17 +2643,20 @@ export {
   effortLabel,
   buildListModelConfigsResponse,
   buildListExperimentsResponse,
+  blacklistAgentForTarget,
   meetsContextFloor,
   routableModelsForTarget,
   providersForTarget,
   providersForCodexSubagents,
   verifyPoolMember,
   TEST_MAX_OUTPUT_TOKENS,
+  isValidProbeCall,
   probePoolModel,
   probePoolEffort,
+  fetchPoolCatalog,
   poolMembershipProblem,
   poolRoutingProblem,
   poolDiagnostic,
   verifyConfiguredPoolMember
 };
-//# sourceMappingURL=chunk-KJDVNA3L.js.map
+//# sourceMappingURL=chunk-VRSR7FGG.js.map
