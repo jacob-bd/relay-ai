@@ -56,7 +56,7 @@ describe.each([
     if (name === 'Codex') expect('toolChoice' in translated).toBe(false);
     else {
       expect.soft(translated.toolChoice).toBe('none');
-      expect.soft(translated.tools).toBeUndefined();
+      expect.soft(translated.tools).toHaveProperty('client_read');
     }
     const model = mixedTools(false);
     const chunks: string[] = [];

@@ -23,12 +23,12 @@ describe('translateGeminiRequest', () => {
     expect(() => translate(['missing'])).toThrow(/allowed/i);
   });
 
-  it('omits declarations when the caller disables tools', () => {
+  it('keeps declarations when the caller disables tools, so earlier tool history stays valid', () => {
     const params = translateGeminiRequest({
       contents: [], tools: [{ functionDeclarations: [{ name: 'read' }] }],
       toolConfig: { functionCallingConfig: { mode: 'NONE' } },
     });
-    expect(params).toMatchObject({ toolChoice: 'none', tools: undefined });
+    expect(params).toMatchObject({ toolChoice: 'none', tools: { read: {} } });
   });
   it('maps basic user and assistant turns', () => {
     const body = {

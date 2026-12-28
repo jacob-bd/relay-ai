@@ -1,6 +1,7 @@
 import type { CachedModel } from './types.js';
 import { resolveContextWindow } from '../context-window.js';
 import { deriveBrand } from '../models.js';
+import { providerKind } from './provider-kind.js';
 
 export type CopilotPlanTier = 'free' | 'paid' | 'unknown';
 
@@ -12,6 +13,10 @@ const FREE_MODEL_IDS = new Set([
   'goldeneye',
 ]);
 const FREE_CHAT_BLOCKLIST = new Set(['gpt-5-mini']);
+
+export function isFreeCopilotModel(providerId: string, modelId: string): boolean {
+  return providerKind(providerId) === 'github-copilot' && FREE_MODEL_IDS.has(modelId.toLowerCase());
+}
 
 export function copilotPlanTier(providerData?: Record<string, unknown>): CopilotPlanTier {
   const copilot = providerData?.['copilot'];

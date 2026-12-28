@@ -1818,16 +1818,24 @@ describe('collectSummaryText (#94/#95)', () => {
     expect(text).toBe('the summary');
   });
 
-  it('rejects a reply that would replace history with only a truncated summary', async () => {
+  it('rejects a summary that failed or broke off', async () => {
     const { generateCompactionResponse } = await import('../src/codex-responses-adapter.js');
-    for (const finishReason of ['length', 'error'] as const) {
+    for (const finishReason of ['error', 'other'] as const) {
       const partial = model([
         { type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' },
         { type: 'text-delta', id: 't', delta: 'partial summary' }, { type: 'text-end', id: 't' },
-        { ...done, finishReason: { unified: finishReason, raw: finishReason } } as LanguageModelV4StreamPart,
+        { ...done, finishReason: { unified: finishReason, raw: undefined } } as LanguageModelV4StreamPart,
       ]);
       await expect(generateCompactionResponse(partial, params, 'm')).rejects.toThrow(/summary/);
     }
+  });
+
+  it.each([['other', ''], ['other', 'eos'], ['length', 'length']] as const)('keeps a summary that finished as %s (%j)', async (unified, raw) => {
+    const { collectSummaryText } = await import('../src/codex-responses-adapter.js');
+    await expect(collectSummaryText(model([
+      { type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'the summary' },
+      { type: 'text-end', id: 't' }, { ...done, finishReason: { unified, raw } } as LanguageModelV4StreamPart,
+    ]), params)).resolves.toBe('the summary');
   });
 
   it('observes a caller signal carried by the request even with a separate live signal', async () => {

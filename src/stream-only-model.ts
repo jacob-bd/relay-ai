@@ -41,7 +41,7 @@ export function openSdkStream(options: Parameters<typeof streamText>[0]) {
   const abortSignal = options.abortSignal ? AbortSignal.any([options.abortSignal, attempt.signal]) : attempt.signal;
   // Adapters handle error events. The SDK default also dumps the raw
   // provider error (including response data) to the terminal.
-  const result = streamText({ onError: () => {}, ...options, abortSignal });
+  const result = streamText({ onError: () => {}, ...options, ...keepDeclaredTools(options), abortSignal });
   guardEagerStreamPromises(result);
   return { result, stream: cancelOnReturn(repairToolCalls(result.stream), attempt) };
 }
@@ -102,6 +102,13 @@ function repairGeneratedCalls<T>(model: T): T {
       };
     },
   }) as T;
+}
+
+/** Claude and Bedrock SDKs drop the tool list for 'none', and Bedrock then drops earlier tool
+ * results too. Send the list without a choice. The adapters already discard unwanted calls. */
+function keepDeclaredTools({ model, toolChoice }: { model?: unknown; toolChoice?: unknown }): { toolChoice?: undefined } {
+  const provider = (model as { provider?: unknown } | undefined)?.provider;
+  return toolChoice === 'none' && typeof provider === 'string' && /anthropic|bedrock/i.test(provider) ? { toolChoice: undefined } : {};
 }
 
 function cancelOnReturn<T>(stream: AsyncIterable<T>, attempt: AbortController): AsyncIterable<T> {
@@ -170,7 +177,7 @@ export function* generatedParts(result: GeneratedText): Generator<ReplyPart> {
  * collected into the same fields. Other models are unchanged.
  */
 export async function generateTextStreamingIfRequired(args: GenerateTextArgs, forceStream = false): Promise<GeneratedText> {
-  if (!forceStream && !isStreamOnlyModel(args.model)) return generateText({ ...args, model: repairGeneratedCalls(args.model) });
+  if (!forceStream && !isStreamOnlyModel(args.model)) return generateText({ ...args, ...keepDeclaredTools(args), model: repairGeneratedCalls(args.model) });
 
   const attempt = new AbortController();
   const abortSignal = args.abortSignal ? AbortSignal.any([args.abortSignal, attempt.signal]) : attempt.signal;
@@ -178,6 +185,7 @@ export async function generateTextStreamingIfRequired(args: GenerateTextArgs, fo
   const hosted = new Set<string>();
   const result = streamText({
     ...(args as Parameters<typeof streamText>[0]),
+    ...keepDeclaredTools(args),
     abortSignal,
     onChunk: ({ chunk }) => {
       if (chunk.type === 'tool-input-start' && chunk.providerExecuted) hosted.add(chunk.id);

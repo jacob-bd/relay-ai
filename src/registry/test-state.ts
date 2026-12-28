@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
-import { poolFreeStatus } from '../free-models.js';
+import { isFreeStatus, poolFreeStatus } from '../free-models.js';
 import { poolModelRevision } from '../pool/capabilities.js';
 import type { FavoriteModel } from '../types.js';
 import { recordModelTestResult } from './crud.js';
+import { isFreeCopilotModel } from './copilot-models.js';
 import { customEndpointKind } from './custom-endpoint.js';
 import { loadRegistry } from './io.js';
 import { cachedModelToLocal } from './materialize.js';
@@ -75,13 +76,15 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
     if (!isDeepStrictEqual(before.eligibility, after.eligibility)) return false;
     // A pool catalog (identified by its endpoint revision) may predate both
     // reads, e.g. for the last member of a bulk check.
-    if (scope === 'pool' && revision && after.revision && after.eligibility.free !== 'verified_free') return false;
+    if (scope === 'pool' && revision && after.revision && after.eligibility.free !== 'verified_free'
+      // Old Copilot rows carry no flag. The plan check already ran when the catalog was loaded.
+      && !(after.eligibility.free === 'unknown' && isFreeCopilotModel(after.provider.id, modelId))) return false;
     return scope === 'probe' || (before.window === after.window && before.estimated === after.estimated);
   };
   const canVerify = matches('pool');
   // Two equal snapshots can both be paid. Require positive authorization at
   // capture, then check the target and eligibility again before dispatch.
-  const measureAllowed = !!before?.row && (!!customEndpointKind(before.provider) || before.eligibility.free === 'verified_free');
+  const measureAllowed = !!before?.row && (!!customEndpointKind(before.provider) || isFreeStatus(before.eligibility.free));
   return {
     canRecord: matches('result'), canRetire: matches('retire'), canProbe: matches('probe'), canVerify,
     measureAllowed, canMeasure: () => measureAllowed && canVerify(),

@@ -185,6 +185,16 @@ describe('fetchTemplateModels', () => {
     });
   });
 
+  it('keeps a free model whose optional cache prices are null', async () => {
+    const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'a', pricing: { prompt: '0', completion: '0', input_cache_read: null, input_cache_write: null, input_per_1m_tokens: null } },
+      { id: 'b', isFree: true, pricing: null },
+    ] }));
+    const { models } = await fetchTemplateModels(openrouter, 'fake');
+    expect(models.map(model => model.freeStatus)).toEqual(['verified_free', 'verified_free']);
+  });
+
   it.each([null, '', '  ', false, [], 'bad', -1])('does not turn an invalid price %j into free access', async price => {
     const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
     vi.mocked(fetch).mockResolvedValue(Response.json({ data: [

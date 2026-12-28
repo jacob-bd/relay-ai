@@ -74,23 +74,25 @@ function perMillion(value: number | undefined): number | undefined {
 
 // null means malformed, distinct from a provider that doesn't publish a price.
 function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedModel['cost'] | null {
-  if (pricing === undefined) return undefined;
-  if (!pricing || typeof pricing !== 'object' || Array.isArray(pricing)) return null;
+  if (pricing == null) return undefined;
+  if (typeof pricing !== 'object' || Array.isArray(pricing)) return null;
 
   // Try all aliases in provider order. An omitted side can default to zero,
   // but an explicitly malformed price cannot establish free access.
   const price = (perToken: unknown[], perMillionFields: unknown[]) => {
     let fallback: 0 | null | undefined;
+    let unpublished = false;
     for (const fields of [perToken, perMillionFields]) {
       for (const raw of fields) {
         if (raw === undefined) continue;
+        if (raw === null) { unpublished = true; continue; }
         const value = fields === perToken ? perMillion(toNumber(raw)) : toNumber(raw);
         if (value && Number.isFinite(value)) return value;
         if (value !== 0) fallback = null;
         else if (fallback === undefined) fallback = 0;
       }
     }
-    return fallback;
+    return fallback === undefined && unpublished ? null : fallback;
   };
   const input = price(
     [pricing.prompt, pricing.input, pricing.input_cost_per_token, pricing.inputCostPerToken],
@@ -100,8 +102,10 @@ function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedMod
     [pricing.completion, pricing.output, pricing.output_cost_per_token, pricing.outputCostPerToken],
     [pricing.output_per_1m_tokens, pricing.output_per_million, pricing.outputPer1MTokens],
   );
-  const cacheRead = price([pricing.input_cache_read, pricing.cache_read], [pricing.cache_read_input_per_million]);
-  const cacheWrite = price([pricing.input_cache_write, pricing.cache_write], [pricing.cache_write_input_per_million]);
+  // Providers send null for a cache price they do not have. That says nothing about billing.
+  const listed = (...values: unknown[]) => values.filter(value => value !== null);
+  const cacheRead = price(listed(pricing.input_cache_read, pricing.cache_read), listed(pricing.cache_read_input_per_million));
+  const cacheWrite = price(listed(pricing.input_cache_write, pricing.cache_write), listed(pricing.cache_write_input_per_million));
   const cost: CachedModel['cost'] = {
     input: input ?? 0,
     output: output ?? 0,

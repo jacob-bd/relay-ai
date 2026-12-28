@@ -117,7 +117,7 @@ export function translateOpenAiRequest(
   }
 
   let tools: SdkCallParams['tools'];
-  if (sdkToolChoice !== 'none' && body.tools?.length) {
+  if (body.tools?.length) {
     tools = {} as any;
     for (const t of body.tools) {
       if (t.type === 'function' && t.function.name) {

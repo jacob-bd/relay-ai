@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -11,6 +11,7 @@ import {
   isProcessAlive,
   readSessionLock,
   recoverSession,
+  recoverSessionForUser,
   startSession,
   writeSessionLock,
 } from '../src/claude-desktop/app-session.js';
@@ -438,6 +439,62 @@ describe('claude-app session ownership', () => {
     expect(readFileSync(`${meta}.bak`, 'utf8')).toBe(replacement);
     expect(readFileSync(meta, 'utf8')).toBe(edited);
     expect(readSessionLock()).toEqual(session);
+  });
+
+  describe('recovery for a waiting user', () => {
+    const work = { id: 'user', name: 'Work' };
+    const saved = (dir: string) => readdirSync(dir).filter(name => name.includes('.relay-saved-'));
+
+    it.each(['unlisted', 'edited profile', 'broken lock', 'unreadable settings'])('never stays stuck and keeps copies (%s)', kind => {
+      const meta = getMetaJsonPath();
+      const original = JSON.stringify({ appliedId: 'user', entries: [work] });
+      writeFileSync(meta, original);
+      writeFileSync(getClaudeDesktopConfigJsonPath(), '{"deploymentMode":"1p"}');
+      const session = startSession(11111, 'now');
+      const profile = join(getConfigLibraryPath(), `${session.uuid}.json`);
+      if (kind === 'unlisted') {
+        writeFileSync(meta, JSON.stringify({ appliedId: 'user', entries: [work], custom: true }));
+        writeFileSync(`${meta}.bak`, original + '\n');
+      }
+      if (kind === 'edited profile') writeFileSync(profile, '{"mine":true}');
+      if (kind === 'broken lock') writeFileSync(getSessionLockPath(), '{"previousDeploymentMode":"x"}');
+      if (kind === 'unreadable settings') writeFileSync(meta, '{');
+
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const result = recoverSessionForUser();
+      log.mockRestore();
+      expect(result.recovered).toBe(true);
+      expect(JSON.parse(readFileSync(meta, 'utf8'))).toMatchObject({ appliedId: 'user', entries: [work] });
+      expect(existsSync(`${meta}.bak`)).toBe(false);
+      expect(hasStaleSession()).toBe(false);
+      expect(saved(getConfigLibraryPath()).length).toBeGreaterThan(0);
+      if (kind === 'edited profile') {
+        const copy = saved(getConfigLibraryPath()).find(name => name.startsWith(session.uuid))!;
+        expect(readFileSync(join(getConfigLibraryPath(), copy), 'utf8')).toBe('{"mine":true}');
+      }
+      if (kind !== 'broken lock') expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).deploymentMode).toBe('1p');
+      const next = startSession(22222, 'later');
+      expect(recoverSessionForUser().recovered).toBe(true);
+      expect(readSessionLock()).toBeNull();
+      expect(existsSync(join(getConfigLibraryPath(), `${next.uuid}.json`))).toBe(false);
+    });
+
+    it.skipIf(process.platform === 'win32')('works through symlinked settings and null values', () => {
+      const real = join(home, 'dotfiles');
+      mkdirSync(real);
+      const files = [[getMetaJsonPath(), '{"appliedId":null,"entries":[]}'], [getClaudeDesktopConfigJsonPath(), '{"deploymentMode":null}']] as const;
+      const links = files.map(([path, content], i) => {
+        writeFileSync(join(real, `${i}.json`), content);
+        symlinkSync(join(real, `${i}.json`), path);
+        return path;
+      });
+      startSession(11111, 'now');
+      expect(JSON.parse(readFileSync(links[1]!, 'utf8')).deploymentMode).toBe('3p');
+      expect(recoverSession().recovered).toBe(true);
+      expect(lstatSync(links[0]!).isSymbolicLink() && lstatSync(links[1]!).isSymbolicLink()).toBe(true);
+      expect(readFileSync(links[0]!, 'utf8')).toBe('{"appliedId":null,"entries":[]}');
+      expect(readdirSync(real)).toEqual(['0.json', '1.json']);
+    });
   });
 
   it.each(['before', 'after'])('keeps a profile edited during the metadata read %s restore', when => {

@@ -47,7 +47,7 @@ vi.mock('../src/claude-desktop/app-session.js', async importOriginal => {
   const session = await importOriginal<typeof import('../src/claude-desktop/app-session.js')>();
   return {
     ...session,
-    recoverSession: vi.fn(session.recoverSession),
+    recoverSessionForUser: vi.fn(session.recoverSessionForUser),
     cleanupSession: vi.fn(session.cleanupSession),
     setupExitCleanup: vi.fn(),
     waitForShutdown: vi.fn(),
@@ -90,7 +90,7 @@ import { confirm } from '@clack/prompts';
 import { startServer } from '../src/server/router.js';
 import { getClaudeDesktopConfigJsonPath, getConfigLibraryPath, getMetaJsonPath } from '../src/claude-desktop/app-config.js';
 import { isClaudeAppRunning, launchOrRestartClaudeApp, quitClaudeAppGracefully } from '../src/claude-desktop/app-launch.js';
-import { cleanupSession, getSessionLockPath, readSessionLock, recoverSession, setupExitCleanup, waitForShutdown } from '../src/claude-desktop/app-session.js';
+import { cleanupSession, getSessionLockPath, readSessionLock, recoverSessionForUser, setupExitCleanup, waitForShutdown } from '../src/claude-desktop/app-session.js';
 import { modelToServerModelInfo, runClaudeAppCommand } from '../src/claude-app.js';
 
 const helperModel: LocalProviderModel = {
@@ -267,12 +267,12 @@ describe('runClaudeAppCommand', () => {
     const code = await runClaudeAppCommand(['--restore']);
 
     expect(code).toBe(0);
-    expect(recoverSession).toHaveBeenCalled();
+    expect(recoverSessionForUser).toHaveBeenCalled();
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('Restored'));
   });
 
   it('exits 1 and leaves config alone when --restore finds another live session', async () => {
-    vi.mocked(recoverSession).mockReturnValueOnce({
+    vi.mocked(recoverSessionForUser).mockReturnValueOnce({
       recovered: false,
       liveSession: true,
       message: 'Another relay-ai claude-app session is running (pid 4242). Ctrl+C it first, then run --restore.',
@@ -285,7 +285,7 @@ describe('runClaudeAppCommand', () => {
   });
 
   it('exits 1 when --restore cannot safely read the session lock', async () => {
-    vi.mocked(recoverSession).mockReturnValueOnce({
+    vi.mocked(recoverSessionForUser).mockReturnValueOnce({
       recovered: false,
       blocked: true,
       message: 'The relay-ai claude-app session lock is unreadable.',

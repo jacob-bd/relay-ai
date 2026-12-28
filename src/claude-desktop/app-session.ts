@@ -355,6 +355,47 @@ function lockHeldByAnotherLiveProcess(lock: ClaudeSessionLock | null): boolean {
   return lock !== null && lock.pid !== process.pid && isProcessAlive(lock.pid);
 }
 
+/** Verification failed, but the user must still get Claude Desktop and Relay back. Undo
+ * Relay's entry, and keep a copy of every file this moves or edits. */
+function recoverKeepingCopies(lock: ClaudeSessionLock | null): boolean {
+  const suffix = `.relay-saved-${Date.now()}`;
+  const setAside = (path: string) => { if (lstatSync(path, { throwIfNoEntry: false })) renameSync(path, path + suffix); };
+  const read = (path: string) => { try { return readMetaJson(path); } catch { return null; } };
+  return safeCleanupStep('recover with copies', () => {
+    const metaPath = getMetaJsonPath();
+    const backupPath = `${metaPath}.bak`;
+    const current = read(metaPath);
+    const backup = read(backupPath);
+    if (current) {
+      const known = new Set(backup?.entries.map(entry => entry.id));
+      const kept = current.entries.filter(entry => lock ? entry.id !== lock.uuid : entry.name !== gatewayName || known.has(entry.id));
+      if (kept.length !== current.entries.length || current.appliedId === lock?.uuid) {
+        copyFileSync(metaPath, metaPath + suffix, constants.COPYFILE_EXCL);
+        const applied = [current.appliedId, backup?.appliedId].find(id => kept.some(entry => entry.id === id));
+        writeMetaJson({ ...current, entries: kept, appliedId: applied ?? '' });
+      }
+      setAside(backupPath);
+    } else {
+      setAside(metaPath);
+      if (backup) renameSync(backupPath, metaPath);
+      else setAside(backupPath);
+    }
+    if (lock) {
+      if ('previousDeploymentMode' in lock) restoreDeploymentMode(lock.previousDeploymentMode ?? null);
+      setAside(join(getConfigLibraryPath(), `${lock.uuid}.json`));
+    }
+    setAside(getSessionLockPath());
+  });
+}
+
+/** Recovery for a person waiting at the terminal: it never leaves them stuck. */
+export function recoverSessionForUser(): RecoverSessionResult {
+  const result = recoverSession();
+  if (result.recovered || result.liveSession) return result;
+  if (!recoverKeepingCopies(readSessionLock())) return result;
+  return { recovered: true, message: `Restored Claude Desktop. Files Relay could not verify were kept as *.relay-saved-* in ${getClaudeDesktopHome()}.` };
+}
+
 export type RecoverSessionResult = {
   recovered: boolean;
   blocked?: boolean;

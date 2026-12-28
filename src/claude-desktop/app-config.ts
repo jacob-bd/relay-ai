@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -19,12 +19,17 @@ export function getConfigLibraryPath(): string {
   return join(getClaudeDesktopHome(), 'configLibrary');
 }
 
+/** Edit the real file when the user keeps their settings elsewhere through a symlink. */
+function followLink(path: string): string {
+  try { return lstatSync(path).isSymbolicLink() ? realpathSync(path) : path; } catch { return path; }
+}
+
 export function getMetaJsonPath(): string {
-  return join(getConfigLibraryPath(), '_meta.json');
+  return followLink(join(getConfigLibraryPath(), '_meta.json'));
 }
 
 export function getClaudeDesktopConfigJsonPath(): string {
-  return join(getClaudeDesktopHome(), 'claude_desktop_config.json');
+  return followLink(join(getClaudeDesktopHome(), 'claude_desktop_config.json'));
 }
 
 /**
@@ -72,7 +77,7 @@ function writeJson(path: string, value: object): void {
 
 function deploymentMode(config: Record<string, unknown>): DeploymentMode | null {
   const mode = config.deploymentMode;
-  if (mode === undefined) return null;
+  if (mode == null) return null;
   if (mode === '3p' || mode === '1p') return mode;
   throw new Error('Cannot read Claude Desktop claude_desktop_config.json.');
 }
@@ -117,6 +122,7 @@ export interface MetaJson {
 export function readMetaJson(path = getMetaJsonPath()): MetaJson | null {
   const meta = readJsonObject(path) as Partial<MetaJson> | null;
   if (!meta) return null;
+  meta.appliedId ??= ''; // No profile applied.
   if (
     typeof meta.appliedId !== 'string' || !Array.isArray(meta.entries)
     || !meta.entries.every(entry => typeof entry?.id === 'string' && typeof entry?.name === 'string')

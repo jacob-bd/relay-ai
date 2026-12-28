@@ -864,8 +864,9 @@ async function handlePoolRequest(
     return;
   }
   const request = parsed?.request ?? {};
-  const requestHasTools = !!geminiToolGroups(request)?.some(group => group.functionDeclarations?.length);
-  const toolNames = requestHasTools || request.toolConfig?.functionCallingConfig?.mode === 'NONE'
+  const toolsOff = request.toolConfig?.functionCallingConfig?.mode === 'NONE';
+  const requestHasTools = !toolsOff && !!geminiToolGroups(request)?.some(group => group.functionDeclarations?.length);
+  const toolNames = requestHasTools || toolsOff
     ? new Set<string>() : undefined;
   // A client that goes away must cancel the attempt and release any recovery claim.
   const abort = new AbortController();
@@ -892,7 +893,7 @@ async function handlePoolRequest(
             if (round === 0) skips.push({ member, reason });
           },
           onBuilt: (_member, built) => {
-            if (!toolNames) return;
+            if (!toolNames || toolsOff) return;
             toolNames.clear();
             for (const name of Object.keys(built.tools ?? {})) toolNames.add(name);
           },
@@ -1135,7 +1136,7 @@ async function writeCloudCodeStream(
     if (!sentProse && ctx.toolNames?.size && (textBuffer || text.trimStart().startsWith('{'))) {
       textBuffer += text;
     } else {
-      sentProse = true;
+      if (text.trim()) sentProse = true;
       emit({ text });
     }
   };

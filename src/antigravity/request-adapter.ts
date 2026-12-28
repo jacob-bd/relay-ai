@@ -245,7 +245,6 @@ export function normalizeJsonSchema(value: unknown): unknown {
 /** Apply Gemini's required-function selection before either gateway caps the declarations. */
 export function geminiToolGroups(request: CloudCodeGenerateRequest['request']) {
   const config = request.toolConfig?.functionCallingConfig;
-  if (config?.mode === 'NONE') return undefined;
   if (config?.mode !== 'ANY' || !config.allowedFunctionNames?.length) return request.tools;
   const allowed = new Set(config.allowedFunctionNames);
   const groups = request.tools?.map(group => ({
@@ -263,7 +262,8 @@ export function geminiAllowedTools(request: Partial<CloudCodeGenerateRequest['re
 }
 
 export function geminiToolNames(params: Pick<SdkRequest, 'tools' | 'toolChoice'>) {
-  return params.tools || params.toolChoice === 'none' ? new Set(Object.keys(params.tools ?? {})) : undefined;
+  if (params.toolChoice === 'none') return new Set<string>();
+  return params.tools ? new Set(Object.keys(params.tools)) : undefined;
 }
 
 /** Translate Cloud Code tool declarations into Vercel AI SDK tool objects. */

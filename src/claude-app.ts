@@ -19,7 +19,7 @@ import {
   resolveClaudeAppCatalog,
 } from './claude-desktop/model-catalog.js';
 import {getProxyDebugLogPath, localIsoTimestamp } from './trace-log.js';
-import { recoverSession, hasStaleSession, startSession, setupExitCleanup, cleanupSession, isConcurrentLiveSession, waitForShutdown } from './claude-desktop/app-session.js';
+import { recoverSessionForUser, hasStaleSession, startSession, setupExitCleanup, cleanupSession, isConcurrentLiveSession, waitForShutdown } from './claude-desktop/app-session.js';
 import { launchOrRestartClaudeApp, claudeAppSupported, isClaudeAppRunning, quitClaudeAppGracefully } from './claude-desktop/app-launch.js';
 import type { LocalProvider, LocalProviderModel } from './types.js';
 import type { CloudCodeBackend } from './cloud-code-backend.js';
@@ -102,7 +102,7 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
   }
 
   if (args.includes('--restore')) {
-    const result = recoverSession();
+    const result = recoverSessionForUser();
     console.log(result.message);
     return result.blocked || result.liveSession ? 1 : 0;
   }
@@ -131,7 +131,7 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
   }
 
   if (hasStaleSession()) {
-    const result = recoverSession();
+    const result = recoverSessionForUser();
     if (!result.recovered) {
       p.log.error(result.message);
       return 1;

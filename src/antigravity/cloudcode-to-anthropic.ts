@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { ServerResponse } from 'node:http';
-import { encodeToolUseId, isToolInput } from '../proxy-shared.js';
+import { encodeToolUseId, isToolInput, wrapToolInput } from '../proxy-shared.js';
 
 type JsonRecord = Record<string, unknown>;
 type LogFn = (message: string | (() => string)) => void;
@@ -72,15 +72,13 @@ function readFunctionCall(value: unknown) {
   if (!isToolInput(value) || typeof value.name !== 'string' || !value.name.trim()) {
     throw new Error('Invalid Cloud Code function call');
   }
-  const args = value.args === undefined ? {} : value.args;
-  if (!isToolInput(args)) throw new Error('Invalid Cloud Code function arguments');
-  return { name: value.name, args };
+  return { name: value.name, args: wrapToolInput(value.args ?? {}) };
 }
 
 function getFinishReason(candidate: JsonRecord): string | null {
   const r = candidate.finishReason;
-  if (r == null) return null;
-  if (typeof r !== 'string' || !r.trim()) throw new Error('Invalid Cloud Code finishReason');
+  if (r == null || r === '') return null;
+  if (typeof r !== 'string') throw new Error('Invalid Cloud Code finishReason');
   if (r === 'MALFORMED_FUNCTION_CALL' || r === 'UNEXPECTED_TOOL_CALL') throw new Error('Cloud Code failed: ' + r);
   return r;
 }
@@ -104,10 +102,7 @@ function partThoughtSignature(part: JsonRecord): string | undefined {
 }
 
 function mapStopReason(finishReason: string, hasTools: boolean): string {
-  if (hasTools) {
-    if (finishReason !== 'STOP') throw new Error('Incomplete Cloud Code tool call: ' + finishReason);
-    return 'tool_use';
-  }
+  if (hasTools) return 'tool_use'; // Cloud Code sends each call whole, even at a length limit.
   if (finishReason === 'STOP') return 'end_turn';
   if (finishReason === 'MAX_TOKENS') return 'max_tokens';
   if (finishReason === 'SAFETY') return 'stop_sequence';
@@ -239,7 +234,7 @@ export async function streamCloudCodeToAnthropic(
           index: state.blockIdx,
           delta: { type: 'text_delta', text: part.text },
         });
-      } else if (!toolsDisabled && part.functionCall !== undefined) {
+      } else if (!toolsDisabled && part.functionCall != null) {
         // Tool call — accumulate; emitted at finish
         state.toolCalls.push({
           ...readFunctionCall(part.functionCall),
@@ -341,7 +336,7 @@ export async function collectCloudCodeToAnthropic(
         const existing = content.find(b => b.type === 'text') as JsonRecord | undefined;
         if (existing) existing.text = (existing.text as string) + part.text;
         else content.push({ type: 'text', text: part.text });
-      } else if (!toolsDisabled && part.functionCall !== undefined) {
+      } else if (!toolsDisabled && part.functionCall != null) {
         const fc = readFunctionCall(part.functionCall);
         const rawToolId = `toolu_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
         content.push({

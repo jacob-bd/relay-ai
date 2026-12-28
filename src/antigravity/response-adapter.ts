@@ -64,8 +64,12 @@ export class GeminiToolCalls {
   private readonly cutOff = new Set<GeminiCall>();
   private pending: GeminiPart[] = [];
   private invalid?: string;
+  /** The client turned tools off, so a call the model makes anyway is dropped. */
+  private readonly off: boolean;
 
-  constructor(private readonly send?: (part: GeminiPart) => void, private readonly allowed?: ReadonlySet<string>) {}
+  constructor(private readonly send?: (part: GeminiPart) => void, private readonly allowed?: ReadonlySet<string>) {
+    this.off = allowed?.size === 0;
+  }
 
   /** Stream the prefix immediately. Hold only prose following a completed
    * call, so its position survives the final batch validation. */
@@ -90,6 +94,7 @@ export class GeminiToolCalls {
   }
 
   start(part: ToolPart) {
+    if (this.off) return;
     const id = part.id ?? part.toolCallId ?? '';
     if (isProviderTool(this.hosted, id, part)) return;
     const existing = this.inputs.get(id);
@@ -100,6 +105,7 @@ export class GeminiToolCalls {
   }
 
   append(part: ToolPart) {
+    if (this.off) return;
     const id = part.id ?? part.toolCallId ?? '';
     if (isProviderTool(this.hosted, id, part)) return;
     const buffer = this.inputs.get(id);
@@ -108,6 +114,7 @@ export class GeminiToolCalls {
   }
 
   complete(part: ToolPart) {
+    if (this.off) return;
     const id = part.toolCallId ?? part.id ?? '';
     const buffer = this.inputs.get(id);
     this.inputs.delete(id);

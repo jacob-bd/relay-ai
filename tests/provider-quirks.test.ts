@@ -94,3 +94,19 @@ for (const client of Object.keys(clients)) for (const stream of [true, false]) {
     expect(wire).not.toMatch(/"(?:id|call_id)":""/);
   });
 }
+
+// Claude rejects earlier tool results without a tool list, and Bedrock's SDK drops them.
+it.each(['@ai-sdk/anthropic', '@ai-sdk/openai-compatible'])('keeps tools and tool history on the wire when tools are turned off (%s)', async provider => {
+  let sent = '';
+  vi.stubGlobal('fetch', async (_url: unknown, init: RequestInit) => { sent = String(init.body); return new Response('{}', { status: 400 }); });
+  const params = translateRequest({ tool_choice: { type: 'none' }, tools: [{ name: 'Read', description: 'r', input_schema: schema }], messages: [
+    { role: 'user', content: 'x' }, { role: 'assistant', content: [{ type: 'tool_use', id: 't', name: 'Read', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'FILE' }] },
+  ] } as never, provider);
+  const model = await createLanguageModel({ npm: provider, modelId: 'm', apiKey: 'k', baseURL: 'http://127.0.0.1/v1', providerId: 'local' });
+  await generateAnthropicResponse(model, params, 'm').catch(() => {});
+  const body = JSON.parse(sent);
+  expect(body.tools).toHaveLength(1);
+  expect(sent).toContain('FILE');
+  expect(body.tool_choice).toEqual(provider === '@ai-sdk/anthropic' ? { type: 'auto' } : 'none');
+});

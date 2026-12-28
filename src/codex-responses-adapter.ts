@@ -1888,7 +1888,8 @@ export async function collectSummaryText(model: LanguageModel, params: CodexSdkC
   const progressMs = configuredTimeout('RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS', STREAM_PROGRESS_TIMEOUT_MS);
   const timer = setTimeout(() => idle.abort(new Error(`summary: no data from provider for ${idleMs / 1000}s`)), idleMs);
   const progress = setTimeout(() => idle.abort(new Error(`summary: no content progress for ${progressMs / 1000}s`)), progressMs);
-  const activity = () => timer.refresh();
+  let active = true;
+  const activity = () => { if (active) timer.refresh(); }; // refresh() revives a cleared timer
   return streamActivity.run(activity, async () => {
     let firstError: { error: unknown } | undefined;
     let finished = false;
@@ -1906,7 +1907,7 @@ export async function collectSummaryText(model: LanguageModel, params: CodexSdkC
           progress.refresh();
         }
         if (part.type === 'text-delta') text += part.text;
-        if (part.type === 'finish') finished = part.finishReason === 'stop';
+        if (part.type === 'finish') finished = !streamFinishError(part.finishReason, part.rawFinishReason);
       }
       abortSignal.throwIfAborted();
       if (firstError) throw firstError.error;
@@ -1916,6 +1917,7 @@ export async function collectSummaryText(model: LanguageModel, params: CodexSdkC
     } catch (error) {
       throw firstError?.error ?? abortSignal.reason ?? error;
     } finally {
+      active = false;
       clearTimeout(timer);
       clearTimeout(progress);
       if (!finished) idle.abort();

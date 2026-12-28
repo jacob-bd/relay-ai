@@ -344,7 +344,7 @@ export function translateRequest(
 
   // resolveUpstreamTools uses the shared proxy types; the adapter keeps its own
   // minimal request shapes, so cast at this boundary.
-  let upstreamTools = body.tool_choice?.type === 'none' ? [] : resolveUpstreamTools(
+  let upstreamTools = resolveUpstreamTools(
     body.tools as unknown as AnthropicToolDefinition[] | undefined,
     messages as unknown as AnthropicRequestMessage[],
   ) as unknown as AnthropicTool[];

@@ -1058,7 +1058,7 @@ describe('cloud-code-gateway', () => {
     expect(Object.keys(vi.mocked(streamText).mock.calls.at(-1)![0].tools!)).toEqual(['read']);
   });
 
-  it('rejects a disallowed structured call even when its arguments parse', async () => {
+  it('drops a structured call when the caller turned tools off', async () => {
     const candidates = await readCandidates((async function* () {
       yield { type: 'text-delta', text: 'prefix' };
       yield readTool;
@@ -1067,8 +1067,17 @@ describe('cloud-code-gateway', () => {
       ...requestBody.request, tools: [{ functionDeclarations: [{ name: 'read' }] }],
       toolConfig: { functionCallingConfig: { mode: 'NONE' } },
     });
-    expect(candidates.at(-1).finishReason).toBe('OTHER');
+    expect(candidates.at(-1).finishReason).toBe('STOP');
+    expect(JSON.stringify(candidates)).toContain('prefix');
     expect(JSON.stringify(candidates)).not.toContain('"functionCall"');
+  });
+  it('recognizes a JSON tool call after a leading blank delta', async () => {
+    const candidates = await readCandidates((async function* () {
+      yield { type: 'text-delta', text: '\n' };
+      yield { type: 'text-delta', text: '{"name":"read","arguments":{"path":"a"}}' };
+      yield { type: 'finish', finishReason: 'stop' };
+    })(), { ...requestBody.request, tools: [{ functionDeclarations: [{ name: 'read' }] }] });
+    expect(JSON.stringify(candidates)).toContain('"functionCall":{"name":"read"');
   });
   it.each(['tool-calls', 'length', 'error'])('keeps text and thoughts between structured calls on %s', async ending => {
     const json = '{"name":"read","arguments":{}}';
@@ -1099,7 +1108,7 @@ describe('cloud-code-gateway', () => {
       toolConfig: { functionCallingConfig: { mode: 'NONE' } },
     });
     expect(candidates[0].content.parts).toEqual([{ text }]);
-    expect(vi.mocked(streamText).mock.calls.at(-1)?.[0]).toMatchObject({ toolChoice: 'none', tools: undefined });
+    expect(vi.mocked(streamText).mock.calls.at(-1)?.[0]).toMatchObject({ toolChoice: 'none', tools: { read: {} } });
   });
   it.each(['empty', 'throw'])('keeps HTTP error status for a pre-stream %s failure', async mode => {
     vi.mocked(streamText).mockReturnValueOnce({ stream: (async function* () {

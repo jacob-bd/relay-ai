@@ -149,12 +149,15 @@ describe('Oversized probe eligibility', () => {
     expect(streamText).toHaveBeenCalledTimes(stage === 'provider' ? 1 : 0);
   });
 
-  it('does not spend an oversized request against an unverified free allowance', async () => {
+  it.each(['free_provider', 'nvidia-2'])('still measures models with free provider access (%s)', async kind => {
     const registry = loadRegistry();
-    Object.assign(registry.providers[0]!.modelsCache!.models[0]!, { cost: undefined, freeStatus: 'free_provider' });
+    const provider = registry.providers[0]!;
+    const id = kind === 'nvidia-2' ? kind : provider.id;
+    if (kind === 'nvidia-2') Object.assign(provider, { id, templateId: 'nvidia' });
+    Object.assign(provider.modelsCache!.models[0]!, { cost: undefined, ...(kind === 'free_provider' ? { freeStatus: kind } : {}) });
     saveRegistry(registry);
-    expect.soft(await runPoolCommand(['context', 'groq', 'qwen3-14b'])).toBe(1);
-    expect(streamText).not.toHaveBeenCalled();
+    await runPoolCommand(['context', id, 'qwen3-14b']);
+    expect(streamText).toHaveBeenCalled();
   });
 
   it.each(['ollama-2', 'google', 'openai', 'xai'])('sends no paid %s probe through a loopback catalog', async id => {

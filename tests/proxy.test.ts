@@ -218,8 +218,8 @@ describe('cloud-code handler 401 retry', () => {
       tools: [{ name: 'write', input_schema: { type: 'object' } }], tool_choice: { type: 'none' },
     });
     const { request } = JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string);
-    expect.soft(request.tools).toBeUndefined();
-    expect.soft(request.toolConfig?.functionCallingConfig?.mode).not.toBe('VALIDATED');
+    expect.soft(request.tools).toBeDefined();
+    expect.soft(request.toolConfig?.functionCallingConfig?.mode).toBe('NONE');
     expect(reply.status).toBe(200);
     expect(reply.body).toContain('partial');
     expect(reply.body).not.toMatch(/tool_use|input_json_delta/);
@@ -250,13 +250,15 @@ describe('cloud-code handler 401 retry', () => {
   });
 
   it.each([true, false])('does not release Cloud Code tools after a failed finish (stream=%s)', async stream => {
-    for (const finishReason of [true, 'MALFORMED_FUNCTION_CALL', 'MAX_TOKENS']) {
+    for (const finishReason of [true, 'MALFORMED_FUNCTION_CALL']) {
       const end = JSON.stringify({ response: { candidates: [{ finishReason }] } });
       const reply = await cloudReply(new Response(incomplete + 'data: ' + end + '\n\n'), stream);
       if (stream) expect(reply.body.match(/^event: error$/gm)).toHaveLength(1);
       else expect(reply.status).toBe(502);
       expect(reply.body).not.toMatch(/tool_use|message_stop/);
     }
+    const limited = 'data: {"response":{"candidates":[{"finishReason":"MAX_TOKENS"}]}}\n\n';
+    expect((await cloudReply(new Response(incomplete + limited), stream)).body).toContain('"stop_reason":"tool_use"');
     const text = 'data: {"response":{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"MAX_TOKENS"}]}}';
     expect((await cloudReply(new Response(text), stream)).body).toContain('"stop_reason":"max_tokens"');
   });
@@ -279,17 +281,20 @@ describe('cloud-code handler 401 retry', () => {
     } finally { clearTimeout(timer!); }
   });
 
-  it.each([true, false])('validates Cloud Code tool names and object arguments before forwarding (stream=%s)', async stream => {
+  it.each([true, false])('checks Cloud Code tool names and hands unreadable arguments back to the client (stream=%s)', async stream => {
     const response = (functionCall: unknown) => new Response('data: ' + JSON.stringify({
       response: { candidates: [{ content: { parts: [{ functionCall }] }, finishReason: 'STOP' }] },
     }) + '\n\n');
-    for (const bad of [{ name: 'Read', args: '{"file":' }, { name: 'Read', args: [] }, { args: {} }]) {
+    for (const args of ['{"file":', []]) {
+      expect((await cloudReply(response({ name: 'Read', args }), stream)).body).toContain('INVALID_JSON');
+    }
+    for (const bad of [{ args: {} }]) {
       const result = await cloudReply(response(bad), stream);
       if (stream) expect(result.body.match(/^event: error$/gm)).toHaveLength(1);
       else expect(result.status).toBe(502);
       expect(result.body).not.toMatch(/tool_use|message_stop/);
     }
-    const ok = await cloudReply(response({ name: 'NoArgs' }), stream);
+    const ok = await cloudReply(response({ name: 'NoArgs', args: null }), stream);
     expect(ok.body).toContain('NoArgs');
     expect(ok.body).toContain('tool_use');
   });
