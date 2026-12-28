@@ -116,8 +116,12 @@ export interface ServerStatusPayload {
   models?: ServerModelRow[];
 }
 
+type StartAttempt = { binding: boolean };
+type StartResult = { ok: true; status: ServerStatusPayload } | { ok: false; error: string };
+
 let running: RunningState | null = null;
-let startInFlight: Promise<{ ok: true; status: ServerStatusPayload } | { ok: false; error: string }> | null = null;
+let startInFlight: { attempt: StartAttempt; result: Promise<StartResult> } | null = null;
+let stopInFlight: Promise<boolean> | null = null;
 
 // The OS keychain read behind getSavedServerPassword() is a blocking native call, and this
 // flag is polled every few seconds from the UI — cache it briefly so the poll loop doesn't
@@ -207,25 +211,35 @@ export async function getServerStatus(opts?: { requestHost?: string }): Promise<
 export function startGatewayServer(
   req: ServerStartRequest,
   opts?: { requestHost?: string },
-): Promise<{ ok: true; status: ServerStatusPayload } | { ok: false; error: string }> {
+): Promise<StartResult> {
+  if (stopInFlight) return Promise.resolve({ ok: false, error: 'Server is stopping. Try again when it stops.' });
   if (running) return Promise.resolve({ ok: false, error: 'Server is already running. Stop it first.' });
   // Two near-simultaneous start requests would otherwise both pass the `running`
   // check above and race through the async setup below — serialize on the
   // in-flight promise instead of just the (only-set-at-the-end) `running` flag.
-  if (startInFlight) return startInFlight;
-  startInFlight = doStartGatewayServer(req, opts).finally(() => { startInFlight = null; });
-  return startInFlight;
+  if (startInFlight) return startInFlight.result;
+  const attempt = { binding: false };
+  const result = doStartGatewayServer(req, attempt, opts).finally(() => {
+    if (startInFlight?.attempt === attempt) startInFlight = null;
+  });
+  startInFlight = { attempt, result };
+  return result;
 }
 
 async function doStartGatewayServer(
   req: ServerStartRequest,
+  attempt: StartAttempt,
   opts?: { requestHost?: string },
-): Promise<{ ok: true; status: ServerStatusPayload } | { ok: false; error: string }> {
+): Promise<StartResult> {
   if (req.listenMode !== 'local' && req.listenMode !== 'network') {
     return { ok: false, error: 'Invalid listen mode.' };
   }
 
+  // Another Start can replace this attempt while a credential or catalog read is pending.
+  const isCanceled = () => startInFlight?.attempt !== attempt;
+  const canceled = { ok: false, error: 'Server start canceled.' } as const;
   const apiKey = await resolveServerUpstreamApiKey();
+  if (isCanceled()) return canceled;
   if (!apiKey) {
     return { ok: false, error: 'No providers configured. Add a provider in Providers & Keys first.' };
   }
@@ -256,12 +270,14 @@ async function doStartGatewayServer(
         }
       }
     }
+    if (isCanceled()) return canceled;
   }
 
   let models: ServerModelInfo[];
   let poolSetup: ReturnType<typeof prepareServerPool>;
   try {
     const loaded = await loadServerCatalog();
+    if (isCanceled()) return canceled;
     models = loaded.models;
     // Off by default: undefined unless the pool is enabled and tested.
     poolSetup = prepareServerPool(loaded.providers);
@@ -314,6 +330,7 @@ async function doStartGatewayServer(
   const gateway = req.maskGatewayIds ? { maskGatewayIds: true as const } : undefined;
 
   let handle: ServerHandle;
+  attempt.binding = true;
   try {
     handle = await startServer({
       host,
@@ -332,6 +349,8 @@ async function doStartGatewayServer(
       ? 'Port 17645 is already in use — stop the other relay-ai server instance first.'
       : `Failed to start server: ${err instanceof Error ? err.message : String(err)}`;
     return { ok: false, error: message };
+  } finally {
+    attempt.binding = false;
   }
 
   running = {
@@ -349,16 +368,39 @@ async function doStartGatewayServer(
     modelRows: buildModelRows(models, gateway),
   };
 
-  return { ok: true, status: await getServerStatus({ requestHost: opts?.requestHost }) };
+  // A listen already in progress cannot be canceled. Leave its handle for Stop.
+  if (isCanceled()) return canceled;
+  const status = await getServerStatus({ requestHost: opts?.requestHost });
+  return isCanceled() ? canceled : { ok: true, status };
 }
 
 export async function stopGatewayServer(): Promise<{ ok: true; stopped: boolean }> {
-  if (running) {
-    await running.handle.close();
-    running = null;
-    return { ok: true, stopped: true };
+  if (stopInFlight) {
+    // Wait for the same outcome, but only the first caller emits the stopped event.
+    await stopInFlight;
+    return { ok: true, stopped: false };
   }
-  return { ok: true, stopped: false };
+  // Detach blocked setup and status reads. Only an outstanding listen can still
+  // produce a handle, and it must finish closing before a new Start can bind.
+  const binding = startInFlight?.attempt.binding ? startInFlight.result : null;
+  startInFlight = null;
+  if (!running && !binding) return { ok: true, stopped: false };
+  stopInFlight = doStopGatewayServer(binding).finally(() => { stopInFlight = null; });
+  return { ok: true, stopped: await stopInFlight };
+}
+
+async function doStopGatewayServer(binding: Promise<StartResult> | null): Promise<boolean> {
+  if (binding) await binding;
+  if (!running) return false;
+  try {
+    await running.handle.close();
+  } catch (err) {
+    // The router caches the close promise, including an already-closed rejection.
+    if (running.handle.server.listening === false) running = null;
+    throw err;
+  }
+  running = null;
+  return true;
 }
 
 /**
