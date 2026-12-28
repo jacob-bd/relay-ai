@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { setContextWindowOverride } from '../src/registry/crud.js';
 import { checkContextWindow, testModel } from '../src/test-model.js';
+import { createRelayModel } from '../src/core/model.js';
 
 vi.mock('../src/core/model.js', () => ({ createRelayModel: vi.fn(async () => ({})) }));
 let probeReply: { error?: unknown } = {};
@@ -42,6 +43,25 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true
 const vllmError = { message: 'Bad Request', responseBody: '{"error":{"message":"max_tokens=100000000 cannot be greater than max_model_len=max_total_tokens=40960."}}' };
 
 describe('Measure context size', () => {
+  it.each(['context', 'test', 'aborted context'])('ignores stale %s evidence for a replaced or canceled request', async mode => {
+    const controller = new AbortController();
+    const original = vi.mocked(createRelayModel).getMockImplementation()!;
+    vi.mocked(createRelayModel).mockImplementationOnce(async (...args) => {
+      if (mode === 'aborted context') controller.abort();
+      else {
+        const registry = loadRegistry();
+        registry.providers[0].api.url = 'http://127.0.0.1/replacement';
+        saveRegistry(registry);
+      }
+      return original(...args);
+    });
+    probeReply = { error: vllmError };
+    if (mode === 'test') await testModel('custom-gw', 'qwen3-14b', controller.signal);
+    else await checkContextWindow('custom-gw', 'qwen3-14b', controller.signal);
+    const provider = loadRegistry().providers[0];
+    expect.soft(provider.chatModelIds).toBeUndefined();
+    expect(provider.contextWindowOverrides).toBeUndefined();
+  });
   it('saves a measured size that differs from the shown one', async () => {
     probeReply = { error: vllmError };
     const result = await checkContextWindow('custom-gw', 'qwen3-14b');

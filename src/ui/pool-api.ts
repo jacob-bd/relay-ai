@@ -7,6 +7,7 @@ import { classifyFreeStatus } from '../free-models.js';
 import { meetsContextFloor } from '../target-compatibility.js';
 import { readBody, responseAbortSignal, sendJson } from '../http-utils.js';
 import { loadRegistry } from '../registry/io.js';
+import { modelTestGuard } from '../registry/test-state.js';
 import { recordModelTestResult } from '../registry/crud.js';
 import { guessModelKindFromName, nameKindOutranksChatTest, type ModelKind } from '../registry/model-kind.js';
 import { modelsDevModelKind } from '../registry/models-dev.js';
@@ -18,6 +19,7 @@ import {
   clearPoolMemberHealth,
   disabledMessage,
   disabledPoolMembers,
+  memberEndpointRevision,
   recordTestPoolFailure,
 } from '../pool/disabled.js';
 import type { PoolFailure } from '../pool/errors.js';
@@ -96,16 +98,18 @@ function poolMember(pool: FreePoolPreferences, member: FavoriteModel) {
 /** Both Test and Test Pool can yield to another editor or health writer during the probe. */
 async function beginVerification(
   member: FavoriteModel, providers: LocalProvider[], signal: AbortSignal,
-  initial: FreePoolPreferences, startedAt: number, alreadyTested = false,
+  initial: FreePoolPreferences, startedAt: number, sameTest: ReturnType<typeof modelTestGuard>, alreadyTested = false,
 ) {
+  const revision = memberEndpointRevision(providers, member);
   const disabled = (await disabledPoolMembers(providers, { members: [member] })).get(member.providerId + '/' + member.modelId);
   signal.throwIfAborted();
   if (alreadyTested && disabled && disabled.since >= startedAt) throw new Error('Pool member changed during Test');
-  const current = () => !signal.aborted && memberUnchanged(member, initial, loadPreferences().freePool);
+  const current = (pool = loadPreferences().freePool) =>
+    !signal.aborted && memberUnchanged(member, initial, pool) && sameTest(revision);
   function save(receipt?: FreePoolPreferences['receipts'][number]) {
     const pool = parseFreePool(loadPreferences().freePool);
     signal.throwIfAborted();
-    if (!memberUnchanged(member, initial, pool)) throw new Error('Pool member changed during verification');
+    if (!current(pool)) throw new Error('Pool member changed during verification');
     const receipts = pool.receipts.filter(item => item.member.providerId !== member.providerId || item.member.modelId !== member.modelId);
     if (receipt) receipts.push(receipt);
     savePreferences({ freePool: parseFreePool({ ...pool, receipts }) });
@@ -163,6 +167,7 @@ export async function verifyUiPoolMember(
   try {
     const startedAt = options.startedAt ?? Date.now();
     const initial = options.initial ?? parseFreePool(loadPreferences().freePool);
+    const sameTest = modelTestGuard({ providerId, modelId });
     const providers = options.providers ?? await fetchProviderCatalog();
     const provider = providers.find(item => item.id === providerId);
     const model = provider?.models.find(item => item.id === modelId);
@@ -175,7 +180,7 @@ export async function verifyUiPoolMember(
     verifying.add(key);
     try {
       signal.throwIfAborted();
-      const check = await beginVerification(member, providers, signal, initial, startedAt, !!options.evidence);
+      const check = await beginVerification(member, providers, signal, initial, startedAt, sameTest, !!options.evidence);
       if (!check.current()) return { ok: false, status: 'skipped', reason: 'pool-member-changed' };
       const result = await verifyConfiguredPoolMember(member, providers, signal, { evidence: options.evidence, reasoning: options.reasoning });
       // Verification may return a skipped result on abort. Only completed tests change readiness.
@@ -243,10 +248,13 @@ export async function recordUiPoolTestFailure(
   }
   try {
     const pool = parseFreePool(loadPreferences().freePool);
-    if (!poolMember(pool, { providerId, modelId })) return { disabled: false };
+    const member = { providerId, modelId };
+    if (!poolMember(pool, member)) return { disabled: false };
+    const sameTest = modelTestGuard(member);
     const providers = await fetchProviderCatalog();
-    return await recordTestPoolFailure({ providerId, modelId }, providers, failure, undefined,
-      () => !signal?.aborted && memberUnchanged({ providerId, modelId }, pool, loadPreferences().freePool));
+    return await recordTestPoolFailure(member, providers, failure, undefined,
+      () => !signal?.aborted && memberUnchanged(member, pool, loadPreferences().freePool)
+        && sameTest(memberEndpointRevision(providers, member)));
   } catch {
     return { disabled: false };
   }
@@ -267,6 +275,7 @@ export async function checkUiPoolMember(
   const started = Date.now();
   try {
     const initial = parseFreePool(loadPreferences().freePool);
+    const sameTest = modelTestGuard({ providerId, modelId });
     const providers = options.providers ?? await fetchProviderCatalog();
     const provider = providers.find(item => item.id === providerId);
     const model = provider?.models.find(item => item.id === modelId);
@@ -289,7 +298,7 @@ export async function checkUiPoolMember(
     verifying.add(key);
     try {
       signal.throwIfAborted();
-      const check = await beginVerification(member, providers, signal, initial, started);
+      const check = await beginVerification(member, providers, signal, initial, started, sameTest);
       if (!check.current()) return { ok: false, status: 'unavailable', reason: 'Pool member changed during verification' };
       const result = await verifyConfiguredPoolMember(member, providers, signal);
       // A disconnect or the overall check deadline says nothing about this member.
@@ -302,15 +311,17 @@ export async function checkUiPoolMember(
           return { ok: false, status: 'failed', reason: 'receipt-save-failed', diagnostic: poolDiagnostic(error), latencyMs };
         }
         try {
-          const prev = testResultFor(provider.id, model.id);
-          const ctxConfirmed = prev?.contextConfirmed === true || contextSourceFor(provider.id, model) === 'measured' || contextSourceFor(provider.id, model) === 'set';
-          recordModelTestResult(provider.id, model.id, {
-            ok: true,
-            latencyMs,
-            toolsPassed: true,
-            ...(ctxConfirmed ? { contextConfirmed: true } : {}),
-            ...(result.receipt.contextWindow ? { contextWindow: result.receipt.contextWindow } : {}),
-          });
+          if (!signal.aborted && sameTest()) {
+            const prev = testResultFor(provider.id, model.id);
+            const ctxConfirmed = prev?.contextConfirmed === true || contextSourceFor(provider.id, model) === 'measured' || contextSourceFor(provider.id, model) === 'set';
+            recordModelTestResult(provider.id, model.id, {
+              ok: true,
+              latencyMs,
+              toolsPassed: true,
+              ...(ctxConfirmed ? { contextConfirmed: true } : {}),
+              ...(result.receipt.contextWindow ? { contextWindow: result.receipt.contextWindow } : {}),
+            });
+          }
         } catch { /* logging must never fail verification */ }
         return { ok: true, status: 'verified', latencyMs };
       }

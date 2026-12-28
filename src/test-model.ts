@@ -6,6 +6,7 @@ import { poolFailure } from './pool/errors.js';
 import { tool, jsonSchema } from 'ai';
 import { createRelayModel } from './core/model.js';
 import { loadRegistry } from './registry/io.js';
+import { modelTestGuard } from './registry/test-state.js';
 import { providerKind } from './registry/provider-kind.js';
 import { resolveProviderCredential } from './env.js';
 import { getProviderModels } from './registry/provider-models.js';
@@ -142,9 +143,11 @@ export async function checkContextWindow(
 ): Promise<ContextCheckResult> {
   const timeout = AbortSignal.timeout(20_000);
   const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const current = modelTestGuard({ providerId, modelId });
   // lookupOnly skips the huge-output probe (which must never reach a paid model) and only reads what the server states.
   const probe = opts?.lookupOnly ? {} as { limit?: number; chat?: boolean } : await probeModel(providerId, modelId, bounded);
   const measured = probe.limit ?? await ollamaContextLimit(providerId, modelId, bounded);
+  if (bounded.aborted || !current()) return { updated: false, keptManual: false };
   rememberChatResult(providerId, modelId, probe.chat);
   const notChat = probe.chat === undefined ? {} : { notChat: !probe.chat };
   const provider = loadRegistry().providers.find(p => p.id === providerId);
@@ -177,6 +180,7 @@ export async function testModel(
   if (!provider?.enabled || !getProviderModels(provider).some(m => m.id === modelId)) {
     return { ok: false, error: 'Model is no longer available. Refresh this provider.' };
   }
+  const current = modelTestGuard({ providerId, modelId }, provider);
   const started = Date.now();
   const timeout = AbortSignal.timeout(30_000);
   const abortSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -232,13 +236,13 @@ export async function testModel(
       return { ok: false, error: 'The model returned no complete text response. Try again or choose another model.' };
     }
     const latencyMs = Date.now() - started;
-    rememberChatResult(providerId, modelId, true);
+    if (current()) rememberChatResult(providerId, modelId, true);
     return { ok: true, latencyMs, notChat: false, toolsPassed: toolsPassed === true };
   } catch (error) {
     // Do not retry a canceled request even if its message mentions tools.
     const classified = abortSignal.aborted ? undefined : poolFailure(error);
-    if (classified?.kind === 'canceled') {
-      return { ok: false, error: 'The test was canceled.', transient: true, poolFailure: classified };
+    if (classified?.kind === 'canceled' || !current()) {
+      return { ok: false, error: 'The test was canceled.', transient: true, poolFailure: { kind: 'canceled' } };
     }
     const errTxt = errorText(error);
     // Some OpenAI-compatible servers (e.g. vLLM / NIM) reject tool_choice="required" while still supporting tools in auto mode.

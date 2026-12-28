@@ -9,6 +9,7 @@ import {
 } from './disabled.js';
 import { poolView, verifyUiPoolMember, invalidateUiPoolMember, recordUiPoolTestFailure } from '../ui/pool-api.js';
 import { setModelHidden, setContextWindowOverride } from '../registry/crud.js';
+import { modelTestGuard } from '../registry/test-state.js';
 import pc from 'picocolors';
 import { loadPreferences, savePreferences } from '../config.js';
 import { fetchProviderCatalog, resolveLocalProviderApiKey } from '../provider-catalog.js';
@@ -154,7 +155,12 @@ export async function runPoolCommand(args: string[]): Promise<number> {
       }
       console.log('Test: 1 request, up to 1024 output tokens, no retries.');
       const startedAt = Date.now();
+      const current = modelTestGuard({ providerId: first, modelId: second });
       const result = await testModel(first, second, signal);
+      if (!current()) {
+        console.log(JSON.stringify(result));
+        return result.ok ? 0 : 1;
+      }
       if (!result.ok && result.poolFailure?.kind !== 'canceled'
         && memberUnchanged({ providerId: first, modelId: second }, pool, loadPreferences().freePool)) {
         invalidateUiPoolMember(first, second);
@@ -405,6 +411,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
             let disabledNote: string | undefined;
             if ((failure?.kind === 'disabled' || failure?.kind === 'missing') && current()) {
               const recorded = await recordTestPoolFailure(member, providers, failure, undefined, current);
+              if (controller.signal.aborted) break;
               markedDisabled = recorded.disabled;
               disabledNote = recorded.note ?? failure.note;
             }

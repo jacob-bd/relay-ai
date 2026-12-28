@@ -37,7 +37,10 @@ it('never exposes unexpected backend error credentials',async()=> {
 it('reuses the same Test action to cache pool readiness', async () => {
  pool.verify.mockResolvedValue({ ok: true, status: 'verified' });
  expect((await call({ providerId:'free',modelId:'m' })).body.pool).toMatchObject({ ok:true,status:'verified' });
- expect(pool.verify).toHaveBeenCalledWith('free','m',expect.any(AbortSignal), { evidence: { text: 'passed', tools: 'failed' } });
+ expect(pool.verify).toHaveBeenCalledWith('free','m',expect.any(AbortSignal), {
+  initial: { members: [], effort: 'auto', receipts: [] }, startedAt: expect.any(Number),
+  evidence: { text: 'passed', tools: 'failed' },
+ });
 });
 it('invalidates old pool readiness when the normal Test fails', async () => {
  test.mockResolvedValue({ ok:false,error:'quota' });

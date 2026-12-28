@@ -1,4 +1,5 @@
 import { memberUnchanged, parseFreePool } from '../pool/membership.js';
+import { modelTestGuard } from '../registry/test-state.js';
 import { clearPoolActivity } from '../pool/activity.js';
 import { poolCatalogEntry } from '../pool/catalog.js';
 import { handlePoolApi, verifyUiPoolMember, invalidateUiPoolMember, recordUiPoolTestFailure } from './pool-api.js';
@@ -1101,20 +1102,15 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
   res.on('close', cancel);
   try {
     const member = { providerId: body.providerId.trim(), modelId: body.modelId.trim() };
-    const initial = loadPreferences().freePool;
+    const initial = parseFreePool(loadPreferences().freePool);
     const startedAt = Date.now();
-    const current = () => memberUnchanged(member, initial, loadPreferences().freePool);
+    const sameTest = modelTestGuard(member);
+    const current = () => memberUnchanged(member, initial, loadPreferences().freePool) && sameTest();
     const { testModel } = await import('../test-model.js');
     const result = await testModel(member.providerId, member.modelId, controller.signal);
     if ((!result.ok && result.poolFailure?.kind === 'canceled') || !current()) {
       if (!res.destroyed) sendJson(res, 200, result);
       return;
-    }
-    if (!result.ok && !controller.signal.aborted) {
-      invalidateUiPoolMember(member.providerId, member.modelId);
-      if (result.poolFailure) {
-        await recordUiPoolTestFailure(member.providerId, member.modelId, result.poolFailure, controller.signal);
-      }
     }
     // A passing Test also confirms the context size, but only where the probe (which asks for a huge
     // output size) cannot cost money: custom endpoints and free models. Best effort; never fails the Test.
@@ -1134,7 +1130,7 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
         }
       } catch { /* the context check is optional */ }
     }
-    if (context && !current()) {
+    if (result.ok && !current()) {
       if (!res.destroyed) sendJson(res, 200, { ...result, context });
       return;
     }
@@ -1157,9 +1153,16 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
             });
       } catch { /* a logging failure must never fail the Test */ }
     }
+    // Record the log before yielding to a concurrent Test at the health lock.
+    if (!result.ok && !controller.signal.aborted) {
+      invalidateUiPoolMember(member.providerId, member.modelId);
+      if (result.poolFailure) {
+        await recordUiPoolTestFailure(member.providerId, member.modelId, result.poolFailure, controller.signal);
+      }
+    }
     const poolResult = result.ok && !controller.signal.aborted
       ? await verifyUiPoolMember(member.providerId, member.modelId, controller.signal, {
-        ...(initial ? { initial, startedAt } : {}),
+        initial, startedAt,
         evidence: { text: 'passed', tools: result.toolsPassed ? 'passed' : 'failed' },
       })
       : undefined;

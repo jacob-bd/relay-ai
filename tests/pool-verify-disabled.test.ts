@@ -65,6 +65,22 @@ describe('pool command verification and health', () => {
   const member = receipt.member;
   const pass = { text: 'passed', tools: 'passed' } as const;
 
+  it('does not invalidate a Ready receipt on cancellation while waiting to save a failure', async () => {
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receipt] } });
+    const before = loadPreferences().freePool;
+    const listeners = process.listeners('SIGINT');
+    const record = PoolHealthStore.prototype.record;
+    vi.spyOn(PoolHealthStore.prototype, 'record').mockImplementationOnce(async function (this: PoolHealthStore, ...args) {
+      process.listeners('SIGINT').find(fn => !listeners.includes(fn))!('SIGINT');
+      return record.apply(this, args);
+    });
+    vi.mocked(probePoolModel).mockResolvedValueOnce({ text: 'failed', tools: 'failed', poolFailure: { kind: 'disabled' } });
+    expect(await runPoolCommand(['verify', '--all'])).toBe(1);
+    expect(PoolHealthStore.prototype.record).toHaveBeenCalledOnce();
+    expect(await new PoolHealthStore().disabledFor([scope])).toBeUndefined();
+    expect(loadPreferences().freePool).toEqual(before);
+  });
+
   it('stops on provider cancellation of an effort check without re-enabling the member', async () => {
     const store = new PoolHealthStore();
     await store.record([scope], { kind: 'disabled', note: 'retest' });
