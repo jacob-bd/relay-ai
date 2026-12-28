@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import {
   generateTextStreamingIfRequired,
   isStreamOnlyModel,
@@ -10,6 +10,7 @@ import {
 import { createLanguageModel } from '../src/provider-factory.js';
 import { generateOpenAiResponse } from '../src/openai-adapter.js';
 import { generateResponsesResponse } from '../src/codex-responses-adapter.js';
+import { withPortableToolSchemas } from '../src/core/model.js';
 
 // ChatGPT login (chatgpt.com/backend-api/codex) answers non-streaming requests with
 // HTTP 400 {"detail":"Stream must be set to true"}. These models must never reach
@@ -41,6 +42,47 @@ const textChunks = (text: string): LanguageModelV4StreamPart[] => [
 ];
 
 const messages = [{ role: 'user' as const, content: 'hi' }];
+
+describe('Core stream-only generate', () => {
+  it('cancels upstream before waiting on cleanup of an open error stream', async () => {
+    const caller = new AbortController();
+    const error = Object.assign(new Error('failed'), { statusCode: 502 });
+    const model = markStreamOnlyModel(new MockLanguageModelV4({
+      doStream: async ({ abortSignal }) => ({
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(out) { out.enqueue({ type: 'error', error }); },
+          cancel() {
+            if (abortSignal?.aborted) return;
+            return new Promise<void>(resolve => abortSignal?.addEventListener('abort', () => resolve(), { once: true }));
+          },
+        }),
+      }),
+    }));
+    const core = await withPortableToolSchemas(model, model.provider) as LanguageModelV4;
+    const timer = setTimeout(() => caller.abort(), 750);
+    try {
+      await expect(core.doGenerate({ prompt: [], abortSignal: caller.signal })).rejects.toBe(error);
+      expect(caller.signal.aborted).toBe(false);
+    } finally { clearTimeout(timer); }
+  });
+
+  it('keeps hosted tool ownership, end metadata and interleaved content', async () => {
+    const metadata = { openai: { reasoningEncryptedContent: 'opaque' } };
+    const core = await withPortableToolSchemas(streamOnlyModel([
+      { type: 'reasoning-start', id: 'r' },
+      { type: 'tool-input-start', id: 't', toolName: 'read', providerExecuted: true },
+      { type: 'tool-call', toolCallId: 't', toolName: 'read', input: '{}' },
+      { type: 'reasoning-end', id: 'r', providerMetadata: metadata },
+      ...textChunks('ok'),
+    ]), '@ai-sdk/openai') as LanguageModelV4;
+    const result = await core.doGenerate({ prompt: [] });
+    expect(result.content).toMatchObject([
+      { type: 'reasoning', providerMetadata: metadata },
+      { type: 'tool-call', providerExecuted: true, toolCallId: 't' },
+      { type: 'text', text: 'ok' },
+    ]);
+  });
+});
 
 describe('generateTextStreamingIfRequired', () => {
   it('aborts a failed provider that leaves the collected stream open, without aborting the caller', async () => {
@@ -87,7 +129,7 @@ describe('generateTextStreamingIfRequired', () => {
       doGenerate: async () => ({
         content: [{ type: 'text', text: 'plain' }],
         finishReason: { unified: 'stop', raw: 'stop' },
-        usage: (finish as { usage: never }).usage,
+        usage: finish.usage,
         warnings: [],
       }),
       doStream: async () => { streamed = true; throw new Error('should not stream'); },

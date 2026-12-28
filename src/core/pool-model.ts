@@ -8,9 +8,10 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type {
-  LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult, LanguageModelV4StreamPart,
+  LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
 import type { LanguageModel } from 'ai';
+import { generateFromStream } from './collect-stream.js';
 import { readCorePreferences } from '../config.js';
 import { resolveProviderOAuthProviderData } from '../env.js';
 import { isProviderKind } from '../registry/provider-kind.js';
@@ -475,52 +476,6 @@ async function* runPool(
   if (served && answered) recordPoolActivity({ target: 'core', event: 'served', ...answered, requestId, ms: Date.now() - started.at });
 }
 
-/** Collects a pool stream into one non-streaming result. */
-async function generateFromStream(parts: AsyncIterable<Part>): Promise<LanguageModelV4GenerateResult> {
-  const content: LanguageModelV4GenerateResult['content'] = [];
-  type Block = Extract<typeof content[number], { type: 'text' | 'reasoning' }>;
-  const active = { text: new Map<string, Block>(), reasoning: new Map<string, Block>() };
-  let warnings: LanguageModelV4GenerateResult['warnings'] = [];
-  // The coordinator rejects streams without a valid finish. Drain it fully so it records success.
-  let finish!: Extract<Part, { type: 'finish' }>;
-  for await (const part of parts) {
-    switch (part.type) {
-      case 'stream-start': warnings = part.warnings; break;
-      case 'text-start': case 'text-delta': case 'text-end':
-      case 'reasoning-start': case 'reasoning-delta': case 'reasoning-end': {
-        const type = part.type.startsWith('text-') ? 'text' : 'reasoning';
-        const ending = part.type === 'text-end' || part.type === 'reasoning-end';
-        const existing = active[type].get(part.id);
-        if (!existing && ending && !part.providerMetadata) break;
-        const block: Block = existing ?? { type, text: '' };
-        if (!existing) {
-          // Reserve the first position even when the provider omits the start or interleaves other parts.
-          content.push(block);
-          active[type].set(part.id, block);
-        }
-        if ('delta' in part) block.text += part.delta ?? '';
-        if (part.providerMetadata) block.providerMetadata = part.providerMetadata;
-        if (ending) active[type].delete(part.id);
-        break;
-      }
-      case 'tool-result':
-        if (!part.preliminary) content.push(part);
-        break;
-      case 'tool-call': case 'tool-approval-request': case 'custom':
-      case 'file': case 'reasoning-file': case 'source':
-        content.push(part);
-        break;
-      case 'finish': finish = part; break;
-      default: break;
-    }
-  }
-  const { finishReason, usage, providerMetadata } = finish;
-  return {
-    content, finishReason, usage, warnings,
-    ...(providerMetadata ? { providerMetadata } : {}),
-  };
-}
-
 /** The pool as a LanguageModel. Pool settings are read on every call. */
 export function createRelayPoolModel(options?: PoolOptions): LanguageModel {
   const state = loadPoolState(undefined, undefined, options?.ignoreEnabled === true);
@@ -557,8 +512,7 @@ export function createRelayPoolModel(options?: PoolOptions): LanguageModel {
       return { stream };
     },
     async doGenerate(call) {
-      const result = await generateFromStream({ [Symbol.asyncIterator]: () => runPool(options, call) });
-      return result;
+      return generateFromStream(runPool(options, call));
     },
   };
   return model;

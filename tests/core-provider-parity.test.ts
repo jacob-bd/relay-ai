@@ -107,7 +107,10 @@ describe('Core provider request parity', () => {
     capture(i => i === 0
       ? anthropicResponse([{ type: 'tool_use', id: 'call_1', name: 'calculate', input: {} }], 'tool_use')
       : anthropicResponse());
-    const launcher = applyClaudeCodeOAuthIdentity({
+    const launcher = applyClaudeCodeOAuthIdentity<{
+      instructions: string; tools: { calculate: object };
+      providerOptions?: { anthropic: { metadata: { userId: string } } };
+    }>({
       providerId: 'claude-code', authType: 'oauth', apiKey: credential.access,
       oauthAccountId: credential.accountId, providerData, upstreamModelId: 'claude-haiku-5-5',
     }, { instructions: 'Original instruction.', tools: { calculate: {} } });
@@ -204,20 +207,33 @@ describe('Core provider request parity', () => {
     expect(JSON.stringify(requests[0].body)).not.toMatch(/cache_?control/i);
   });
 
-  it.each([false, true])('applies OpenAI stateless reasoning defaults and preserves explicit overrides=%s', async override => {
-    const route = configure('openai-oauth', '@ai-sdk/openai', 'gpt-5.6-sol', true);
-    capture(() => Response.json({
-      id: 'resp_test', created_at: 1, model: 'gpt-5.6-sol', status: 'completed',
-      output: [{ id: 'msg_test', type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'OK', annotations: [] }] }],
-      usage: { input_tokens: 10, output_tokens: 2 },
-    }));
-    await generateText({
-      model: await createRelayModel(route), prompt: 'hello', maxRetries: 0,
-      ...(override ? { providerOptions: { openai: { store: true, include: ['message.output_text.logprobs'] } } } : {}),
+  it.each([[false, true], [true, true], [false, false], [true, false]])(
+    'applies OpenAI stateless reasoning defaults and preserves explicit overrides=%s (OAuth=%s)', async (override, oauth) => {
+      const route = configure(oauth ? 'openai-oauth' : 'openai', '@ai-sdk/openai', 'gpt-5.6-sol', oauth);
+      const response = {
+        id: 'resp_test', created_at: 1, model: 'gpt-5.6-sol', status: 'completed',
+        output: [{ id: 'msg_test', type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'OK', annotations: [] }] }],
+        usage: { input_tokens: 10, output_tokens: 2 },
+      };
+      const events = [
+        { type: 'response.created', response },
+        { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'msg_test' } },
+        { type: 'response.output_text.delta', item_id: 'msg_test', delta: 'OK' },
+        { type: 'response.output_item.done', output_index: 0, item: { type: 'message', id: 'msg_test' } },
+        { type: 'response.completed', response },
+      ];
+      capture(() => oauth ? new Response(events.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join(''),
+        { headers: { 'content-type': 'text/event-stream' } }) : Response.json(response));
+      const reply = await generateText({
+        model: await createRelayModel(route), prompt: 'hello', maxRetries: 0,
+        ...(override ? { providerOptions: { openai: { store: true, include: ['message.output_text.logprobs'] } } } : {}),
+      });
+      expect(reply.text).toBe('OK');
+      expect(requests).toHaveLength(1);
+      expect(requests[0].body.stream === true).toBe(oauth);
+      expect(requests[0].body.store).toBe(override);
+      expect(requests[0].body.include).toEqual(override ? ['message.output_text.logprobs'] : ['reasoning.encrypted_content']);
     });
-    expect(requests[0].body.store).toBe(override);
-    expect(requests[0].body.include).toEqual(override ? ['message.output_text.logprobs'] : ['reasoning.encrypted_content']);
-  });
 
   it.each([undefined, false])('applies Google thought summaries with explicit includeThoughts=%s', async includeThoughts => {
     capture(() => Response.json({
