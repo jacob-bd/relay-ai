@@ -1,5 +1,6 @@
 import type { ServerResponse } from 'node:http';
 import { pipeResponseBody, responseAbortSignal } from './http-utils.js';
+import { isEventStream } from './stream-activity.js';
 import { sanitizeCredential } from './server/auth.js';
 import { sseChunk } from './proxy-shared.js';
 import { CLAUDE_CODE_USER_AGENT } from './oauth/claude-identity.js';
@@ -107,7 +108,7 @@ export function createOAuthRetryFetch(
   };
 }
 
-/** Relay an Anthropic /v1/messages response (JSON or SSE) to the client. */
+/** Relay a Messages or direct Chat response (JSON or SSE) to the client. */
 export async function relayAnthropicMessages(
   res: ServerResponse,
   messagesUrl: string,
@@ -121,7 +122,7 @@ export async function relayAnthropicMessages(
   extraHeaders?: Record<string, string>,
   refreshToken?: TokenRefresh,
   onTokenRefreshed?: (token: string) => void,
-  retryEmptyStream = false,
+  streamPolicy?: 'retry-empty' | 'chat',
 ): Promise<void> {
   const signal = responseAbortSignal(res);
   const doFetch = (key: string) => fetch(messagesUrl, {
@@ -156,7 +157,7 @@ export async function relayAnthropicMessages(
     const reader = upstreamRes.body.getReader();
     // Only clean EOF qualifies. A reset may mean the provider already started work.
     const first = await reader.read();
-    if (first.done && retryEmptyStream) {
+    if (first.done && streamPolicy === 'retry-empty') {
       reader.releaseLock();
       signal.throwIfAborted();
       log?.('anthropic upstream returned an empty stream; retrying without streaming');
@@ -171,7 +172,7 @@ export async function relayAnthropicMessages(
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
     });
-    return pipeResponseBody(res, reader, signal, first);
+    return pipeResponseBody(res, reader, signal, first, streamPolicy === 'chat' && isEventStream(upstreamRes));
   }
 
   if (!upstreamRes.body) {

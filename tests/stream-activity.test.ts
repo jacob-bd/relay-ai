@@ -52,6 +52,7 @@ describe('Chat Completions SSE terminal marker', () => {
     'data:[DONE]\r\n\r\n', ': ping\ndata: [DONE]\n\n', '\ufeffdata: [DONE]\r: ping\r\r',
     'id: 01234567890123456789\ndata: [DONE]\n\n', 'data: [DONE]\nretry: 3000\n\n',
     'event: message\ndata: [DONE]\n\n',
+    'event\ndata: [DONE]\n\n', 'event: custom\nevent: message\ndata: [DONE]\n\n',
     '\ufeffid: 12345678901234567890\r\nretry:1000\r\ndata:[DONE]\r\n\r\n',
   ])(
     'releases a stalled reader after a complete split event %j', async text => {
@@ -71,6 +72,8 @@ describe('Chat Completions SSE terminal marker', () => {
       'data:  [DONE]\n\n', 'data: [DONE] \n\n', 'data: {"content":"data: [DONE]"}\n\n',
       'id: 42\ndata: [DONE]\nevent: other\n\n', 'data: [DONE]\nretry: 3000\ndata:\n\n',
       'idle: x\n' + end, 'retryx: 1234\n' + end, 'id: 42\n\n',
+      'event: message\nevent: custom\n' + end,
+      'data: other\nevent: message\n' + end,
     ];
     const pending = await Promise.all([
       ...messages.map(message => mockSse(message)), mockSse(end, { chat: false }),
@@ -81,5 +84,33 @@ describe('Chat Completions SSE terminal marker', () => {
       expect(healthy.cancel).not.toHaveBeenCalled();
       for (const { cancel } of pending) expect(cancel).not.toHaveBeenCalled();
     } finally { await Promise.all(pending.map(({ reader }) => reader.cancel())); }
+  });
+
+  it('handles offset views, complete chunks and split markers, allowing BOM only at the start', async () => {
+    const prefix = 'data: {"content":"sample"}\n\n'.repeat(50);
+    const run = async (parts: string[]) => {
+      const cancel = vi.fn();
+      const upstream = async () => new Response(new ReadableStream({
+        start(c) {
+          for (const part of parts) {
+            const padded = new TextEncoder().encode('PAD' + part + '!');
+            c.enqueue(padded.subarray(3, -1));
+          }
+        }, cancel,
+      }), { headers: { 'content-type': 'text/event-stream' } });
+      const reply = await activityFetch(upstream, { chatCompletions: true })('http://localhost/');
+      const reader = reply.body!.getReader();
+      for (const part of parts) expect(new TextDecoder('utf-8', { ignoreBOM: true }).decode((await reader.read()).value)).toBe(part);
+      return { reader, cancel };
+    };
+    const end = 'data: [DONE]\n\n';
+    const outputs = await Promise.all([
+      run([prefix + end]), run([prefix, prefix + 'data: [DO', 'NE]\n\n']),
+      run([prefix, '\ufeff' + end]), run([prefix + 'event: other\n', end]),
+    ]);
+    try {
+      await vi.waitFor(() => expect(outputs[1].cancel).toHaveBeenCalledOnce());
+      expect(outputs.map(o => o.cancel.mock.calls.length)).toEqual([1, 1, 0, 0]);
+    } finally { await Promise.all(outputs.map(o => o.reader.cancel())); }
   });
 });

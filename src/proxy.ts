@@ -390,7 +390,7 @@ export function startProxyCatalog(
             upstreamHeaders,
             routeTokenRefresh(route, route.refreshToken),
             undefined,
-            true,
+            'retry-empty',
           );
         } catch (err) {
           const message = err instanceof UpstreamUnreachableError ? err.message : String(err);

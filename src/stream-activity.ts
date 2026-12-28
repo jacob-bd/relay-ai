@@ -11,6 +11,7 @@ function chatDoneScanner() {
   let size = 0;
   let first = true;
   let cr = false;
+  let named = false;
   let event: 'empty' | 'done' | 'other' = 'empty';
   return (bytes: Uint8Array): boolean => {
     for (let i = 0; i < bytes.length; i++) {
@@ -24,7 +25,8 @@ function chatDoneScanner() {
       const start = first && size >= 3 && line[0] === 0xef && line[1] === 0xbb && line[2] === 0xbf ? 3 : 0;
       first = false;
       if (size === start) {
-        if (event === 'done') return true;
+        if (event === 'done' && !named) return true;
+        named = false;
         event = 'empty';
       } else if (line[start] !== 58 && event !== 'other') { // Ignore SSE comments.
         // id and retry affect reconnection only. Check their field names even
@@ -32,13 +34,34 @@ function chatDoneScanner() {
         const field = size === line.length && line[start] === 100 ? '' : line.toString('latin1', start, size);
         if (field === 'data: [DONE]' || field === 'data:[DONE]') {
           event = event === 'empty' ? 'done' : 'other';
-        } else if (!/^(?:id|retry)(?::|$)|^event: ?(?:message)?$/.test(field)) {
+        } else if (field === 'event' || field.startsWith('event:')) {
+          named = !/^event(?:: ?(?:message)?)?$/.test(field);
+        } else if (!/^(?:id|retry)(?::|$)/.test(field)) {
           event = 'other';
         }
       }
       size = 0;
     }
     return false;
+  };
+}
+
+export function isEventStream(response: Response): boolean {
+  return response.ok && /^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type')?.trim() ?? '');
+}
+
+/** Give normal EOF a chance to return the socket to the pool. Keepalives
+ * after [DONE] must not extend the grace period or count as activity. */
+export function chatCompletionGuard(reader: ReadableStreamDefaultReader<Uint8Array>) {
+  const scan = chatDoneScanner();
+  let deadline: NodeJS.Timeout | undefined;
+  return {
+    observe(value: Uint8Array) {
+      if (deadline) return false;
+      if (scan(value)) deadline = setTimeout(() => { void reader.cancel().catch(() => {}); }, 150).unref();
+      return true;
+    },
+    stop() { clearTimeout(deadline); },
   };
 }
 
@@ -49,27 +72,20 @@ export function activityFetch(
   return async (input, init) => {
     const activity = streamActivity.getStore();
     const response = await upstream(input, init);
-    const scan = options?.chatCompletions && response.ok
-      && /^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type')?.trim() ?? '')
-      ? chatDoneScanner() : undefined;
-    if ((!activity && !scan) || !response.body) return response;
+    const chat = options?.chatCompletions && isEventStream(response);
+    if ((!activity && !chat) || !response.body) return response;
     const reader = response.body.getReader();
-    let deadline: NodeJS.Timeout | undefined;
+    const guard = chat ? chatCompletionGuard(reader) : undefined;
     const body = new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
           const { done, value } = await reader.read();
-          if (done) { clearTimeout(deadline); controller.close(); return; }
-          if (value.byteLength && !deadline) activity?.();
+          if (done) { guard?.stop(); controller.close(); return; }
+          if (value.byteLength && guard?.observe(value) !== false) activity?.();
           controller.enqueue(value);
-          if (!deadline && scan?.(value)) {
-            // Give normal EOF a chance to return the socket to the pool. Keepalives
-            // after [DONE] must not extend the grace period.
-            deadline = setTimeout(() => { void reader.cancel().catch(() => {}); }, 150).unref();
-          }
-        } catch (error) { clearTimeout(deadline); controller.error(error); }
+        } catch (error) { guard?.stop(); controller.error(error); }
       },
-      cancel(reason) { clearTimeout(deadline); return reader.cancel(reason); },
+      cancel(reason) { guard?.stop(); return reader.cancel(reason); },
     });
     return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
   };

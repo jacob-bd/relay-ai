@@ -172,7 +172,7 @@ describe('relayAnthropicMessages empty-stream recovery', () => {
       status: 0,
       headers: {} as Record<string, string>,
       writeHead(status: number, headers: Record<string, string>) { this.status = status; this.headers = headers; },
-      write(chunk: string | Uint8Array) { chunks.push(Buffer.from(chunk).toString()); return true; },
+      write(chunk: string | Uint8Array): boolean { chunks.push(Buffer.from(chunk).toString()); return true; },
       end(chunk?: unknown) { if (chunk !== undefined) chunks.push(String(chunk)); },
       destroy() { /* no-op */ },
     });
@@ -199,8 +199,34 @@ describe('relayAnthropicMessages empty-stream recovery', () => {
 
   function forward(res: ReturnType<typeof fakeRes>, refresh?: () => Promise<string>) {
     return relayAnthropicMessages(res as never, 'http://localhost/messages', { stream: true }, 'old', true,
-      undefined, 'oauth', undefined, undefined, undefined, refresh, undefined, true);
+      undefined, 'oauth', undefined, undefined, undefined, refresh, undefined, 'retry-empty');
   }
+
+  it.each([['data: [DONE]\n\n'], ['data: [DO', 'NE]\r', '\n\r\n']] as string[][])(
+    'ends a completed Chat stream even if drain stalls, including a marker on the very first write (%s)', async (...parts) => {
+      const cancel = vi.fn();
+      const response = new Response(new ReadableStream({
+        start(controller) { for (const part of parts) controller.enqueue(Buffer.from(part)); }, cancel,
+      }), { headers: { 'content-type': 'text/event-stream' } });
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response));
+      const res = fakeRes();
+      const write = res.write;
+      res.write = data => { write.call(res, data); return res.chunks.length < parts.length; };
+      const end = vi.spyOn(res, 'end');
+      const pending = relayAnthropicMessages(res as never, 'http://localhost/custom', { stream: true }, 'fake', true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'chat');
+      try {
+        await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce(), { timeout: 750 });
+        expect(res.chunks.join('')).toBe(parts.join(''));
+        expect(end).not.toHaveBeenCalled();
+        res.emit('drain');
+        await pending;
+        expect(end).toHaveBeenCalledOnce();
+      } finally {
+        res.emit('close');
+        await pending;
+      }
+    });
 
   it('uses the refreshed token for empty-stream recovery and releases the 401 body', async () => {
     const cancel = vi.fn();
@@ -264,7 +290,7 @@ describe('relayAnthropicMessages empty-stream recovery', () => {
     await relayAnthropicMessages(
       res as never, 'https://opencode.ai/zen/go/v1/messages',
       { model: 'union-alpha', stream: true }, 'key', true,
-      undefined, 'api', undefined, undefined, undefined, undefined, undefined, true,
+      undefined, 'api', undefined, undefined, undefined, undefined, undefined, 'retry-empty',
     );
     vi.unstubAllGlobals();
 
@@ -293,7 +319,7 @@ describe('relayAnthropicMessages empty-stream recovery', () => {
     await relayAnthropicMessages(
       res as never, 'https://opencode.ai/zen/go/v1/messages',
       { model: 'union-alpha', stream: true }, 'key', true,
-      undefined, 'api', undefined, undefined, undefined, undefined, undefined, true,
+      undefined, 'api', undefined, undefined, undefined, undefined, undefined, 'retry-empty',
     );
     vi.unstubAllGlobals();
 

@@ -177,7 +177,7 @@ it('flushes withheld prose and a single error to a slow Messages client after a 
   }
 });
 
-it.each(['Chat API', 'Codex'])('%s completes a finished Chat SSE turn when the provider keeps the socket open', async name => {
+it.each(['Chat API', 'Codex', 'Raw API'])('%s completes a finished Chat SSE turn when the provider keeps the socket open', async name => {
   const { url, body, headers } = targets.get(name)!;
   const request = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
   const client = fetch(url, {
@@ -206,6 +206,7 @@ it.each(['Chat API', 'Codex'])('%s completes a finished Chat SSE turn when the p
     }
     expect(tail).toContain(name === 'Codex' ? 'response.completed' : '[DONE]');
     expect(tail).toContain(name === 'Codex' ? '"output_tokens":17' : '"completion_tokens":17');
+    if (name === 'Raw API') expect(tail).toContain('data: ' + JSON.stringify(finish) + '\r\n\r\ndata: [DONE]\r\n\r\n');
   } finally {
     clearInterval(keepalive);
     if (!res.destroyed) res.destroy();

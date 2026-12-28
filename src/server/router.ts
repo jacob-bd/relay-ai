@@ -614,6 +614,7 @@ async function handleOpenAIChatCompletions(
       cline ? { bearer: key => formatClineRuntimeCredential(model.providerId, model.authType, key) } : undefined,
       message => plog(message), undefined, upstreamHeaders,
       cline ? routeTokenRefresh(model, providerRefreshToken(model.providerId, model.authType)) : undefined,
+      undefined, 'chat',
     );
     return;
   }
