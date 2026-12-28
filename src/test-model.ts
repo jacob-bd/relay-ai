@@ -4,7 +4,8 @@ import { isValidProbeCall, TEST_MAX_OUTPUT_TOKENS } from './pool/probe.js';
 import { streamFinishError } from './proxy-shared.js';
 import { poolFailure } from './pool/errors.js';
 import { tool, jsonSchema } from 'ai';
-import { createRelayModel } from './core/model.js';
+import { loadCoreRegistry } from './core/catalog.js';
+import { createRegistryModel, createRelayModel } from './core/model.js';
 import { loadRegistry } from './registry/io.js';
 import { modelTestGuard } from './registry/test-state.js';
 import { providerKind } from './registry/provider-kind.js';
@@ -64,7 +65,7 @@ export function isNotChatRefusal(error: unknown): boolean {
  */
 export async function probeModel(
   providerId: string, modelId: string, signal: AbortSignal,
-  current = modelTestGuard({ providerId, modelId }).canMeasure,
+  registry = loadCoreRegistry(), current = modelTestGuard({ providerId, modelId }, registry.providers).canMeasure,
 ): Promise<{ limit?: number; chat?: boolean }> {
   if (signal.aborted || !current()) return {};
   const inspect = (error: unknown): { limit?: number; chat?: boolean } => {
@@ -74,7 +75,8 @@ export async function probeModel(
   };
   const controller = new AbortController();
   try {
-    const model = await createRelayModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` });
+    // Build from the snapshot that was approved, even if the file changes and changes back meanwhile.
+    const model = await createRegistryModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` }, registry);
     if (signal.aborted || !current()) return {};
     const { stream } = openSdkStream({ model, prompt: 'Reply with OK.', maxOutputTokens: CONTEXT_PROBE_MAX_TOKENS,
       maxRetries: 0, abortSignal: AbortSignal.any([signal, controller.signal]) });
@@ -150,7 +152,8 @@ export async function checkContextWindow(
 ): Promise<ContextCheckResult> {
   const timeout = AbortSignal.timeout(20_000);
   const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const provider = loadRegistry().providers.find(p => p.id === providerId);
+  const registry = loadCoreRegistry();
+  const provider = registry.providers.find(p => p.id === providerId);
   const cached = provider?.enabled ? providerModelsById(provider).get(modelId) : undefined;
   if (!provider || !cached) throw new Error('Model is unavailable.');
   const guard = modelTestGuard({ providerId, modelId }, [provider]);
@@ -159,7 +162,7 @@ export async function checkContextWindow(
   }
   const current = opts?.lookupOnly ? guard.canVerify : guard.canMeasure;
   // lookupOnly skips the huge-output probe (which must never reach a paid model) and only reads what the server states.
-  const probe = opts?.lookupOnly ? {} as { limit?: number; chat?: boolean } : await probeModel(providerId, cached.id, bounded, current);
+  const probe = opts?.lookupOnly ? {} as { limit?: number; chat?: boolean } : await probeModel(providerId, cached.id, bounded, registry, current);
   const measured = probe.limit ?? (providerKind(provider.id) === 'ollama' && !bounded.aborted && current()
     ? await ollamaContextLimit(providerId, modelId, bounded) : undefined);
   if (bounded.aborted || !current()) return { updated: false, keptManual: false };

@@ -10,7 +10,10 @@ import { createRelayModel } from '../src/core/model.js';
 import { streamText } from 'ai';
 import { runPoolCommand } from '../src/pool/command.js';
 
-vi.mock('../src/core/model.js', () => ({ createRelayModel: vi.fn(async () => ({})) }));
+vi.mock('../src/core/model.js', () => {
+  const create = vi.fn(async () => ({}));
+  return { createRelayModel: create, createRegistryModel: create };
+});
 let probeReply: { error?: unknown } = {};
 vi.mock('ai', () => ({
   tool: (definition: unknown) => definition,
@@ -85,6 +88,36 @@ describe('Oversized probe eligibility', () => {
     await runPoolCommand(['context', 'groq', 'qwen3-14b']);
     expect.soft(createRelayModel).not.toHaveBeenCalled();
     expect(streamText).not.toHaveBeenCalled();
+  });
+
+  it('builds the oversized request from the approved registry if it is swapped and restored meanwhile', async () => {
+    const approved = loadRegistry();
+    Object.assign(approved.providers[0]!.modelsCache!.models[0]!, {
+      costSource: 'pricing-feed', cost: { input: 0, output: 0 }, freeStatus: 'verified_free', isFree: true,
+    });
+    saveRegistry(approved);
+    price(0);
+    const read = pricing.loadPricingCache;
+    let reads = 0;
+    vi.spyOn(pricing, 'loadPricingCache').mockImplementation(() => {
+      // The second read is the last check before the model is built.
+      if (++reads === 2) {
+        const paid = structuredClone(approved);
+        paid.providers[0]!.api.url = 'https://paid.example/v1';
+        saveRegistry(paid);
+      }
+      return read();
+    });
+    let target: string | undefined;
+    vi.mocked(createRelayModel).mockImplementationOnce((async (...args: unknown[]) => {
+      const snapshot = args[2] as typeof approved | undefined;
+      target = (snapshot ?? loadRegistry()).providers[0]!.api.url;
+      saveRegistry(approved);
+      return {};
+    }) as never);
+    await checkContextWindow('groq', 'qwen3-14b');
+    expect(createRelayModel).toHaveBeenCalledOnce();
+    expect(target).toBe('https://gw.example.com/v1');
   });
 
   it.each(['paid', 'unknown', 'absent'])('blocks standalone oversized requests for a %s model', async kind => {
