@@ -249,6 +249,13 @@ function brokenBatch(kind: string) {
   const done = { type: 'response.output_item.done', output_index: 1, item: {
     ...second, status: 'completed', arguments: kind === 'blank' ? '' : '{"city":',
   } };
+  if (kind === 'conflicting-id' || kind === 'conflicting-arguments' || kind === 'late-incomplete') {
+    const item: Record<string, unknown> = { ...frames[3]!.item };
+    if (kind === 'conflicting-id') item.call_id = 'different';
+    if (kind === 'conflicting-arguments') item.arguments = '{"city":"LA"}';
+    if (kind === 'late-incomplete') item.status = 'incomplete';
+    return [...first, { type: 'response.completed', response: { usage: usageBlock(), output: [item] } }];
+  }
   if (kind === 'no-reason') return [...first, { type: 'response.incomplete', response: { usage: usageBlock() } }];
   if (kind === 'renamed') return [...first, { ...added, item: { ...second, name: 'other' } },
     { ...done, item: { ...done.item, arguments: '{}' } }, last];
@@ -701,7 +708,47 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
   });
 
   for (const api of ['streamText', 'generateText']) {
-    it.each(['incomplete', 'no-reason', 'null', 'renamed', 'added-only', 'unfinished', 'partial', 'malformed', 'blank', 'unknown', 'error', 'truncated'])(
+    it.each(['late-id', 'late-item', 'blank', 'partial', 'arguments-done', 'sparse', 'status-on-added', 'same-input',
+      'shifted-id', 'shifted-item'])(
+      api + ' executes one recovered weather call with %s', async mode => {
+        const { execute, onInputAvailable, tools } = weatherTools();
+        const call = { type: 'function_call', name: 'getWeather', call_id: 'call_weather' };
+        const item = mode === 'late-id' || mode === 'shifted-id' ? { ...call, call_id: undefined } : call;
+        const index = mode.startsWith('shifted') ? 1 : 0;
+        const args = '{"city":"NYC"}';
+        const frames: unknown[] = [productionLikeToolFrames()[0],
+          { type: 'response.output_item.added', output_index: index,
+            item: mode === 'status-on-added' ? { ...item, status: 'in_progress' } : item }];
+        if (mode === 'arguments-done') frames.push({ type: 'response.function_call_arguments.done',
+          item_id: 'real-id', output_index: 0, arguments: args });
+        else if (mode !== 'blank') frames.push({ type: 'response.function_call_arguments.delta',
+          delta: mode === 'partial' ? '{"city":' : args });
+        frames.push({ type: 'response.output_item.done', output_index: index,
+          item: { ...item, arguments: mode === 'blank' ? '' : undefined } });
+        frames.push({ type: 'response.completed', response: { usage: usageBlock(),
+          output: mode === 'arguments-done' ? [] : [{ ...call, id: 'real-id', arguments: mode === 'same-input' ? '{ "city": "NYC" }' : args,
+            call_id: mode === 'late-item' || mode === 'shifted-item' || mode === 'sparse' ? undefined : call.call_id,
+            name: mode === 'sparse' ? undefined : call.name }] } });
+        if (api === 'streamText') {
+          const { errors, toolCalls } = await runLuna(frames, { tools, stopWhen: isStepCount(1) });
+          expect.soft(errors).toEqual([]);
+          expect.soft(toolCalls).toMatchObject([{ toolCallId: call.call_id, input: { city: 'NYC' } }]);
+        } else {
+          const model = await createRelayModel('openai-oauth::gpt-5.6-luna');
+          const reply = generateText({ model, tools, prompt: 'weather?', maxRetries: 0, stopWhen: isStepCount(1) });
+          void reply.catch(() => {});
+          await vi.waitFor(() => expect(fakeSockets).toHaveLength(1));
+          const socket = lastSocket();
+          socket.emit('open');
+          for (const frame of frames) socket.emit('message', Buffer.from(JSON.stringify(frame)));
+          expect((await reply).toolCalls).toMatchObject([{ toolCallId: call.call_id, input: { city: 'NYC' } }]);
+        }
+        expect(onInputAvailable).toHaveBeenCalledOnce();
+        expect(execute.mock.calls.map(([input]) => input)).toEqual([{ city: 'NYC' }]);
+      });
+
+    it.each(['incomplete', 'no-reason', 'null', 'renamed', 'added-only', 'unfinished', 'partial', 'malformed', 'blank', 'unknown', 'error', 'truncated',
+      'conflicting-id', 'conflicting-arguments', 'late-incomplete'])(
       api + ' never executes any member of a broken WS batch (%s)', async kind => {
         const { tools, execute, onInputAvailable } = weatherTools();
         const frames = brokenBatch(kind);

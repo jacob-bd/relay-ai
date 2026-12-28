@@ -241,6 +241,54 @@ describe('createResponsesWebSocketFetch', () => {
 });
 
 describe('normalizeResponsesLiteEvent', () => {
+  it('keeps independent anonymous items when the final list contains identical calls', () => {
+    const state = createResponsesLiteNormalizeState();
+    const item = { type: 'function_call', name: 'check', arguments: '{}' };
+    const events = normalizeResponsesLiteEvent({ type: 'response.completed', response: { output: [item, item] } }, state);
+    const done = events.filter(event => (event as { type: string }).type === 'response.output_item.done');
+    expect(done).toMatchObject([{ output_index: 0 }, { output_index: 1 }]);
+  });
+
+  it('does not confuse an upstream item with a generated id on an earlier call', () => {
+    const state = createResponsesLiteNormalizeState();
+    const out = [];
+    for (const [index, id] of ['a', 'b'].entries()) {
+      const item = { type: 'function_call', call_id: id, name: id, id: index ? 'fc_1' : undefined };
+      out.push(...normalizeResponsesLiteEvent({ type: 'response.output_item.added', output_index: index, item }, state));
+      out.push(...normalizeResponsesLiteEvent({ type: 'response.output_item.done', output_index: index,
+        item: { ...item, arguments: '{}' } }, state));
+    }
+    const calls = out.filter(e => (e as { type: string }).type === 'response.output_item.done') as { item: { id: string; call_id: string } }[];
+    expect(calls.map(call => call.item.call_id)).toEqual(['a', 'b']);
+    expect(new Set(calls.map(call => call.item.id)).size).toBe(2);
+  });
+
+  it('uses explicit delta call ids and the remaining active call, retaining original indexes', () => {
+    const state = createResponsesLiteNormalizeState();
+    const a = { type: 'function_call', name: 'a', call_id: 'call_a' };
+    const b = { type: 'function_call', name: 'b', call_id: 'call_b' };
+    const push = (type: string, patch: object) => normalizeResponsesLiteEvent({ type: 'response.' + type, ...patch }, state);
+    push('output_item.added', { output_index: 0, item: a });
+    push('output_item.added', { output_index: 1, item: b });
+    push('function_call_arguments.delta', { call_id: 'call_a', delta: '{"x":1}' });
+    const first = push('output_item.done', { item: a });
+    push('function_call_arguments.delta', { delta: '{"y":2}' });
+    const second = push('output_item.done', { item: b });
+    expect([...first, ...second]).toMatchObject([
+      { output_index: 0, item: { call_id: 'call_a', arguments: '{"x":1}' } },
+      { output_index: 1, item: { call_id: 'call_b', arguments: '{"y":2}' } },
+    ]);
+  });
+
+  it('signals an unfinished tool when a nominal success has no item completion', () => {
+    const state = createResponsesLiteNormalizeState();
+    normalizeResponsesLiteEvent({ type: 'response.output_item.added', output_index: 0,
+      item: { type: 'function_call', name: 'write', call_id: 'call_a' } }, state);
+    normalizeResponsesLiteEvent({ type: 'response.function_call_arguments.delta', delta: '{}' }, state);
+    expect(normalizeResponsesLiteEvent({ type: 'response.completed' }, state)).toContainEqual(
+      expect.objectContaining({ type: 'error', error: expect.objectContaining({ code: 'incomplete_function_call' }) }));
+  });
+
   it('tracks the index of each open message independently of subsequent items', () => {
     const state = createResponsesLiteNormalizeState();
     for (const [output_index, id] of ['a', 'b'].entries()) {
