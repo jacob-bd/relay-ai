@@ -460,8 +460,8 @@ export function findCodexProxyRoute(
     const requestedId = bareRequestedModel.slice(providerSeparator + 2);
     // An organization is part of a model id. Try both catalog conventions
     // before legacy lookups that drop everything up to the first slash.
-    const exact = routes.find(route => route.providerId === requestedProvider
-      && (route.modelId === bareRequestedModel || route.modelId === requestedId));
+    const exact = routes.find(route => route.providerId === requestedProvider && route.modelId === bareRequestedModel)
+      ?? routes.find(route => route.providerId === requestedProvider && route.modelId === requestedId);
     if (exact) return exact;
     const requestedIds = codexRouteLookupIds(requestedId);
     const providerRoute = routes.find(route => {

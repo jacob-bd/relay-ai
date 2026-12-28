@@ -295,6 +295,18 @@ describe('startCodexProxy', () => {
     )?.providerId).toBe('second');
   });
 
+  it('matches the entire catalog slug when a raw model starts with the provider prefix', async () => {
+    const { findCodexProxyRoute } = await import('../src/codex-proxy.js');
+    const routes = ['m', 'custom__m'].map(upstreamModelId => ({
+      modelId: 'custom__' + upstreamModelId, providerId: 'custom', npm: '@ai-sdk/openai-compatible',
+      upstreamModelId, apiKey: 'fake',
+    }));
+    for (const route of routes) {
+      expect(findCodexProxyRoute(routes, route.modelId)).toBe(route);
+      expect(findCodexProxyRoute(routes, 'relay-ai-launch-codex-app/' + route.modelId)).toBe(route);
+    }
+  });
+
   it('prefers the exact provider-qualified model before dropping an organization prefix', async () => {
     const { findCodexProxyRoute } = await import('../src/codex-proxy.js');
     const routes = ['m', 'org/m'].map(upstreamModelId => ({
