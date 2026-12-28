@@ -299,6 +299,88 @@ describe('claude-app session ownership', () => {
     expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(original);
   });
 
+  it.each([
+    { action: 'restore backup', backup: true, edited: false },
+    { action: 'remove first-launch list', backup: false, edited: false },
+    { action: 'rewrite edited list', backup: true, edited: true },
+    { action: 'rewrite first-launch list', backup: false, edited: true },
+  ])('keeps Desktop edits made while verifying the gateway ($action)', ({ backup, edited }) => {
+    const meta = getMetaJsonPath();
+    if (backup) writeFileSync(meta, '{"appliedId":"old","entries":[{"id":"old","name":"Old"}]}');
+    const { uuid } = startSession(11111, 'now');
+    const profile = join(getConfigLibraryPath(), `${uuid}.json`);
+    const gateway = { id: uuid, name: 'Relay AI Gateway' };
+    if (edited) writeFileSync(meta, JSON.stringify({ appliedId: uuid, entries: [gateway], label: 'old' }));
+
+    const user = { id: 'work', name: 'Work', label: 'keep' };
+    const updated = { appliedId: user.id, entries: [user], custom: { pinned: true } };
+    beforeRead(profile, vi.fn().mockImplementationOnce(() => {
+      writeFileSync(meta, JSON.stringify({ ...updated, entries: [gateway, user] }));
+    }));
+
+    expect(recoverSession().recovered).toBe(true);
+    expect(readdirSync(getConfigLibraryPath())).toEqual(['_meta.json']);
+    expect(JSON.parse(readFileSync(meta, 'utf8'))).toEqual(updated);
+    expect(readSessionLock()).toBeNull();
+  });
+
+  it('keeps recovery state if Desktop metadata becomes unreadable while verifying the gateway', () => {
+    const meta = getMetaJsonPath();
+    const original = '{"appliedId":"","entries":[]}';
+    writeFileSync(meta, original);
+    writeFileSync(getClaudeDesktopConfigJsonPath(), '{"deploymentMode":"1p"}');
+    const session = startSession(11111, 'now');
+    const profile = join(getConfigLibraryPath(), `${session.uuid}.json`);
+    beforeRead(profile, vi.fn().mockImplementationOnce(() => writeFileSync(meta, '{')));
+
+    expectBlockedRecovery();
+    expect(readFileSync(meta, 'utf8')).toBe('{');
+    expect(readFileSync(`${meta}.bak`, 'utf8')).toBe(original);
+    expect(existsSync(profile)).toBe(true);
+    expect(readSessionLock()).toEqual(session);
+    expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).deploymentMode).toBe('1p');
+  });
+
+  it.each(['before', 'after'])('keeps a profile edited during the metadata read %s restore', when => {
+    const meta = getMetaJsonPath();
+    const original = '{"appliedId":"","entries":[]}';
+    writeFileSync(meta, original);
+    const session = startSession(11111, 'now');
+    const profile = join(getConfigLibraryPath(), `${session.uuid}.json`);
+    const active = readFileSync(meta, 'utf8');
+    beforeRead(meta, () => {
+      if (existsSync(`${meta}.bak`) === (when === 'before')) writeFileSync(profile, '{"keep":true}');
+    });
+
+    expectBlockedRecovery();
+    expect(readFileSync(profile, 'utf8')).toBe('{"keep":true}');
+    expect(readFileSync(meta, 'utf8')).toBe(when === 'before' ? active : original);
+    expect(readSessionLock()).toEqual(session);
+  });
+
+  it('leaves the latest profile list intact if Desktop edits it during the ownership check', () => {
+    const meta = getMetaJsonPath();
+    const original = '{"appliedId":"","entries":[]}';
+    writeFileSync(meta, original);
+    const session = startSession(11111, 'now');
+    const profile = join(getConfigLibraryPath(), `${session.uuid}.json`);
+    const updated = '{"appliedId":"user","entries":[{"id":"user","name":"Work"}]}';
+    let checkingGateway = false;
+    beforeRead(profile, vi.fn().mockImplementationOnce(() => { checkingGateway = true; }));
+    beforeRead(getSessionLockPath(), () => {
+      if (checkingGateway) writeFileSync(meta, updated);
+      checkingGateway = false;
+    });
+
+    expectBlockedRecovery();
+    expect(readFileSync(meta, 'utf8')).toBe(updated);
+    expect(readFileSync(`${meta}.bak`, 'utf8')).toBe(original);
+    expect(existsSync(profile)).toBe(true);
+    expect(readSessionLock()).toEqual(session);
+    expect(recoverSession().recovered).toBe(true);
+    expect(readFileSync(meta, 'utf8')).toBe(updated);
+  });
+
   it('preserves metadata when a new owner claims the same profile while it is read', () => {
     const uuid = writeRelayAiConfig(11111);
     const meta = readFileSync(getMetaJsonPath(), 'utf8');

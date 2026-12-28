@@ -180,21 +180,42 @@ function onlyGatewayAdded(backup: MetaJson, current: MetaJson): boolean {
     });
 }
 
-// Only a missing file is safe to ignore after a partial launch or cleanup.
-// Names and backup entries cannot prove that an existing file is still ours.
-function verifiedGatewayPath({ uuid, proxyPort }: Pick<ClaudeSessionLock, 'uuid' | 'proxyPort'>): string | undefined {
-  const path = join(getConfigLibraryPath(), `${uuid}.json`);
+function desktopFileVersion(path: string) {
   try {
-    const file = lstatSync(path, { throwIfNoEntry: false });
+    const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (!file) return undefined;
-    if (file.isFile()) {
-      const config: unknown = JSON.parse(readFileSync(path, 'utf8'));
-      const expected = buildRelayAiConfig(proxyPort);
-      const { coworkEgressAllowedHosts: _, ...legacy } = expected;
-      if (isDeepStrictEqual(config, expected) || isDeepStrictEqual(config, legacy)) return path;
-    }
+    if (file.isFile()) return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs];
+  } catch { /* Do not expose the user's path. */ }
+  throw new Error('Cannot verify the Claude Desktop files.');
+}
+
+// Names and backup entries cannot prove that an existing file is still ours.
+function verifiedGateway({ uuid, proxyPort }: Pick<ClaudeSessionLock, 'uuid' | 'proxyPort'>) {
+  const path = join(getConfigLibraryPath(), `${uuid}.json`);
+  const version = desktopFileVersion(path);
+  if (!version) return { path, version };
+  try {
+    const config: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    const expected = buildRelayAiConfig(proxyPort);
+    const { coworkEgressAllowedHosts: _, ...legacy } = expected;
+    if (isDeepStrictEqual(config, expected) || isDeepStrictEqual(config, legacy)) return { path, version };
   } catch { /* Never report profile contents. */ }
   throw new Error('Cannot verify the Claude Desktop gateway profile.');
+}
+
+// Desktop does not take Relay's lock. Read its latest selection after verifying
+// the gateway, then check both files for changes during the ownership check.
+function readGatewayAndMeta(owner: SessionLockState, gateway?: Pick<ClaudeSessionLock, 'uuid' | 'proxyPort'>) {
+  const profile = gateway && verifiedGateway(gateway);
+  const metaPath = getMetaJsonPath();
+  const version = desktopFileVersion(metaPath);
+  const meta = readMetaJson();
+  if (!isDeepStrictEqual(inspectSessionLock(), owner)) throw new Error('Claude Desktop session changed.');
+  if (!isDeepStrictEqual(version, desktopFileVersion(metaPath))
+    || (profile && !isDeepStrictEqual(profile.version, desktopFileVersion(profile.path)))) {
+    throw new Error('Claude Desktop files changed during recovery.');
+  }
+  return { path: profile?.version ? profile.path : undefined, meta };
 }
 
 function sessionUnchanged(lock: ClaudeSessionLock | null): boolean {
@@ -205,8 +226,6 @@ export function restoreMetaJson(uuid?: string, expectedLock?: ClaudeSessionLock)
   const metaPath = getMetaJsonPath();
   const backupPath = `${metaPath}.bak`;
   const backup = readMetaJson(backupPath);
-  const current = readMetaJson();
-  // A second recoverer can finish and start a new session during these reads.
   const state = inspectSessionLock();
   const lock = state.status === 'valid' ? state.lock : undefined;
   if (state.status === 'blocked' || lock?.uuid !== uuid || (expectedLock && !isDeepStrictEqual(lock, expectedLock))) {
@@ -216,12 +235,9 @@ export function restoreMetaJson(uuid?: string, expectedLock?: ClaudeSessionLock)
   if (uuid && (backup?.appliedId === uuid || backup?.entries.some(entry => entry.id === uuid))) {
     throw new Error('Claude Desktop session conflicts with an existing profile.');
   }
-  if (lock) {
-    const path = verifiedGatewayPath(lock);
-    if (!path && current?.entries.some(entry => entry.id === uuid && entry.name !== gatewayName)) {
-      throw new Error('Cannot verify the Claude Desktop gateway profile.');
-    }
-    if (!sessionUnchanged(lock)) throw new Error('Claude Desktop session changed.');
+  const { path, meta: current } = readGatewayAndMeta(state, lock);
+  if (lock && !path && current?.entries.some(entry => entry.id === uuid && entry.name !== gatewayName)) {
+    throw new Error('Cannot verify the Claude Desktop gateway profile.');
   }
   if (!uuid || !current) {
     if (backup && current && !isDeepStrictEqual(current, backup) && !onlyGatewayAdded(backup, current)) {
@@ -282,14 +298,13 @@ export function removeRelayAiConfig(uuid: string, expectedLock = readSessionLock
   if (gateway?.uuid !== uuid) return;
 
   // Desktop may have changed the profile or referenced it again during restore.
-  const path = verifiedGatewayPath(gateway);
+  const owner: SessionLockState = expectedLock ? { status: 'valid', lock: expectedLock } : { status: 'missing' };
+  const { path, meta } = readGatewayAndMeta(owner, gateway);
   if (!path) return;
-  const meta = readMetaJson();
   if (meta?.appliedId === uuid || meta?.entries.some(entry => entry.id === uuid)) {
     if (expectedLock?.uuid !== uuid) return;
     throw new Error('Claude Desktop still references the gateway profile.');
   }
-  if (!sessionUnchanged(expectedLock)) throw new Error('Claude Desktop session changed.');
   rmSync(path, { force: true });
 }
 
