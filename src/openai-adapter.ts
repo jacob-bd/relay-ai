@@ -39,7 +39,7 @@ export function translateOpenAiRequest(
   body: OpenAiRequest,
   requestHeaders?: Record<string, string>,
 ): SdkCallParams {
-  // Pre-scan to map tool_call_id → function name so tool result messages can reference it.
+  // Keep the pre-scan as a fallback for results recorded before their call.
   const toolNameById = new Map<string, string>();
   for (const msg of body.messages) {
     if (msg.role === 'assistant' && msg.tool_calls) {
@@ -75,6 +75,8 @@ export function translateOpenAiRequest(
           parts.push({ type: 'text', text: assistantText });
         }
         for (const tc of msg.tool_calls ?? []) {
+          // A later turn may reuse the same ID for a different tool.
+          toolNameById.set(tc.id, tc.function.name);
           parts.push({
             type: 'tool-call',
             toolCallId: tc.id,

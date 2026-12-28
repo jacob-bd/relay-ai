@@ -65,6 +65,20 @@ describe('translateTools', () => {
 });
 
 describe('annotateToolNames', () => {
+  it('matches the preceding name across reused raw ids while retaining out-of-order results', () => {
+    const messages = [
+      { role: 'user' as const, content: [{ type: 'tool_result', tool_use_id: 'future', content: 'out of order' }] },
+      { role: 'assistant' as const, content: [{ type: 'tool_use', id: 'same__ts__U0lH', name: 'Read', input: {} }] },
+      { role: 'user' as const, content: [{ type: 'tool_result', tool_use_id: 'same', content: 'a' }] },
+      { role: 'assistant' as const, content: [{ type: 'tool_use', id: 'same', name: 'Write', input: {} }] },
+      { role: 'user' as const, content: [{ type: 'tool_result', tool_use_id: 'same', content: 'b' }] },
+      { role: 'assistant' as const, content: [{ type: 'tool_use', id: 'future', name: 'Search', input: {} }] },
+    ];
+    annotateToolNames(messages);
+    expect(messages[0].content).toMatchObject([{ _name: 'Search' }]);
+    expect(messages[2].content).toMatchObject([{ _name: 'Read' }]);
+    expect(messages[4].content).toMatchObject([{ _name: 'Write' }]);
+  });
   it('resolves tool_result names from prior tool_use ids', () => {
     const messages = [
       { role: 'assistant' as const, content: [{ type: 'tool_use', id: 'call_1', name: 'Read', input: {} }] },

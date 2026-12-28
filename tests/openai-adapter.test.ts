@@ -12,6 +12,21 @@ afterEach(() => {
   vi.resetModules();
 });
 
+it('uses the preceding OpenAI tool name for reused ids and retains out-of-order results', async () => {
+  const { translateOpenAiRequest } = await import('../src/openai-adapter.js');
+  const { messages } = translateOpenAiRequest({ model: 'm', messages: [
+    { role: 'tool', tool_call_id: 'future', content: 'out of order' },
+    { role: 'assistant', tool_calls: [{ id: 'same', type: 'function', function: { name: 'read', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'same', content: 'a' },
+    { role: 'assistant', tool_calls: [{ id: 'same', type: 'function', function: { name: 'write', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'same', content: 'b' },
+    { role: 'assistant', tool_calls: [{ id: 'future', type: 'function', function: { name: 'search', arguments: '{}' } }] },
+  ] });
+  expect(messages[0].content).toMatchObject([{ toolName: 'search' }]);
+  expect(messages[2].content).toMatchObject([{ toolName: 'read' }]);
+  expect(messages[4].content).toMatchObject([{ toolName: 'write' }]);
+});
+
 // Regression: translateOpenAiRequest's 'assistant' case only extracted text when msg.content was
 // a string. Cursor sends assistant history turns with content as an array of parts
 // ([{type:'text', text:'...'}]), same as it does for user messages (which this function already

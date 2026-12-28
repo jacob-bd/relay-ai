@@ -201,20 +201,19 @@ function toolResultOutput(content: unknown): ToolResultPart['output'] {
 // ── tool_result name resolution (tool messages need the tool name) ────────────
 export function annotateToolNames(messages: AnthropicMsg[]): void {
   const nameById = new Map<string, string>();
+  const unmatched: AnthropicBlock[] = [];
   for (const msg of messages) {
     if (!Array.isArray(msg.content)) continue;
     for (const b of msg.content) {
       if (b.type === 'tool_use' && b.id && b.name) nameById.set(splitToolUseId(b.id).rawId, b.name);
-    }
-  }
-  for (const msg of messages) {
-    if (!Array.isArray(msg.content)) continue;
-    for (const b of msg.content) {
       if (b.type === 'tool_result' && b.tool_use_id) {
         b._name = nameById.get(splitToolUseId(b.tool_use_id).rawId);
+        if (!b._name) unmatched.push(b);
       }
     }
   }
+  // Only out-of-order results can take a name from a later turn.
+  for (const b of unmatched) b._name = nameById.get(splitToolUseId(b.tool_use_id!).rawId);
 }
 
 function thinkingToSdkPart(
