@@ -192,7 +192,10 @@ export function extractSseDataPayload(line: string): string | null {
   return null;
 }
 
-export function splitToolUseId(id: string): { rawId: string; thoughtSignature?: string } {
+export function splitToolUseId(
+  id: string,
+  registry: Pick<ReadonlyMap<string, string>, 'get'> | null = toolSignatureRegistry,
+): { rawId: string; thoughtSignature?: string } {
   if (typeof id !== 'string') return { rawId: '' };
   let sep = id.lastIndexOf(TOOL_USE_SIG_SEP);
   if (sep !== -1) {
@@ -211,7 +214,7 @@ export function splitToolUseId(id: string): { rawId: string; thoughtSignature?: 
     };
   }
 
-  return { rawId: id, thoughtSignature: toolSignatureRegistry.get(id) };
+  return { rawId: id, thoughtSignature: registry?.get(id) };
 }
 
 export function encodeToolUseId(rawId: string, thoughtSignature?: string, inline = true): string {

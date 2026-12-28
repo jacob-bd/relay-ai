@@ -399,9 +399,10 @@ identical retry after a post-commit failure. It is duplicate suppression, not tu
 Requests are Responses API shaped. `PoolContinuationStore` keeps the resolved history Relay owns for
 `previous_response_id`: 1 hour TTL, at most 2000 entries, 2000 items and 4 MB per snapshot, 128 MB total,
 least recently used evicted first. A `previous_response_id` without owned history is refused with
-`unsupported-continuation`, rather than rebuilt from whatever the client sent. Call ids keep their route
-of origin, so a switch strips foreign signatures and reasoning. `CodexRetryGuard` keys a request by the
-client turn id plus a hash of the translated body: an identical in-flight retry is `busy`, an identical
+`unsupported-continuation`. Each signed tool call keeps its own route and signature in the snapshot,
+including when later turns reuse its ID. A switch strips foreign signatures and reasoning.
+`CodexRetryGuard` keys a request by the client turn ID and a hash that includes this private history.
+An identical in-flight retry is `busy`, an identical
 success is replayed from memory, and an identical post-commit failure stays blocked for its TTL.
 `PoolSessionRoutes` pins the conversation to the answering member. Remote compaction is requested with a
 `compaction_trigger` input item; the member is given no tools and a summary instruction, its text is held

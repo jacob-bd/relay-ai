@@ -34,13 +34,10 @@ export interface ContinuationLimits {
 
 type Item = Record<string, unknown>;
 
-const CALL_ID_TYPES = new Set([
-  'function_call', 'function_call_output', 'custom_tool_call', 'custom_tool_call_output',
-  'tool_search_call', 'tool_search_output',
-]);
+const CALL_TYPES = new Set(['function_call', 'custom_tool_call', 'tool_search_call']);
 
-/** Raw call id -> route key that produced it. */
-export type CallOrigins = Record<string, string>;
+/** Keyed by position in the unfiltered transcript. Providers can reuse a raw id on every turn. */
+export type CallOrigins = Record<number, { route: string; id: string; signature: string }>;
 
 export function poolHistoryOrigins(body: object): CallOrigins | undefined {
   return bodyOrigins.get(body);
@@ -111,24 +108,32 @@ export class PoolContinuationStore {
     request: Record<string, unknown>,
     output: Item[],
     source: PoolRouteIdentity,
-    origins?: CallOrigins,
+    outputSignatures?: ReadonlyMap<string, string>,
   ): void {
     if (!responseId) throw new Error('response-id-required');
     if (!scope) throw new Error('real-session-and-branch-required');
     const storedInput = items(request.input);
     const storedOutput = structuredClone(output);
-    const inherited = origins ?? bodyOrigins.get(request);
-    const owners = withOutputOrigins(inherited ? { ...inherited } : withInputOrigins({}, storedInput, source), storedOutput, source);
     if (storedInput.length + storedOutput.length > this.limits.maxItems) {
       throw new Error('continuation-history-too-large');
     }
+    // Only Relay's own outputs establish trust. Store plain data so the snapshot
+    // byte limits also cover signatures, without including them in a response.
+    const route = poolRouteKey(source);
+    const origins: CallOrigins = { ...bodyOrigins.get(request) };
+    storedOutput.forEach((item, index) => {
+      const id = item.call_id;
+      if (!CALL_TYPES.has(String(item.type)) || typeof id !== 'string') return;
+      const signature = outputSignatures ? outputSignatures.get(id) : splitToolUseId(id, null).thoughtSignature;
+      if (signature) origins[storedInput.length + index] = { route, id, signature };
+    });
     const state: State = {
       scope,
       input: storedInput,
       output: storedOutput,
       ...(typeof request.instructions === 'string' ? { instructions: request.instructions } : {}),
-      source: poolRouteKey(source),
-      origins: owners,
+      source: route,
+      origins,
       expires: this.now() + this.limits.ttlMs,
       bytes: 0,
     };
@@ -149,7 +154,7 @@ export class PoolContinuationStore {
     }
   }
 
-  resolve(scope: string, request: Record<string, unknown>): { body: Record<string, unknown>; source?: string; origins?: CallOrigins } {
+  resolve(scope: string, request: Record<string, unknown>): { body: Record<string, unknown>; source?: string } {
     const body = structuredClone(request);
     const previous = body.previous_response_id;
     if (previous === undefined || previous === null) return { body };
@@ -165,9 +170,8 @@ export class PoolContinuationStore {
     body.input = [...structuredClone(state.input), ...structuredClone(state.output), ...items(body.input)];
     body.instructions ??= state.instructions;
     delete body.previous_response_id;
-    const origins = { ...state.origins };
-    bodyOrigins.set(body, origins);
-    return { body, source: state.source, origins };
+    bodyOrigins.set(body, structuredClone(state.origins));
+    return { body, source: state.source };
   }
 
   private prune(): void {
@@ -176,44 +180,6 @@ export class PoolContinuationStore {
       if (state.expires <= now) this.states.delete(key);
     }
   }
-}
-
-/** Seed provenance for history supplied before Relay owned a response id. */
-function withInputOrigins(origins: CallOrigins, input: Item[], source: PoolRouteIdentity): CallOrigins {
-  const next = { ...origins };
-  for (const item of input) {
-    if (CALL_ID_TYPES.has(String(item.type)) && typeof item.call_id === 'string') {
-      const rawId = splitToolUseId(item.call_id).rawId;
-      if (!next[rawId]) next[rawId] = poolRouteKey(source);
-    }
-  }
-  return next;
-}
-
-function withOutputOrigins(origins: CallOrigins, output: Item[], source: PoolRouteIdentity): CallOrigins {
-  const next = { ...origins };
-  for (const item of output) {
-    if (CALL_ID_TYPES.has(String(item.type)) && typeof item.call_id === 'string') {
-      next[splitToolUseId(item.call_id).rawId] = poolRouteKey(source);
-    }
-  }
-  return next;
-}
-
-function stripRouteParts(
-  part: Record<string, unknown>,
-  target: string,
-  source: string | undefined,
-  origins: CallOrigins,
-): Record<string, unknown> {
-  if (part.type !== 'tool-call' && part.type !== 'tool-result') return part;
-  const rawId = typeof part.toolCallId === 'string' ? splitToolUseId(part.toolCallId).rawId : undefined;
-  const owner = rawId ? origins[rawId] : undefined;
-  // Unknown provenance keeps the old turn-level fallback.
-  const foreign = owner !== undefined ? owner !== target : source !== target;
-  if (!foreign) return { ...part, ...(rawId ? { toolCallId: rawId } : {}) };
-  const { providerOptions: _options, toolCallId: _id, ...rest } = part;
-  return { ...rest, ...(rawId ? { toolCallId: rawId } : {}) };
 }
 
 function isOpaqueCompaction(item: Item): boolean {
@@ -242,6 +208,19 @@ export function preparePoolHistory(
 ): CodexSdkCallParams {
   const fresh = structuredClone(body);
   const rawInput = items(fresh.input);
+  const targetKey = poolRouteKey(target);
+  const owners = origins ?? bodyOrigins.get(body);
+  // Bind before removing compaction, developer and additional_tools items.
+  // A missing entry in a Relay-owned transcript always means unsigned.
+  const itemSignatures = owners || source !== targetKey ? new Map<object, string>() : undefined;
+  if (owners && itemSignatures && npm === '@ai-sdk/google') {
+    for (const [index, entry] of Object.entries(owners)) {
+      const item = rawInput[Number(index)];
+      if (item && CALL_TYPES.has(String(item.type)) && item.call_id === entry.id && entry.route === targetKey) {
+        itemSignatures.set(item, entry.signature);
+      }
+    }
+  }
   const hadOpaque = rawInput.some(item =>
     isOpaqueCompaction(item) || (item.type === 'reasoning' && typeof item.encrypted_content === 'string'));
   const input = rawInput
@@ -256,14 +235,12 @@ export function preparePoolHistory(
     throw new Error('unsupported-continuation: opaque provider state requires original route');
   }
   fresh.input = input;
-  const params = translateResponsesRequest(fresh as unknown as ResponsesRequest, npm, metadata, options);
-  const targetKey = poolRouteKey(target);
-  const owners = origins ?? bodyOrigins.get(body) ?? {};
+  const params = translateResponsesRequest(fresh as unknown as ResponsesRequest, npm, metadata,
+    { ...options, itemSignatures });
+  if (source === targetKey) return params;
   params.messages = params.messages.map(message => ({ ...message,
     content: Array.isArray(message.content)
-      ? message.content
-        .filter(part => !(source !== targetKey && part.type === 'reasoning'))
-        .map(part => stripRouteParts(part as unknown as Record<string, unknown>, targetKey, source, owners) as typeof part)
+      ? message.content.filter(part => part.type !== 'reasoning')
       : message.content,
   })) as typeof params.messages;
   return params;

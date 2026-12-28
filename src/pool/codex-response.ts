@@ -7,7 +7,13 @@ export async function writeCodexPoolResponse(
   stream: AsyncIterable<PoolEvent>,
   modelId: string,
   write: (chunk: string) => void,
-  options: { toolContext?: CodexToolContext; getToolContext?: () => CodexToolContext | undefined; maxResponseBytes?: number; nonstream?: boolean; beforeComplete?: (response: Record<string, unknown>) => void } = {},
+  options: {
+    toolContext?: CodexToolContext;
+    getToolContext?: () => CodexToolContext | undefined;
+    maxResponseBytes?: number;
+    nonstream?: boolean;
+    beforeComplete?: (response: Record<string, unknown>, signatures: ReadonlyMap<string, string>) => void;
+  } = {},
 ): Promise<Record<string, unknown>> {
   let completed: Record<string, unknown> | undefined;
   let bytes = 0;
@@ -15,6 +21,7 @@ export async function writeCodexPoolResponse(
   let ready = false;
   let finalizing = false;
   const terminalChunks: string[] = [];
+  const outputSignatures = new Map<string, string>();
   let terminalBytes = 0;
   const preamble: string[] = [];
   const contextualStream = (async function* () {
@@ -48,7 +55,7 @@ export async function writeCodexPoolResponse(
         || event.type === 'response.completed' || event.type === 'response.incomplete') finalizing = true;
       if (event.type === 'response.completed' || event.type === 'response.incomplete') {
         if (!event.response) throw new Error('Pool response missing terminal result');
-        options.beforeComplete?.(event.response);
+        options.beforeComplete?.(event.response, outputSignatures);
         completed = event.response;
       }
       if (event.type === 'response.failed') throw new Error('Pool response failed');
@@ -62,7 +69,7 @@ export async function writeCodexPoolResponse(
       terminalChunks.push(chunk);
     } else if (ready) write(chunk);
     else preamble.push(chunk);
-  }, undefined, undefined, { toolContext: context });
+  }, undefined, undefined, { toolContext: context, outputSignatures });
   if (!completed) throw new Error('Pool response missing terminal result');
   for (const chunk of terminalChunks) write(chunk);
   return completed;

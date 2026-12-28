@@ -249,6 +249,8 @@ export interface CodexSdkCallParams {
 
 export interface TranslateToolOptions {
   maxTools?: number;
+  /** For Relay-owned history, signatures belong to specific input items, not raw IDs. */
+  itemSignatures?: ReadonlyMap<object, string>;
   /** Request-scoped transport headers (for example OpenCode Go conversation identity). */
   requestHeaders?: Record<string, string>;
   /** Route's SDK package — selects provider-specific tool schema fixups. */
@@ -520,6 +522,7 @@ export function translateResponsesInput(
   instructions: string | undefined,
   npm: string,
   toolContext: CodexToolContext = createCodexToolContext(),
+  itemSignatures?: ReadonlyMap<object, string>,
 ): { instructions?: string; messages: ModelMessage[]; deferredTools: ResponsesTool[] } {
   if (typeof input === 'string') {
     return {
@@ -530,6 +533,11 @@ export function translateResponsesInput(
   }
 
   const { system, remaining } = extractDeveloperAndInstructions(input, instructions);
+  const callIdentity = (item: { call_id: string }) => {
+    const id = splitToolUseId(item.call_id, itemSignatures ? null : undefined);
+    if (itemSignatures) id.thoughtSignature = itemSignatures.get(item);
+    return id;
+  };
   // IDs may repeat on later turns. Prefer the most recent preceding call,
   // keeping the old whole-history lookup only for out-of-order results.
   const toolNames = new Map<string, string>();
@@ -565,7 +573,7 @@ export function translateResponsesInput(
       continue;
     }
     if (item.type === 'function_call') {
-      const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      const { rawId, thoughtSignature } = callIdentity(item);
       const toolName = item.namespace ? flatNamespaceName(item.namespace, item.name) : item.name;
       toolNames.set(rawId, toolName);
       const parts: Record<string, unknown>[] = [];
@@ -598,7 +606,7 @@ export function translateResponsesInput(
       const toolName = resultName(rawId);
       closeCall(rawId, pushToolResult(messages, rawId, toolName, item.output));
     } else if (item.type === 'tool_search_call') {
-      const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      const { rawId, thoughtSignature } = callIdentity(item);
       toolNames.set(rawId, TOOL_SEARCH_NAME);
       const parts: Record<string, unknown>[] = [];
       if (pendingReasoning.trim()) {
@@ -633,7 +641,7 @@ export function translateResponsesInput(
       } as ModelMessage);
       closeCall(rawId);
     } else if (item.type === 'custom_tool_call') {
-      const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      const { rawId, thoughtSignature } = callIdentity(item);
       toolNames.set(rawId, item.name);
       const parts: Record<string, unknown>[] = [];
       if (pendingReasoning.trim()) {
@@ -782,7 +790,9 @@ export function translateResponsesRequest(
   // the eventual response split resolve consistently against the same context.
   ingestToolDefs(effectiveTools, toolContext);
 
-  const { instructions: system, messages, deferredTools } = translateResponsesInput(effectiveInput, body.instructions, npm, toolContext);
+  const { instructions: system, messages, deferredTools } = translateResponsesInput(
+    effectiveInput, body.instructions, npm, toolContext, options.itemSignatures,
+  );
   const effort = body.reasoning?.effort;
   const providerOptions = deepMergeProviderOptions(
     thinkingProviderOptions(npm),
@@ -1078,6 +1088,8 @@ function trackRepetition(current: string, prev: RepeatTracker): RepeatTracker {
 }
 
 export interface WriteResponsesStreamOptions {
+  /** The pool owns its own continuation history. Never publish these signatures to other sessions. */
+  outputSignatures?: Map<string, string>;
   /** Client cancellation is not a provider timeout. */
   clientSignal?: AbortSignal;
   /** Called when the stream is force-stopped (repetition loop) BEFORE breaking out of
@@ -1584,7 +1596,9 @@ export async function writeResponsesStream(
   // Never commit a tool batch from an incomplete generation: partial custom
   // arguments otherwise parse as {} and become executable empty commands.
   for (const tool of commitTools ? toolStates : []) {
-    const id = encodeToolUseId(tool.callId, tool.signature, false);
+    const id = tool.callId;
+    if (!options?.outputSignatures) encodeToolUseId(id, tool.signature, false);
+    else if (tool.signature) options.outputSignatures.set(id, tool.signature);
     const fcItem = buildToolItem(tool.kind, tool.name, id, tool.itemId, tool.args);
     const index = { item_id: tool.itemId, output_index: publishTool(tool) };
     if (tool.kind.kind === 'custom') {

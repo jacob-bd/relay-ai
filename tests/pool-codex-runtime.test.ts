@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CodexPoolRuntime, FREE_POOL_MODEL_ID, type CodexPoolRoute } from '../src/pool/codex-runtime.js';
+import { preparePoolHistory } from '../src/pool/continuation.js';
+import { encodeToolUseId, splitToolUseId } from '../src/proxy-shared.js';
 const member = { providerId: 'account', modelId: 'm' };
 function route(): CodexPoolRoute {
   return {
@@ -17,6 +19,89 @@ function route(): CodexPoolRoute {
 }
 const headers = (thread = 'thread', turn = 'turn') => ({ 'x-codex-turn-metadata': JSON.stringify({ session_id: 'session', thread_id: thread, turn_id: turn }) });
 const signal = () => new AbortController().signal;
+function toolRoute(id: string, signature?: string): CodexPoolRoute {
+  const selected = route();
+  selected.open = async () => (async function* () {
+    yield { type: 'tool-input-start', id, toolName: 'read',
+      ...(signature ? { providerMetadata: { google: { thoughtSignature: signature } } } : {}) };
+    yield { type: 'tool-call', toolCallId: id, toolName: 'read', input: {} };
+    yield { type: 'finish', finishReason: 'tool-calls' };
+  })();
+  return selected;
+}
+
+function replaySignatures(body: Record<string, unknown>, source?: string) {
+  const { messages } = preparePoolHistory(body, source, route().identity, '@ai-sdk/google');
+  return messages.flatMap(m => m.role === 'assistant' && Array.isArray(m.content)
+    ? m.content.flatMap(part => part.type === 'tool-call' ? [part.providerOptions?.google?.thoughtSignature] : []) : []);
+}
+
+describe('Codex pool tool signatures', () => {
+  const start = { model: FREE_POOL_MODEL_ID, input: 'same request' };
+  const result = (id: string, previous: unknown) => ({ model: FREE_POOL_MODEL_ID, previous_response_id: previous,
+    input: [{ type: 'function_call_output', call_id: id, output: 'ok' }] });
+  it.each([true, false])('isolates repeated ids across conversations and individual calls, stream=%s', async stream => {
+    const id = 'fc_scoped_' + stream;
+    const signatures = ['private-A', 'private-B', 'private-C'];
+    const captured: unknown[][] = [];
+    const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, async (body, source) => {
+      expect(JSON.stringify(body)).not.toContain('private-');
+      captured.push(replaySignatures(body, source));
+      return [toolRoute(id, signatures.shift())];
+    });
+    const chunks: string[] = [];
+    const send = (thread: string, turn: string, body: Record<string, unknown>) =>
+      runtime.respond(headers(thread, turn), { ...body, stream }, signal(), chunk => chunks.push(chunk));
+    const a = await send('a', 'one', start);
+    await send('b', 'one', start);
+    const c = await send('a', 'two', result(id, a.id));
+    await send('a', 'three', result(id, c.id));
+    expect(a.output).toMatchObject([{ type: 'function_call', call_id: id }]);
+    expect(JSON.stringify([a, c, chunks])).not.toContain('private-');
+    expect(captured).toEqual([[], [], ['private-A'], ['private-A', 'private-C']]);
+    expect(splitToolUseId(id).thoughtSignature).toBeUndefined();
+  });
+
+  it('does not import a different proxy signature into unsigned calls', async () => {
+    const id = encodeToolUseId('fc_unsigned', 'unrelated', false);
+    const captured: unknown[][] = [];
+    const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, async (body, source) => {
+      captured.push(replaySignatures(body, source));
+      return [toolRoute(id)];
+    });
+    const first = await runtime.respond(headers(), start, signal(), () => {});
+    await runtime.respond(headers('thread', 'two'), result(id, first.id), signal(), () => {});
+    expect(captured).toEqual([[], [undefined]]);
+  });
+
+  it('distinguishes hidden history on a retry with identical visible items', async () => {
+    const id = 'fc_two_branches';
+    const captured: unknown[][] = [];
+    const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] }, async (body, source) => {
+      captured.push(replaySignatures(body, source));
+      return [toolRoute(id, 'sig-' + captured.length)];
+    });
+    const send = (turn: string, body: Record<string, unknown>) => runtime.respond(headers('a', turn), body, signal(), () => {});
+    const a = await send('one', start);
+    const b = await send('two', start);
+    expect(a.output).toEqual(b.output);
+    const first = await send('retry', result(id, a.id));
+    expect(await send('retry', result(id, a.id))).toEqual(first);
+    const second = await send('retry', result(id, b.id));
+    expect(second.id).not.toBe(first.id);
+    expect(captured).toEqual([[], [], ['sig-1'], ['sig-2']]);
+  });
+
+  it('charges hidden signatures to the snapshot limit before exposing the tool', async () => {
+    const runtime = new CodexPoolRuntime({ members: [member], effort: 'auto', receipts: [] },
+      async () => [toolRoute('fc_budget', 's'.repeat(4096))]);
+    const chunks: string[] = [];
+    await expect(runtime.respond(headers(), { ...start, stream: true, instructions: 'i'.repeat(4 * 1024 * 1024 - 2048) },
+      signal(), chunk => chunks.push(chunk))).rejects.toThrow('continuation-history-too-large');
+    expect(chunks.join('')).not.toContain('response.output_item.done');
+  });
+});
+
 describe('Codex pool runtime continuity', () => {
   it('reconstructs HTTP delta history before route preparation and refuses cross-branch references', async () => {
     const bodies: Record<string, unknown>[] = [];
