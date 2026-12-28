@@ -44,24 +44,35 @@ export function getSessionLockPath(): string {
 
 type SessionLockState =
   | { status: 'missing' }
-  | { status: 'unreadable' }
+  | { status: 'corrupt' }
+  | { status: 'blocked' }
   | { status: 'valid'; lock: ClaudeSessionLock };
 
+const sessionIdPattern = /^[a-z0-9-]+$/i;
+
 function inspectSessionLock(): SessionLockState {
-  const path = getSessionLockPath();
-  if (!existsSync(path)) return { status: 'missing' };
+  let text: string;
+  try { text = readFileSync(getSessionLockPath(), 'utf8'); }
+  catch (error) {
+    return { status: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'blocked' };
+  }
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as ClaudeSessionLock;
+    const parsed = JSON.parse(text) as ClaudeSessionLock;
     if (
       typeof parsed.pid === 'number'
       && typeof parsed.startedAt === 'string'
       && typeof parsed.uuid === 'string'
       && typeof parsed.proxyPort === 'number'
     ) {
+      const mode = parsed.previousDeploymentMode;
+      if (mode != null && mode !== '1p' && mode !== '3p') return { status: 'blocked' };
+      if (!sessionIdPattern.test(parsed.uuid)) {
+        return { status: isProcessAlive(parsed.pid) ? 'blocked' : 'corrupt' };
+      }
       return { status: 'valid', lock: parsed };
     }
   } catch { /* ignore */ }
-  return { status: 'unreadable' };
+  return { status: 'corrupt' };
 }
 
 export function readSessionLock(): ClaudeSessionLock | null {
@@ -110,9 +121,16 @@ export function startSession(proxyPort: number, startedAt: string): ClaudeSessio
   };
   writeSessionLock(lock);
   try {
+    // A previous owner may have restored its mode between the snapshot and
+    // our exclusive link. Revalidate before any edit, including the backup.
+    applyDeploymentMode3p(previous);
+  } catch (error) {
+    if (readSessionLock()?.uuid === uuid) removeSessionLock();
+    throw error;
+  }
+  try {
     backupMetaJson();
     writeRelayAiConfig(proxyPort, uuid);
-    applyDeploymentMode3p();
     return lock;
   } catch (error) {
     cleanupSession(uuid);
@@ -125,8 +143,8 @@ export function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -148,7 +166,14 @@ export function restoreMetaJson(uuid?: string): void {
   const backup = readMetaJson(backupPath);
   const current = readMetaJson();
   // A second recoverer can finish and start a new session during these reads.
-  if (readSessionLock()?.uuid !== uuid) throw new Error('Claude Desktop session changed.');
+  const state = inspectSessionLock();
+  if (state.status === 'blocked' || (state.status === 'valid' ? state.lock.uuid : undefined) !== uuid) {
+    throw new Error('Claude Desktop session changed.');
+  }
+  // A generated gateway cannot have existed in the pre-launch backup.
+  if (uuid && (backup?.appliedId === uuid || backup?.entries.some(entry => entry.id === uuid))) {
+    throw new Error('Claude Desktop session conflicts with an existing profile.');
+  }
   if (!uuid || !current) {
     // Legacy --restore can have only a backup after a missing or corrupt lock.
     if (backup) renameSync(backupPath, metaPath);
@@ -158,8 +183,11 @@ export function restoreMetaJson(uuid?: string): void {
   // Keep edits made by Desktop. If Relay was the only change, restore the
   // exact backup (or remove the profile list created on a first launch).
   if (current.appliedId === uuid || current.entries.some(entry => entry.id === uuid)) {
-    if (current.appliedId === uuid) current.appliedId = backup?.appliedId ?? '';
     current.entries = current.entries.filter(entry => entry.id !== uuid);
+    if (current.appliedId === uuid) {
+      const previous = backup?.appliedId ?? '';
+      current.appliedId = current.entries.some(entry => entry.id === previous) ? previous : '';
+    }
     if (backup && isDeepStrictEqual(current, backup)) {
       renameSync(backupPath, metaPath);
       return;
@@ -199,17 +227,15 @@ function safeCleanupStep(label: string, fn: () => void): boolean {
 }
 
 export function removeRelayAiConfig(uuid: string): void {
-  if (!/^[a-z0-9-]+$/i.test(uuid)) throw new Error('Invalid Claude Desktop session id.');
+  if (!sessionIdPattern.test(uuid)) throw new Error('Invalid Claude Desktop session id.');
   rmSync(join(getConfigLibraryPath(), `${uuid}.json`), { force: true });
 }
 
-// An unreadable lock can never belong to a live session: writeSessionLock
-// publishes a completed file atomically, so the real lock path is either a
-// complete, valid write or leftover corruption/garbage with no confirmable
-// owner. Treat it like a stale (dead-pid) lock — reclaimable, not live.
+// A successfully read but corrupt record can be reclaimed. An I/O error
+// must enter recovery too, where it blocks setup without touching the files.
 export function hasStaleSession(): boolean {
   const state = inspectSessionLock();
-  if (state.status === 'unreadable') return true;
+  if (state.status === 'corrupt' || state.status === 'blocked') return true;
   return state.status === 'valid' && !isProcessAlive(state.lock.pid);
 }
 
@@ -236,6 +262,9 @@ export type RecoverSessionResult = {
 
 export function recoverSession(): RecoverSessionResult {
   const state = inspectSessionLock();
+  if (state.status === 'blocked') {
+    return { recovered: false, blocked: true, message: 'Cannot safely read the claude-app session lock. Check it before retrying --restore.' };
+  }
   const lock = state.status === 'valid' ? state.lock : null;
   if (lockHeldByAnotherLiveProcess(lock)) {
     return {
@@ -246,13 +275,13 @@ export function recoverSession(): RecoverSessionResult {
     };
   }
   let recovered = lock ? restoreOwnedSession(lock) : safeCleanupStep('restore _meta.json', restoreMetaJson);
-  if (recovered && state.status === 'unreadable') {
-    recovered = inspectSessionLock().status === 'unreadable' && removeSessionLock();
+  if (recovered && state.status === 'corrupt') {
+    recovered = inspectSessionLock().status === 'corrupt' && removeSessionLock();
   }
   if (!recovered) {
     return { recovered: false, blocked: true, message: 'Could not restore Claude Desktop. Check the files and retry --restore.' };
   }
-  if (state.status === 'unreadable') {
+  if (state.status === 'corrupt') {
     return { recovered: true, message: 'Cleared a corrupt claude-app session lock and restored shared config.' };
   }
   return { recovered: true, message: 'Restored Claude Desktop relay-ai config.' };

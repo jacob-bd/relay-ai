@@ -8,8 +8,10 @@ import {
   getSessionLockPath,
   hasStaleSession,
   isConcurrentLiveSession,
+  isProcessAlive,
   readSessionLock,
   recoverSession,
+  startSession,
   writeSessionLock,
 } from '../src/claude-desktop/app-session.js';
 import { getClaudeDesktopConfigJsonPath, getConfigLibraryPath, getMetaJsonPath, writeRelayAiConfig } from '../src/claude-desktop/app-config.js';
@@ -122,6 +124,111 @@ describe('claude-app session ownership', () => {
     expect(readFileSync(`${getMetaJsonPath()}.bak`, 'utf8')).toBe(original);
     expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8')).appliedId).toBe(uuid);
     expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).deploymentMode).toBe('3p');
+  });
+
+  it.each([['3p', '1p'], ['1p', '3p'], [undefined, '3p']])('rejects a handoff from %s to %s before writing a profile', (observed, mode) => {
+    const path = getClaudeDesktopConfigJsonPath();
+    writeFileSync(path, JSON.stringify({ deploymentMode: mode }));
+    // An earlier launch restored the mode after the first read, before lock acquisition.
+    vi.mocked(readFileSync).mockReturnValueOnce(Buffer.from(JSON.stringify({ deploymentMode: observed })));
+    expect(() => startSession(11111, 'now')).toThrow(/changed/);
+    expect(renameSync).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(path, 'utf8')).deploymentMode).toBe(mode);
+    expect(readSessionLock()).toBeNull();
+    expect(readdirSync(getConfigLibraryPath())).toEqual([]);
+  });
+
+  it('releases only the new lock if settings become unreadable during handoff', () => {
+    const settings = '{"deploymentMode":"1p"}';
+    writeFileSync(getClaudeDesktopConfigJsonPath(), settings);
+    vi.mocked(readFileSync).mockReturnValueOnce(Buffer.from(settings))
+      .mockImplementationOnce(() => { throw new Error('inaccessible'); });
+    expect(() => startSession(11111, 'now')).toThrow(/Cannot read/);
+    expect(renameSync).not.toHaveBeenCalled();
+    expect(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).toBe(settings);
+    expect(readSessionLock()).toBeNull();
+  });
+
+  it('treats a PID with denied access as possibly live', () => {
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('denied'), { code: 'EPERM' });
+    });
+    try { expect(isProcessAlive(123)).toBe(true); }
+    finally { kill.mockRestore(); }
+  });
+
+  it('does not reclaim a malformed session id from a live owner', () => {
+    writeSessionLock({ pid: process.ppid, startedAt: 'now', uuid: 'old.id', proxyPort: 11111 });
+    expect(recoverSession()).toMatchObject({ blocked: true });
+    expect(existsSync(getSessionLockPath())).toBe(true);
+  });
+
+  it.each(['restore', 'cleanup'])('does not reactivate a profile deleted during a launch on %s', operation => {
+    const user = { id: 'one', name: 'User' };
+    const other = { id: 'two', name: 'Other' };
+    writeFileSync(getMetaJsonPath(), JSON.stringify({ appliedId: 'one', entries: [user, other] }));
+    const { uuid } = startSession(11111, 'now');
+    writeFileSync(getMetaJsonPath(), JSON.stringify({
+      appliedId: uuid, entries: [other, { id: uuid, name: 'Relay AI Gateway' }],
+    }));
+    if (operation === 'cleanup') cleanupSession(uuid);
+    else expect(recoverSession().recovered).toBe(true);
+    expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8'))).toEqual({ appliedId: '', entries: [other] });
+    expect(readSessionLock()).toBeNull();
+  });
+
+  it('never copies an invalid lock value into Desktop settings', () => {
+    const lock = { pid: 0, startedAt: 'then', uuid: 'old', proxyPort: 11111, previousDeploymentMode: 'unknown' };
+    writeFileSync(getSessionLockPath(), JSON.stringify(lock));
+    const original = '{"deploymentMode":"3p"}';
+    writeFileSync(getClaudeDesktopConfigJsonPath(), original);
+    expect(recoverSession()).toMatchObject({ recovered: false, blocked: true });
+    expect(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).toBe(original);
+    expect(existsSync(getSessionLockPath())).toBe(true);
+  });
+
+  it('does not delete a profile that predates a conflicting recovery record', () => {
+    const original = JSON.stringify({ appliedId: 'user', entries: [{ id: 'user', name: 'Home' }] });
+    const profile = join(getConfigLibraryPath(), 'user.json');
+    writeFileSync(profile, '{"preferences":true}');
+    writeFileSync(getMetaJsonPath(), original);
+    backupMetaJson();
+    writeSessionLock({ pid: 0, startedAt: 'then', uuid: 'user', proxyPort: 11111 });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try { expect(recoverSession()).toMatchObject({ blocked: true, recovered: false }); }
+    finally { log.mockRestore(); }
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(original);
+    expect(readFileSync(getMetaJsonPath() + '.bak', 'utf8')).toBe(original);
+    expect(readFileSync(profile, 'utf8')).toBe('{"preferences":true}');
+    expect(existsSync(getSessionLockPath())).toBe(true);
+  });
+
+  it('safely clears a corrupt session id without touching the referenced file', () => {
+    const lock = { pid: 0, startedAt: 'then', uuid: 'old.id', proxyPort: 11111 };
+    writeFileSync(getSessionLockPath(), JSON.stringify(lock));
+    const file = join(getConfigLibraryPath(), 'old.id.json');
+    writeFileSync(file, '{}');
+    expect(recoverSession().recovered).toBe(true);
+    expect(existsSync(getSessionLockPath())).toBe(false);
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it.each([false, true])('preserves a live lock on a read error (after corrupt read = %s)', async corruptFirst => {
+    const original = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const path = getSessionLockPath();
+    writeSessionLock({ pid: process.ppid, startedAt: 'live', uuid: 'active', proxyPort: 11111 });
+    writeFileSync(getMetaJsonPath(), '{"appliedId":"active","entries":[]}');
+    writeFileSync(getMetaJsonPath() + '.bak', '{"appliedId":"other","entries":[]}');
+    let count = 0;
+    vi.mocked(readFileSync).mockImplementation(((file: string, ...options: []) => {
+      if (file !== path) return original.readFileSync(file, ...options);
+      if (corruptFirst && count++ === 0) return '{';
+      throw Object.assign(new Error('cannot read'), { code: 'EACCES' });
+    }) as typeof readFileSync);
+    expect(recoverSession()).toMatchObject({ recovered: false, blocked: true });
+    expect(existsSync(path)).toBe(true);
+    expect(existsSync(getMetaJsonPath() + '.bak')).toBe(true);
+    expect(original.readFileSync(getMetaJsonPath(), 'utf8')).toContain('active');
   });
 
   it('never overwrites a lock published during launch', () => {

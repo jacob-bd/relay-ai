@@ -86,10 +86,13 @@ export function readDeploymentMode(): DeploymentMode | null {
  * (`null` = the key was absent, which the app treats as "not pinned" and allows
  * 3P). Returns `undefined` when nothing had to change.
  */
-export function applyDeploymentMode3p(): { previous: DeploymentMode | null } | undefined {
+export function applyDeploymentMode3p(expected?: DeploymentMode | null): { previous: DeploymentMode | null } | undefined {
   const path = getClaudeDesktopConfigJsonPath();
   const config = readJsonObject(path) ?? {};
   const previous = deploymentMode(config);
+  if (expected !== undefined && expected !== previous) {
+    throw new Error('Claude Desktop deployment mode changed during launch. Try again.');
+  }
   if (previous === '3p') return undefined;
   config['deploymentMode'] = '3p';
   writeJson(path, config);
