@@ -220,6 +220,7 @@ it.each(['no tools', 'failed'] as const)('an in-flight bulk pass cannot overrule
   expect(probe).toHaveBeenCalledOnce();
   expect.soft(loadPreferences().freePool?.receipts).toEqual([]);
   expect(loadRegistry().providers[0].modelTestResults?.[member.modelId]).toMatchObject(result);
+  expect(console.log).toHaveBeenCalledWith(expect.stringContaining('0 verified'));
 });
 
 it('does not record a canceled CLI Test or replace earlier evidence', async () => {
@@ -268,6 +269,7 @@ it.each(['probe', 'later', 'health'] as const)('bulk verification respects a new
   await runPoolCommand(['verify']);
   expect(probe).toHaveBeenCalledTimes(2);
   expect(loadPreferences().freePool?.receipts.map(r => r.member)).toEqual([second]);
+  expect(console.log).toHaveBeenCalledWith(expect.stringContaining('1 verified'));
 });
 
 it.each([true, false])('invalidates a Ready receipt on a no-tools Test during a check (added=%s)', async added => {

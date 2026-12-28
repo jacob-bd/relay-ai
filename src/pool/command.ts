@@ -89,15 +89,15 @@ type ReceiptChange = {
   receipt?: PoolCapabilityReceipt;
 };
 
-function saveVerificationChanges(initial: FreePoolPreferences, changes: ReceiptChange[]): void {
-  if (!changes.length) return;
+function saveVerificationChanges(initial: FreePoolPreferences, changes: ReceiptChange[]): number {
+  if (!changes.length) return 0;
   // A later probe or health write may have yielded to another editor. Read and save without awaiting.
   const current = loadPreferences().freePool;
-  if (!current) return;
+  if (!current) return 0;
   const latest = loadRegistry(undefined, { persist: false }).providers;
   const accepted = changes.filter(({ member, revision, sameTest }) =>
     memberUnchanged(member, initial, current) && sameTest(revision, latest));
-  if (!accepted.length) return;
+  if (!accepted.length) return 0;
   const receipts = current.receipts.filter(item => !accepted.some(({ member }) => sameMember(item.member, member)));
   for (const { receipt } of accepted) if (receipt) receipts.push(receipt);
   const checked = validPoolReceipts(receipts);
@@ -105,6 +105,7 @@ function saveVerificationChanges(initial: FreePoolPreferences, changes: ReceiptC
   if (checked.discarded > 0) {
     console.log(pc.yellow('Discarded ' + checked.discarded + ' invalid or duplicate receipt(s).'));
   }
+  return accepted.filter(change => change.receipt && checked.receipts.some(r => sameMember(r.member, change.member))).length;
 }
 
 async function removeMembers(current: FreePoolPreferences, members: FavoriteModel[], providers: LocalProvider[]): Promise<void> {
@@ -337,7 +338,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
       const initialView = poolView(providers, pool, disabledNow);
       const statusByKey = new Map(initialView.members.map(item => [item.providerId + '/' + item.modelId, item]));
       const rateLimitedProviders = new Set<string>();
-      let verifiedCount = 0;
+      let passed = 0;
       let disabledCount = 0;
       let unavailableCount = 0;
       let transientCount = 0;
@@ -419,9 +420,11 @@ export async function runPoolCommand(args: string[]): Promise<number> {
                 continue;
               }
               changes.push({ member, revision, sameTest, receipt: result.receipt });
+              console.log(pc.green('verified') + '  ' + member.providerId + ' / ' + member.modelId);
+            } else {
+              console.log(pc.yellow('skipped ') + '  ' + member.providerId + ' / ' + member.modelId + '  pool member changed');
             }
-            verifiedCount++;
-            console.log(pc.green('verified') + '  ' + member.providerId + ' / ' + member.modelId);
+            passed++;
           } else {
             const failure = result.poolFailure;
             const rateLimited = failure?.kind === 'rate-limit' || failure?.kind === 'quota';
@@ -458,9 +461,10 @@ export async function runPoolCommand(args: string[]): Promise<number> {
         process.off('SIGINT', onSignal);
         process.off('SIGTERM', onSignal);
       }
-      saveVerificationChanges(pool, changes);
+      const verifiedCount = saveVerificationChanges(pool, changes);
       if (controller.signal.aborted) return 1;
       const parts = [`${verifiedCount} verified`];
+      if (passed > verifiedCount) parts.push(`${passed - verifiedCount} superseded`);
       if (transientCount > 0) parts.push(`${transientCount} temporary/rate-limited`);
       if (disabledCount > 0) parts.push(`${disabledCount} disabled`);
       if (unavailableCount > 0) parts.push(`${unavailableCount} unavailable`);
