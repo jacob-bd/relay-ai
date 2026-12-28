@@ -381,7 +381,6 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     // and if the user hits Ctrl+C again during the prompt, it's already restored.
     cleanupSession(uuid);
     sessionActive = false;
-    if (cloudCodeBackend) cloudCodeBackend.handle.close();
 
     if (isClaudeAppRunning()) {
       const shouldClose = await p.confirm({ message: 'Claude Desktop is still running. Close it?' });
@@ -392,12 +391,18 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     return 0;
 
   } catch (err) {
-    if (proxyHandle) await proxyHandle.close();
     if (sessionActive && uuid) {
       cleanupSession(uuid);
     }
-    if (cloudCodeBackend) cloudCodeBackend.handle.close();
     p.log.error(String(err instanceof Error ? err.message : err));
     return 1;
+  } finally {
+    // Stop accepting requests before releasing the backend they depend on.
+    try {
+      await proxyHandle?.close();
+    } catch (error) {
+      p.log.warn(`Failed to close the Claude Desktop proxy: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    cloudCodeBackend?.handle.close();
   }
 }

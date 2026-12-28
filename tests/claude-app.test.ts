@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   providers: [] as LocalProvider[],
   preferences: { favoriteModels: [] } as UserPreferences,
   startServerOptions: null as any,
+  close: vi.fn(async () => {}),
 }));
 
 vi.mock('@clack/prompts', () => ({
@@ -66,12 +67,12 @@ vi.mock('../src/server/router.js', () => ({
       host: options.host,
       port: 17646,
       url: `http://${options.host}:17646`,
-      close: vi.fn(async () => undefined),
+      close: state.close,
     };
   }),
 }));
 
-import { recoverSession } from '../src/claude-desktop/app-session.js';
+import { cleanupSession, recoverSession, waitForShutdown } from '../src/claude-desktop/app-session.js';
 import { modelToServerModelInfo, runClaudeAppCommand } from '../src/claude-app.js';
 
 const helperModel: LocalProviderModel = {
@@ -228,6 +229,7 @@ describe('runClaudeAppCommand', () => {
     state.providers = [];
     state.preferences = { favoriteModels: [] };
     state.startServerOptions = null;
+    state.close.mockReset();
     Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
   });
 
@@ -269,6 +271,22 @@ describe('runClaudeAppCommand', () => {
 
     expect(code).toBe(1);
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('session lock is unreadable'));
+  });
+
+  it.each(['stop', 'failure', 'close error'])('restores the session and awaits its proxy on %s', async mode => {
+    state.providers = [appProvider('local', [appModel('m')])];
+    if (mode !== 'stop') vi.mocked(waitForShutdown).mockRejectedValueOnce(new Error('session failed'));
+    let closed = false;
+    state.close.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      closed = true;
+      if (mode === 'close error') throw new Error('close failed');
+    });
+    const code = await runClaudeAppCommand([], { launchProvider: 'local', launchModel: 'm' });
+    expect(code).toBe(mode === 'stop' ? 0 : 1);
+    expect(cleanupSession).toHaveBeenCalledExactlyOnceWith('test-session-uuid');
+    expect(state.close).toHaveBeenCalledOnce();
+    expect(closed).toBe(true);
   });
 
   it('preserves OAuth and model metadata for direct single-model launches', async () => {
