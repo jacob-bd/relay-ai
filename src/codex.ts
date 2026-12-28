@@ -9,11 +9,8 @@ import { loadPreferences, recordLaunchSelection } from './config.js';
 import { resolveApiKey, readFromCredentialStore } from './env.js';
 import { resolveOrCollectApiKey } from './key-setup.js';
 import { startCodexProxy } from './codex-proxy.js';
-import { FREE_POOL_MODEL_ID, FREE_POOL_PROVIDER_ID, CodexPoolRuntime } from './pool/codex-runtime.js';
-import { prepareCodexPoolRoutes } from './pool/codex-prepare.js';
+import { FREE_POOL_MODEL_ID, FREE_POOL_PROVIDER_ID } from './pool/codex-runtime.js';
 import { parseFreePool } from './pool/membership.js';
-import { codexPoolCatalogEntry, codexPoolCatalogModel } from './pool/catalog.js';
-import { PoolHealthStore } from './pool/health.js';
 import { additivePoolPreferences, createAdditivePoolRuntime } from './pool/additive.js';
 
 import type { CodexProxyHandle } from './codex-proxy.js';
@@ -488,18 +485,14 @@ export async function runCodexCommand(
     let poolProxy: CodexProxyHandle | null = null;
     try {
       const providers = await fetchProviderCatalog();
-      const health = new PoolHealthStore();
-      await warnDisabledPoolMembers(providers, pool, health);
-      const runtime = new CodexPoolRuntime(pool, (body, source, signal, sessionId, onSkip) => prepareCodexPoolRoutes({
-        pool, providers, receipts: pool.receipts, body, source, signal, sessionId, health, onSkip,
-      }));
-      poolProxy = await startCodexProxy([], { requireAuth: true, debug: trace, pool: runtime });
-      const entry = codexPoolCatalogEntry(pool, pool.receipts);
-      const poolCatalogModel = codexPoolCatalogModel(pool, pool.receipts);
-      if (!entry || !poolCatalogModel) {
+      const prepared = createAdditivePoolRuntime(pool, providers);
+      if (!prepared) {
         console.error(pc.red('No verified free pool member can be advertised yet. Run: relay-ai pool verify'));
         return 1;
       }
+      await warnDisabledPoolMembers(providers, pool);
+      poolProxy = await startCodexProxy([], { requireAuth: true, debug: trace, pool: prepared.runtime });
+      const entry = prepared.catalog;
       const poolModel: import('./types.js').LocalProviderModel = {
         id: FREE_POOL_MODEL_ID, name: entry.display_name, family: '', brand: '',
         modelFormat: 'openai', upstreamModelId: FREE_POOL_MODEL_ID,
@@ -510,7 +503,7 @@ export async function runCodexCommand(
         npm: '@ai-sdk/openai-compatible', upstreamModelId: FREE_POOL_MODEL_ID, apiKey: '',
       };
       const { profilePath, catalogPath } = await writeLaunchArtifacts(
-        poolRoute, poolModel, entry.display_name, poolProxy.port, false, [], poolCatalogModel,
+        poolRoute, poolModel, entry.display_name, poolProxy.port, false, [], entry,
       );
       writeSessionLock({
         pid: process.pid,

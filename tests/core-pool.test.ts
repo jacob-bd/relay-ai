@@ -104,6 +104,25 @@ function setup(urls: string[], options: Options = {}) {
 }
 
 describe('Relay Free Pool in Core: catalog', () => {
+  it.each(['retired member', 'previous endpoint'])('excludes the %s window from Core discovery', async stale => {
+    const a = await upstream('A');
+    const b = await upstream('B');
+    const receipts = setup([a.url, b.url], { windows: [1_048_576, 128000] });
+    const config = join(home, 'config.json');
+    const prefs = JSON.parse(readFileSync(config, 'utf8'));
+    if (stale === 'retired member') {
+      const registry = loadRegistry();
+      registry.providers[0].enabled = false;
+      writeFileSync(join(home, 'providers.json'), JSON.stringify(registry));
+    } else {
+      prefs.freePool.members.shift();
+      prefs.freePool.receipts[0] = { ...receipts[1], endpointRevision: 'a'.repeat(64), contextWindow: 1_048_576 };
+      writeFileSync(config, JSON.stringify(prefs));
+    }
+    expect(listRelayModels().find(item => item.routeId === RELAY_POOL_ROUTE_ID)?.contextWindow).toBe(115200);
+    expect(built).toEqual([]);
+    expect(a.hits.concat(b.hits)).toEqual([]);
+  });
   it('lists one "Relay Free Pool" entry, sorted like any other, with the largest member window minus the 10% reserve', async () => {
     const a = await upstream('A'); const b = await upstream('B');
     setup([a.url, b.url], { windows: [200000, 128000] });

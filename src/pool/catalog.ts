@@ -1,8 +1,11 @@
 
-import type { FreePoolPreferences, LocalProviderModel, PoolCapabilityReceipt } from '../types.js';
+import type { FreePoolPreferences, LocalProvider, LocalProviderModel, PoolCapabilityReceipt } from '../types.js';
+import { poolFreeStatus } from '../free-models.js';
+import { meetsContextFloor } from '../target-compatibility.js';
 import type { PoolTarget } from './eligibility.js';
 import { FREE_POOL_MODEL_ID } from './codex-runtime.js';
-import { receiptInForce } from './capabilities.js';
+import { currentPoolReceipt, poolEndpointRevision, receiptInForce } from './capabilities.js';
+import { poolRoutingProblem } from './verify.js';
 import { catalogEntryFromModel, type CodexCatalogModel } from '../codex/catalog.js';
 
 const ALIASES: Record<PoolTarget, string> = {
@@ -11,6 +14,29 @@ const ALIASES: Record<PoolTarget, string> = {
   antigravity: 'free-pool',
   core: 'relay-free-pool',
 };
+
+/** Match the launch catalog against each member's current endpoint. Health
+ * stays request-local and the runtime retains the complete saved pool. */
+export function currentCatalogReceipts(
+  pool: FreePoolPreferences, providers: readonly LocalProvider[], target: PoolTarget, now = Date.now(),
+): PoolCapabilityReceipt[] {
+  const receipts: PoolCapabilityReceipt[] = [];
+  for (const member of pool.members) {
+    const provider = providers.find(item => item.id === member.providerId);
+    const model = provider?.models.find(item => item.id === member.modelId);
+    if (!provider || !model?.npm || model.modelFormat === 'cloud-code') continue;
+    if (poolFreeStatus({ model, providerId: provider.id }) !== 'verified_free') continue;
+    if ((target === 'claude' || target === 'core') && poolRoutingProblem(provider, model)) continue;
+    if (target === 'antigravity' && (!Number.isSafeInteger(model.contextWindow) || !meetsContextFloor(target, model.contextWindow))) continue;
+    const revision = poolEndpointRevision({
+      providerId: provider.id, authRef: provider.authRef, npm: model.npm,
+      baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
+    });
+    const receipt = currentPoolReceipt(pool.receipts, member, revision, now);
+    if (receipt && (target !== 'claude' || receipt.tools)) receipts.push(receipt);
+  }
+  return receipts;
+}
 
 /** Same servability predicate the runtime uses, minus provider-specific checks. */
 function servable(receipt: PoolCapabilityReceipt | undefined, target: PoolTarget, now: number): receipt is PoolCapabilityReceipt {

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
 import { handleUiApiRequest } from '../src/ui/api.js';
+import * as config from '../src/config.js';
+import { memberEndpointRevision } from '../src/pool/disabled.js';
+import type { PoolCapabilityReceipt } from '../src/types.js';
 
 const state = vi.hoisted(() => ({
   catalog: [] as any[],
@@ -63,6 +66,30 @@ describe('GET /api/models appId filtering', () => {
     const result = await call('GET', '/api/models');
     expect(result.code).toBe(200);
     expect(result.body.providers[0]).toMatchObject({ id: 'kilo', freeAccess: true, hasKey: false });
+  });
+
+  it('shows the current pool window for explicit launches and hides a pool with no matching endpoint', async () => {
+    const provider = state.catalog[0];
+    const model = provider.models[1];
+    model.cost = { input: 0, output: 0 };
+    const member = { providerId: provider.id, modelId: model.id };
+    const receipt: PoolCapabilityReceipt = {
+      member, endpointRevision: memberEndpointRevision(state.catalog, member)!, verifiedAt: 1, expiresAt: 2,
+      targets: ['claude', 'codex', 'antigravity', 'core'], tools: true, maxOutputTokens: 4096, contextWindow: 256000,
+      contextSource: 'provider', reasoningAccounting: 'inside-output', effortLevels: [], billingSafe: true,
+    };
+    const old = { ...receipt, endpointRevision: 'a'.repeat(64), contextWindow: 1_048_576 };
+    const read = vi.spyOn(config, 'loadPreferences').mockReturnValue({
+      freePool: { enabled: false, members: [member], effort: 'auto', receipts: [old, receipt] },
+    });
+    try {
+      const launch = () => call('GET', '/api/models?appId=claude');
+      const first = (await launch()).body.providers[0];
+      expect.soft(first.id).toBe('relay-free-pool');
+      expect.soft(first.models[0].contextWindow).toBe(230400);
+      provider.headers = { account: 'replacement' };
+      expect((await launch()).body.providers[0].id).toBe(provider.id);
+    } finally { read.mockRestore(); }
   });
 
   it('counts usable models rather than the larger raw discovery cache', async () => {

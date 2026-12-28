@@ -1,7 +1,7 @@
 import { memberUnchanged, parseFreePool } from '../pool/membership.js';
 import { modelTestGuard } from '../registry/test-state.js';
 import { clearPoolActivity } from '../pool/activity.js';
-import { poolCatalogEntry } from '../pool/catalog.js';
+import { currentCatalogReceipts, poolCatalogEntry } from '../pool/catalog.js';
 import { handlePoolApi, verifyUiPoolMember, invalidateUiPoolMember, recordUiPoolTestFailure } from './pool-api.js';
 import { supportsAdditionalOAuthAccounts } from '../oauth/types.js';
 import { isSubscriptionOAuthAcknowledgement, subscriptionOAuthRiskLines } from '../oauth/risk-notice.js';
@@ -564,7 +564,7 @@ async function handleGetModels(
     const poolTarget = target ? POOL_TARGET_FOR_LAUNCH[target] : undefined;
     if (poolTarget) {
       const pool = parseFreePool(loadPreferences().freePool);
-      const entry = poolCatalogEntry(pool, pool.receipts, poolTarget);
+      const entry = poolCatalogEntry(pool, currentCatalogReceipts(pool, catalog, poolTarget), poolTarget);
       if (entry) (providers as any[]).unshift({ id: 'relay-free-pool', name: 'Relay Free Pool',
         favoriteName: 'Relay Free Pool', hasKey: true, authType: 'none', modelCount: 1,
         models: [{ id: 'relay-free-pool', name: 'Relay Free Pool', contextWindow: entry.context_window,

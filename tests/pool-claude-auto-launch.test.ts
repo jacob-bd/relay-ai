@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { prepareClaudeAutoPool } from '../src/pool/claude-launch.js';
+import { createAdditivePoolRuntime } from '../src/pool/additive.js';
 import { poolEndpointRevision } from '../src/pool/capabilities.js';
 import type { LocalProvider, PoolCapabilityReceipt } from '../src/types.js';
 
 const member = { providerId: 'account-2', modelId: 'm' };
 const model = {
-  id: 'm', name: 'Free Model', modelFormat: 'openai' as const,
+  id: 'm', name: 'Free Model', family: '', brand: '', modelFormat: 'openai' as const, apiBaseUrl: undefined,
   npm: '@ai-sdk/openai-compatible', upstreamModelId: 'm', contextWindow: 128000,
+  baseUrl: 'https://example.test', completionsUrl: 'https://example.test/v1/chat/completions',
   cost: { input: 0, output: 0 },
 };
 const provider: LocalProvider = {
   id: 'account-2', name: 'Account 2', models: [model], authType: 'api', apiKey: 'key',
-  baseUrl: 'https://example.test', completionsUrl: 'https://example.test/v1/chat/completions',
 };
 const revision = poolEndpointRevision({
   providerId: provider.id, authRef: provider.authRef, npm: model.npm,
@@ -29,6 +30,29 @@ function prefs(enabled: boolean, receipts: PoolCapabilityReceipt[] = [receipt]) 
 }
 
 describe('Claude auto pool gate', () => {
+  it.each(['claude', 'codex', 'codex-app'])('uses only current endpoint evidence for the %s picker', target => {
+    const current = { ...receipt, targets: ['claude', 'codex'] as PoolCapabilityReceipt['targets'], effortLevels: ['low'] };
+    const old = { ...current, endpointRevision: 'b'.repeat(64), contextWindow: 1_048_576, effortLevels: ['high'] };
+    const saved = prefs(true, [old, current]);
+    if (target === 'claude') {
+      expect(prepareClaudeAutoPool(saved, [provider])?.contextWindow).toBe(115200);
+    } else {
+      const launch = createAdditivePoolRuntime(saved.freePool, [provider], { appCatalog: target === 'codex-app' });
+      expect(launch?.catalog).toMatchObject({ context_window: 115200, max_context_window: 115200, default_reasoning_level: 'low' });
+      expect(createAdditivePoolRuntime(saved.freePool, [{ ...provider, headers: { account: 'changed' } }])).toBeUndefined();
+    }
+  });
+
+  it('ignores an unavailable member when computing the window and common effort levels', () => {
+    const current = { ...receipt, targets: ['claude', 'codex'] as PoolCapabilityReceipt['targets'], effortLevels: ['high'] };
+    const gone = { ...current, member: { ...member, providerId: 'removed' }, contextWindow: 1_048_576, effortLevels: [] };
+    const saved = prefs(true, [gone, current]);
+    saved.freePool.members.unshift(gone.member);
+    expect.soft(prepareClaudeAutoPool(saved, [provider])?.contextWindow).toBe(115200);
+    expect(createAdditivePoolRuntime(saved.freePool, [provider])?.catalog).toMatchObject({
+      context_window: 115200, default_reasoning_level: 'high',
+    });
+  });
   it('adds Relay Free Pool when enabled and a fresh receipt is servable', () => {
     const pool = prepareClaudeAutoPool(prefs(true), [provider]);
     expect(pool?.displayName).toBe('Relay Free Pool');

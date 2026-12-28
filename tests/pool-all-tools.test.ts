@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -157,5 +157,19 @@ describe('--pool across all supported tools', () => {
       ['-p', 'hi'],
     );
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the current window for a forced Gemini pool with an older verification on disk', async () => {
+    writePoolFixture(home);
+    const file = join(home, 'config.json');
+    const prefs = JSON.parse(readFileSync(file, 'utf8'));
+    const receipts = prefs.freePool.receipts;
+    receipts.unshift({ ...receipts[0], endpointRevision: 'a'.repeat(64), contextWindow: 1_048_576 });
+    writeFileSync(file, JSON.stringify(prefs));
+    vi.spyOn(geminiLaunch, 'findGeminiBinary').mockReturnValue('/mock/gemini');
+    vi.spyOn(geminiLaunch, 'launchGemini').mockResolvedValue(0);
+    const start = vi.spyOn(geminiProxy, 'startGeminiProxy').mockResolvedValue({ port: 43210, token: 'tok', close: vi.fn() });
+    expect(await runGeminiCommand(['-p', 'hi'], false, { pool: true })).toBe(0);
+    expect(start.mock.calls[0][0][0].contextWindow).toBe(115200);
   });
 });

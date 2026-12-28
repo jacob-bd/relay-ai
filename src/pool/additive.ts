@@ -1,6 +1,6 @@
 import type { FreePoolPreferences, LocalProvider, UserPreferences } from '../types.js';
 import type { CodexCatalogModel } from '../codex/catalog.js';
-import { codexPoolCatalogModel } from './catalog.js';
+import { codexPoolCatalogModel, currentCatalogReceipts } from './catalog.js';
 import { CodexPoolRuntime } from './codex-runtime.js';
 import { prepareCodexPoolRoutes } from './codex-prepare.js';
 import { PoolHealthStore } from './health.js';
@@ -29,7 +29,7 @@ export function createAdditivePoolRuntime(
   providers: readonly LocalProvider[],
   options: { appCatalog?: boolean; priority?: number } = {},
 ): { runtime: CodexPoolRuntime; catalog: CodexCatalogModel } | undefined {
-  const catalog = codexPoolCatalogModel(pool, pool.receipts, {
+  const catalog = codexPoolCatalogModel(pool, currentCatalogReceipts(pool, providers, 'codex'), {
     appCatalog: options.appCatalog,
     priority: options.priority ?? 1,
   });

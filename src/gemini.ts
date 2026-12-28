@@ -92,8 +92,9 @@ export async function runGeminiCommand(
       return 1;
     }
     const state = loadPoolState(undefined, undefined, true);
-    const members = state ? servableMembers(state, Date.now(), false) : [];
-    const entry = poolCatalogEntry(pool, pool.receipts, 'core');
+    const now = Date.now();
+    const members = state ? servableMembers(state, now, false) : [];
+    const entry = state && poolCatalogEntry(state.pool, members.map(item => item.receipt), 'core', now);
     if (!state || members.length === 0 || !entry) {
       console.error(pc.red('No verified free pool members. Run: relay-ai pool verify'));
       return 1;

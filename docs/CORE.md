@@ -188,7 +188,7 @@ The model tries the pool's members in the order set in `relay-ai ui` or `relay-a
 - **Reasoning.** `reasoning` is accepted only for a level every member verified (see `capabilities.reasoningLevels` on the entry); anything else throws `UNSUPPORTED_REASONING_LEVEL`. With no `reasoning` option each member runs on its own default. Reasoning keys in per-call `providerOptions` are removed, because a member never runs a level it was not tested on.
 - **Tools.** At most 128 tools are sent to a member; Relay never executes them.
 - **Provider state.** Signatures and item ids from one member are never sent to another. Parts that carry provider state are tagged with the member that produced them (a `relay-pool` entry in `providerMetadata`), so keep `providerMetadata` as returned when you store history.
-- **Context window.** The entry's `contextWindow` is the smallest member window minus a 10% reserve. A member too small for the request is passed over for that call without counting as a failure.
+- **Context window.** Relay advertises the largest window verified for a current, eligible endpoint, with 10% reserved (at least 4,096 tokens). A member too small for the request is passed over for that call without counting as a failure.
 - **Errors.** When no member can serve a call the error message starts with `No eligible free pool members` (`UNSUPPORTED_MODEL`, retryable). `createRelayModel` throws `UNSUPPORTED_MODEL` if the pool is not enabled or no member has a usable saved Test result.
 
 ### Registry and credentials are never cached across calls

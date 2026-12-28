@@ -150,7 +150,7 @@ export function relayPoolDescriptor(now = Date.now(), registryPath?: string): Re
   const state = loadPoolState(registryPath);
   if (!state) return undefined;
   const members = servableMembers(state, now, false);
-  const entry = members.length ? poolCatalogEntry(state.pool, state.pool.receipts, 'core', now) : undefined;
+  const entry = poolCatalogEntry(state.pool, members.map(item => item.receipt), 'core', now);
   if (!entry) return undefined;
   const levels = commonEffortLevels(members);
   return {

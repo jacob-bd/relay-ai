@@ -7,42 +7,18 @@
 // request can actually route to. With no servable member this returns undefined
 // and the launch is the ordinary one.
 
-import type { FreePoolPreferences, LocalProvider, PoolCapabilityReceipt, UserPreferences } from '../types.js';
-import { poolFreeStatus } from '../free-models.js';
-import { poolEndpointRevision, currentPoolReceipt } from './capabilities.js';
-import { poolCatalogEntry } from './catalog.js';
+import type { FreePoolPreferences, LocalProvider, UserPreferences } from '../types.js';
+import { currentCatalogReceipts, poolCatalogEntry } from './catalog.js';
 import { prepareClaudePoolRoutes } from './claude-prepare.js';
 import { ClaudePoolRuntime } from './claude-runtime.js';
 import { PoolHealthStore } from './health.js';
 import { parseFreePool } from './membership.js';
-import { poolRoutingProblem } from './verify.js';
 
 export interface ClaudeAutoPool {
   pool: FreePoolPreferences;
   displayName: string;
   contextWindow: number;
   runtime: ClaudePoolRuntime;
-}
-
-/** Fresh, Claude-usable evidence for one member, using the runtime revision rule. */
-function servableClaudeMember(
-  pool: FreePoolPreferences,
-  providers: readonly LocalProvider[],
-  member: FreePoolPreferences['members'][number],
-  now: number,
-): PoolCapabilityReceipt | undefined {
-  const provider = providers.find(item => item.id === member.providerId);
-  const model = provider?.models.find(item => item.id === member.modelId);
-  if (!provider || !model || !model.npm || model.modelFormat === 'cloud-code') return undefined;
-  if (poolFreeStatus({ model, providerId: provider.id }) !== 'verified_free') return undefined;
-  if (poolRoutingProblem(provider, model)) return undefined;
-  const revision = poolEndpointRevision({
-    providerId: provider.id, authRef: provider.authRef, npm: model.npm,
-    baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
-  });
-  const receipt = currentPoolReceipt(pool.receipts, member, revision, now);
-  if (!receipt || !receipt.billingSafe || !receipt.tools || !receipt.targets.includes('claude')) return undefined;
-  return receipt;
 }
 
 /**
@@ -63,9 +39,8 @@ export function prepareClaudeAutoPool(
     return undefined;
   }
   if ((!options.force && pool.enabled !== true) || pool.members.length === 0) return undefined;
-  const entry = poolCatalogEntry(pool, pool.receipts, 'claude', now);
+  const entry = poolCatalogEntry(pool, currentCatalogReceipts(pool, providers, 'claude', now), 'claude', now);
   if (!entry) return undefined;
-  if (!pool.members.some(member => servableClaudeMember(pool, providers, member, now))) return undefined;
 
   const health = new PoolHealthStore();
   const runtime = new ClaudePoolRuntime(pool, (body, signal, sessionId, onSkip) => prepareClaudePoolRoutes({
