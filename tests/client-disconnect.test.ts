@@ -141,6 +141,42 @@ it.each(['Chat API', 'Messages API'])('%s reports a provider reset after the fir
   expect(tail).toMatch(/event: error|relay-ai upstream error/);
 });
 
+it('flushes withheld prose and a single error to a slow Messages client after a reset', async () => {
+  const owned: Handle[] = [];
+  const local = new Map<string, Target>();
+  const gateway = (await startTargets(owned, local))['Chat API'];
+  const { url, body } = local.get('Messages API')!;
+  const accepted = once(gateway.server, 'request');
+  const request = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
+  const client = fetch(url, {
+    method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...body, stream: true, tools: [{ name: 'read', input_schema: { type: 'object' } }] }),
+  });
+  try {
+    const [, res] = await request as [unknown, ServerResponse];
+    await readFirstMarker(res, client);
+    const [, downstream] = await accepted as [unknown, ServerResponse];
+    downstream.cork(); // hold any tail writes until end(), as with a backed-up socket
+    const chunk = (delta: object) => 'data: ' + JSON.stringify({
+      id: 'x', model, created: 1, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: null }],
+    }) + '\n\n';
+    const tool = { index: 0, id: 't1', type: 'function', function: { name: 'read', arguments: '{}' } };
+    res.write(chunk({ tool_calls: [tool] }) + chunk({ content: 'prose-after-tool' }), () => res.destroy());
+    const reader = (await client).body!.getReader();
+    let tail = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      tail += Buffer.from(value).toString();
+    }
+    expect(tail).toContain('prose-after-tool');
+    expect(tail.match(/event: error/g)).toHaveLength(1);
+    expect(tail).not.toMatch(/message_stop|tool_use/);
+  } finally {
+    await Promise.all(owned.map(handle => handle.close()));
+  }
+});
+
 it.each(['Chat API', 'Codex'])('%s completes a finished Chat SSE turn when the provider keeps the socket open', async name => {
   const { url, body, headers } = targets.get(name)!;
   const request = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });

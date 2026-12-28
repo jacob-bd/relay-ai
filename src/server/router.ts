@@ -389,7 +389,11 @@ async function handleAnthropicMessages(
       if (!res.headersSent) {
         const status = upstreamHttpStatus(err, message);
         sendJson(res, status === 500 ? 502 : status, { error: { message } });
-      } else res.destroy(); // A rejected SDK read after headers is a truncated stream.
+      } else if (!res.destroyed && !res.writableEnded) {
+        // Flush any text held behind an uncommitted tool before the terminal error.
+        const error = { type: anthropicErrorType(upstreamHttpStatus(err, message)), message: 'Upstream stream interrupted.' };
+        res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', error })}\n\n`);
+      }
     }
     return;
   }
@@ -527,12 +531,9 @@ async function serveOpenAiPool(
     if (!res.headersSent) {
       const status = upstreamHttpStatus(err, message);
       sendJson(res, status === 500 ? 502 : status, { error: { message } });
-    } else {
-      if (!contentCommitted) {
-        res.write(`data: ${JSON.stringify({ error: { message, type: 'server_error' } })}\n\ndata: [DONE]\n\n`);
-      }
-      res.end();
-    }
+    } else if (!contentCommitted) {
+      res.end(`data: ${JSON.stringify({ error: { message, type: 'server_error' } })}\n\ndata: [DONE]\n\n`);
+    } else res.destroy(); // An interrupted Chat stream has no successful terminal event.
   } finally {
     keepalive?.stop();
   }
