@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { simulateReadableStream } from 'ai';
+import { describe, expect, it, vi } from 'vitest';
+import { jsonSchema, simulateReadableStream, streamText, tool } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import {
@@ -57,7 +57,9 @@ describe('Core stream-only generate', () => {
     await new Promise<void>(resolve => setImmediate(resolve));
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (behavior === 'finish') upstream.enqueue(finish); // queued in the same tick as the abort
+      // Node 22 handles a chunk inside enqueue(), so a finish queued first would complete the turn
+      // before the cancel. The host-level test below covers that order.
+      if (behavior === 'finish') queueMicrotask(() => { try { upstream.enqueue(finish); } catch { /* already cancelled */ } });
       caller.abort();
       const deadline = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('reader remained open')), 750);
@@ -67,6 +69,34 @@ describe('Core stream-only generate', () => {
       clearTimeout(timer);
       await reader.cancel().catch(() => {});
     }
+  });
+
+  it.each(['finish first', 'cancel first', 'no cancel'])('starts a tool only if the caller has not cancelled (%s)', async order => {
+    const caller = new AbortController();
+    let upstream!: ReadableStreamDefaultController<LanguageModelV4StreamPart>;
+    const model = await withPortableToolSchemas(markStreamOnlyModel(new MockLanguageModelV4({
+      doStream: { stream: new ReadableStream({ start(out) { upstream = out; } }) },
+    })), '@ai-sdk/openai');
+    const execute = vi.fn(async () => 'done');
+    const started = vi.fn();
+    const result = streamText({
+      model, prompt: 'x', abortSignal: caller.signal, onError: () => {},
+      tools: { write: tool({ inputSchema: jsonSchema({ type: 'object' }), execute }) },
+    });
+    const drained = (async () => {
+      try { for await (const part of result.stream) started(part.type); } catch { /* cancelled */ }
+    })();
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    upstream.enqueue({ type: 'tool-call', toolCallId: 'one', toolName: 'write', input: '{}' });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const complete = () => { try { upstream.enqueue(finish); } catch { /* already cancelled */ } };
+    if (order === 'cancel first') caller.abort();
+    complete();
+    if (order === 'finish first') caller.abort();
+    if (order === 'no cancel') upstream.close();
+    await drained;
+    await new Promise<void>(resolve => setTimeout(resolve, 20));
+    expect(execute).toHaveBeenCalledTimes(order === 'no cancel' ? 1 : 0);
   });
 
   it('streams early text immediately but keeps executable calls in order until the finish', async () => {

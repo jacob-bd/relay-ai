@@ -154,6 +154,9 @@ it('flushes withheld prose and a single error to a slow Messages client after a 
     await readFirstMarker(res, client);
     const [, downstream] = await accepted as [unknown, ServerResponse];
     downstream.cork(); // hold any tail writes until end(), as with a backed-up socket
+    // Node 22 drops corked chunks if end() runs first. Relay itself never corks.
+    const end = downstream.end.bind(downstream) as (...args: unknown[]) => ServerResponse;
+    downstream.end = ((...args: unknown[]) => { downstream.uncork(); return end(...args); }) as typeof downstream.end;
     const chunk = (delta: object) => 'data: ' + JSON.stringify({
       id: 'x', model, created: 1, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: null }],
     }) + '\n\n';
