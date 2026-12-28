@@ -7,7 +7,7 @@ import { runPoolCommand } from '../src/pool/command.js';
 import { disabledPoolMembers, memberEndpointRevision } from '../src/pool/disabled.js';
 import { PoolHealthStore, poolEndpointScope } from '../src/pool/health.js';
 import { fetchProviderCatalog } from '../src/provider-catalog.js';
-import { recordModelTestResult, setContextWindowOverride, setModelHidden, setModelMarkedFree } from '../src/registry/crud.js';
+import { recordModelTestResult, removeProviderFromRegistry, setContextWindowOverride, setModelHidden, setModelMarkedFree } from '../src/registry/crud.js';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { materializeRegistry } from '../src/registry/materialize.js';
 import { handleUiApiRequest } from '../src/ui/api.js';
@@ -156,6 +156,25 @@ it.each([['ui', true], ['ui', false], ['cli', true], ['cli', false]] as const)(
 );
 
 const verified = { text: 'passed', tools: 'passed' } as const;
+
+it.each([true, false])('clears only the deleted account’s proof, including Test before Add (member=%s)', async added => {
+  const other = { ...member, providerId: 'custom-local-2' };
+  const registry = loadRegistry();
+  registry.providers.push({ ...registry.providers[0], id: other.providerId, name: 'Second' });
+  saveRegistry(registry);
+  const members = added ? [member, other] : [other];
+  savePreferences({ freePool: { enabled: true, effort: 'medium', members, receipts: [] }, favoriteModels: [member, other] });
+  for (const item of [member, other]) {
+    expect((await verifyUiPoolMember(item.providerId, item.modelId, new AbortController().signal,
+      { evidence: verified }))?.ok).toBe(true);
+  }
+  const receipts = loadPreferences().freePool!.receipts;
+  expect(receipts).toHaveLength(2);
+  expect((await removeProviderFromRegistry(member.providerId, { deleteCredential: false })).removed).toBe(true);
+  saveRegistry(registry); // Reuse the very same provider id, key reference and upstream route.
+  expect(loadPreferences().favoriteModels).toEqual([other]);
+  expect(loadPreferences().freePool).toEqual({ enabled: true, effort: 'medium', members, receipts: [receipts[1]] });
+});
 
 it.each(['bulk', 'verify', 'check'])('retires a completed failed %s probe after eligibility changes', async kind => {
   const revoke = configureMarkedFree();

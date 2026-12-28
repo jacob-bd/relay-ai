@@ -41,14 +41,18 @@ export async function removeProviderFromRegistry(
     return { removed: false, id, credentialDeleted: false, error: `Provider not found: ${id}` };
   }
 
+  // Retire evidence before the id can be reused for a different account,
+  // including Test before Add. Leave the user's pool order intact.
+  const { favoriteModels: favorites = [], freePool } = loadPreferences();
+  const remainingFavorites = favorites.filter(favorite => favorite.providerId !== id);
+  const receipts = freePool?.receipts.filter(receipt => receipt.member.providerId !== id);
+  const changes: Parameters<typeof savePreferences>[0] = {};
+  if (remainingFavorites.length !== favorites.length) changes.favoriteModels = remainingFavorites;
+  if (freePool && receipts && receipts.length !== freePool.receipts.length) changes.freePool = { ...freePool, receipts };
+  if (changes.favoriteModels || changes.freePool) savePreferences(changes);
+
   const [removedProvider] = registry.providers.splice(index, 1);
   saveRegistry(registry);
-
-  const favorites = loadPreferences().favoriteModels ?? [];
-  const remainingFavorites = favorites.filter(favorite => favorite.providerId !== id);
-  if (remainingFavorites.length !== favorites.length) {
-    savePreferences({ favoriteModels: remainingFavorites });
-  }
 
   let credentialDeleted = false;
   if (opts?.deleteCredential !== false) {
