@@ -10,7 +10,7 @@ import {
 } from '../env.js';
 import { createLanguageModel, type ProviderModelSpec } from '../provider-factory.js';
 import { providerRefreshToken } from '../provider-runtime.js';
-import type { CachedModel, RegistryProvider } from '../registry/types.js';
+import type { CachedModel, ProviderRegistry, RegistryProvider } from '../registry/types.js';
 import { getProviderModels } from '../registry/provider-models.js';
 import { reconcileCachedModelProtocol } from '../registry/model-protocol.js';
 import { createAntigravityCloudCodeModel } from './antigravity-model.js';
@@ -113,11 +113,17 @@ async function resolveCredential(provider: RegistryProvider, routeId: RelayRoute
  * credential and the intermediate spec never leave this function.
  */
 export async function createRelayModel(routeId: RelayRouteId, options?: CreateRelayModelOptions): Promise<LanguageModel> {
-  const { providerId, modelId } = parseRelayRouteId(routeId);
   // The Free Pool is a virtual model: it has no registry entry of its own, its members do.
   if (routeId === RELAY_POOL_ROUTE_ID) return createRelayPoolModel(options);
-  const registry = loadCoreRegistry();
-  const found = findRoute(registry, providerId, modelId, routeId);
+  return createRegistryModel(routeId, options);
+}
+
+/** Internal only. The pool must build from the same registry snapshot it just admitted. */
+export async function createRegistryModel(
+  routeId: RelayRouteId, options?: CreateRelayModelOptions, registry?: ProviderRegistry,
+): Promise<LanguageModel> {
+  const { providerId, modelId } = parseRelayRouteId(routeId);
+  const found = findRoute(registry ?? loadCoreRegistry(), providerId, modelId, routeId);
   const provider = found.provider;
   const model = reconcileCachedModelProtocol(found.model, provider);
 

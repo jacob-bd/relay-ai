@@ -9,6 +9,7 @@ import { generateText, simulateReadableStream, streamText, tool } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { z } from 'zod';
+import type { RegistryProvider } from '../src/registry/types.js';
 
 vi.mock('@napi-rs/keyring', () => ({ Entry: class { constructor() { throw new Error('keyring unavailable in test'); } } }));
 const built: Array<{ providerId?: string; sessionId?: string }> = [];
@@ -20,12 +21,14 @@ vi.mock('../src/provider-factory.js', async importOriginal => {
   }) };
 });
 
+const credentials = await import('../src/env.js');
 const { listRelayModels } = await import('../src/core/catalog.js');
 const { createRelayModel } = await import('../src/core/model.js');
 const { createLanguageModel } = await import('../src/provider-factory.js');
 const { poolRouteKey } = await import('../src/pool/continuation.js');
 const { isRelayCoreError } = await import('../src/core/errors.js');
-const { RELAY_POOL_ROUTE_ID } = await import('../src/core/pool-model.js');
+const { RELAY_POOL_ROUTE_ID, createRelayPoolModel } = await import('../src/core/pool-model.js');
+const { PoolHealthStore } = await import('../src/pool/health.js');
 const { poolEndpointRevision } = await import('../src/pool/capabilities.js');
 const { materializeRegistry } = await import('../src/registry/materialize.js');
 const { loadRegistry } = await import('../src/registry/io.js');
@@ -68,16 +71,25 @@ beforeEach(() => {
 });
 afterEach(async () => {
   clearForceFail();
+  vi.restoreAllMocks();
+  vi.mocked(createLanguageModel).mockReset();
   if (prevHome === undefined) delete process.env.RELAY_AI_HOME; else process.env.RELAY_AI_HOME = prevHome;
   for (const s of servers.splice(0)) { s.server.closeAllConnections(); await new Promise<void>(r => s.server.close(() => r())); }
   rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
 });
 
 const IDS = ['groq', 'groq-2', 'groq-3'];
-interface Options { copilot?: boolean; windows?: number[]; effortLevels?: string[][]; enabled?: boolean; noReceipts?: boolean }
+interface Options {
+  copilot?: boolean;
+  windows?: number[];
+  effortLevels?: string[][];
+  enabled?: boolean;
+  noReceipts?: boolean;
+  configure?: (providers: RegistryProvider[]) => void;
+}
 /** Registry + preferences for N zero-price members, each served by one fake upstream. */
 function setup(urls: string[], options: Options = {}) {
-  const providers = urls.map((url, i) => ({
+  const providers = urls.map<RegistryProvider>((url, i) => ({
     id: options.copilot ? 'github-copilot' : IDS[i], templateId: options.copilot ? 'github-copilot' : 'groq', name: 'Free ' + i, enabled: true, authRef: 'keychain:' + (options.copilot ? 'github-copilot' : IDS[i]), authType: 'none',
     api: { npm: '@ai-sdk/openai-compatible', url },
     modelsCache: { fetchedAt: '2026-07-23T00:00:00Z', models: [{
@@ -85,12 +97,13 @@ function setup(urls: string[], options: Options = {}) {
       contextWindowSource: 'provider', ...(options.copilot ? {} : { cost: { input: 0, output: 0 } }) }] },
     addedAt: '2026-07-23T00:00:00Z',
   }));
+  options.configure?.(providers);
   writeFileSync(join(home, 'providers.json'), JSON.stringify({ schemaVersion: 1, providers }));
   const local = materializeRegistry(loadRegistry(undefined, { persist: false }), () => 'x', { agent: 'codex' });
   const receipts = local.map((p, i) => ({
-    member: { providerId: p.id, modelId: 'm' },
+    member: { providerId: p.id, modelId: p.models[0]!.id },
     endpointRevision: poolEndpointRevision({ providerId: p.id, authRef: p.authRef, npm: p.models[0]!.npm!,
-      baseURL: p.models[0]!.apiBaseUrl, upstreamModelId: 'm', headers: p.headers }),
+      baseURL: p.models[0]!.apiBaseUrl, upstreamModelId: p.models[0]!.upstreamModelId, headers: p.headers }),
     verifiedAt: Date.now() - 1000, expiresAt: Date.now() + 60_000,
     // Saved before Core existed: the parser adds the Core target, so no re-test is needed.
     targets: ['codex', 'claude', 'antigravity'],
@@ -99,7 +112,7 @@ function setup(urls: string[], options: Options = {}) {
   }));
   writeFileSync(join(home, 'config.json'), JSON.stringify({ freePool: {
     enabled: options.enabled ?? true, effort: 'auto',
-    members: local.map(p => ({ providerId: p.id, modelId: 'm' })), receipts: options.noReceipts ? [] : receipts } }));
+    members: receipts.map(r => r.member), receipts: options.noReceipts ? [] : receipts } }));
   return receipts;
 }
 
@@ -216,6 +229,143 @@ describe('Relay Free Pool in Core: model', () => {
     expect(again.text).toBe('from B');
     expect(a.hits).toHaveLength(1);
   });
+  it.each([
+    'endpoint', 'price', 'authType', 'useResponsesLite', 'preferWebSockets', 'receipt', 'membership', 'addedAt', 'duplicate id',
+  ] as const)('skips a stale fallback during a 429 (%s)', async change => {
+    const a = await upstream('A'); const b = await upstream('B'); const c = await upstream('C');
+    const replacement = await upstream('untested');
+    const resolve = vi.spyOn(credentials, 'resolveProviderCredential').mockResolvedValue('fake-credential');
+    a.mode.current = '429';
+    setup([a.url, b.url, c.url], { configure: providers => {
+      // An Ollama cloud model can be billed even on loopback.
+      if (change !== 'price') return;
+      const second = providers[1]!;
+      second.id = second.templateId = 'ollama';
+      second.authRef = 'keychain:ollama';
+      second.modelsCache!.models[0]!.id = 'm:cloud';
+    } });
+    a.server.once('request', () => {
+      if (change === 'membership' || change === 'receipt') {
+        const config = join(home, 'config.json');
+        const prefs = JSON.parse(readFileSync(config, 'utf8'));
+        if (change === 'membership') prefs.freePool.members.splice(1, 1);
+        else prefs.freePool.receipts.splice(1, 1);
+        writeFileSync(config, JSON.stringify(prefs));
+        return;
+      }
+      const registry = loadRegistry();
+      const second = registry.providers[1]!;
+      if (change === 'endpoint') second.api.url = replacement.url;
+      else if (change === 'price') second.modelsCache!.models[0]!.cost = { input: 1, output: 2 };
+      else if (change === 'authType') second.authType = 'api';
+      else if (change === 'addedAt') second.addedAt = '2026-12-01T00:00:00Z';
+      else if (change === 'duplicate id') {
+        // A hidden duplicate must not shadow the admitted provider when building a model.
+        registry.providers.unshift({ ...second, hiddenModelIds: ['m'], api: { ...second.api, url: replacement.url } });
+      } else second.modelsCache!.models[0]![change] = true;
+      writeFileSync(join(home, 'providers.json'), JSON.stringify(registry));
+    });
+    const model = await createRelayModel(RELAY_POOL_ROUTE_ID);
+    const result = await generateText({ model, prompt: 'hi', maxRetries: 0 });
+    expect(a.hits).toHaveLength(1);
+    expect.soft([b.hits.length, replacement.hits.length, c.hits.length]).toEqual([0, 0, 1]);
+    expect.soft(resolve.mock.calls.map(([id]) => id)).toEqual(['groq', 'groq-3']);
+    expect.soft(built.map(item => item.providerId)).toEqual(['groq', 'groq-3']);
+    expect(result.text).toBe('C');
+  });
+
+  it('rechecks explicit reasoning for every member on a reused model', async () => {
+    const a = await upstream('A'); const b = await upstream('B');
+    setup([a.url, b.url], { effortLevels: [['high'], ['high']], configure: providers => {
+      for (const provider of providers) provider.modelsCache!.models[0]!.upstreamModelId = 'glm-5.2';
+    } });
+    const model = await createRelayModel(RELAY_POOL_ROUTE_ID, { reasoning: 'high' });
+    expect((await generateText({ model, prompt: 'first' })).text).toBe('A');
+    expect(a.hits[0]).toMatchObject({ reasoning_effort: 'high' });
+
+    const config = join(home, 'config.json');
+    const prefs = JSON.parse(readFileSync(config, 'utf8'));
+    prefs.freePool.receipts[1].effortLevels = [];
+    writeFileSync(config, JSON.stringify(prefs));
+    await expect(generateText({ model, prompt: 'second', maxRetries: 0 })).rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_LEVEL' });
+    expect(built.map(item => item.providerId)).toEqual(['groq']);
+    expect(a.hits.concat(b.hits)).toHaveLength(1);
+  });
+
+  it('opens a normalized Google member by its original registry id', async () => {
+    const a = await upstream('unused');
+    const [receipt] = setup([a.url], { configure: ([provider]) => {
+      Object.assign(provider!, { id: 'google', templateId: 'google', authRef: 'keychain:google' });
+      provider!.api.npm = '@ai-sdk/google';
+      Object.assign(provider!.modelsCache!.models[0]!, { id: 'models/foo', upstreamModelId: 'models/wire' });
+    } });
+    expect(receipt!.member.modelId).toBe('foo');
+    const model = await createRelayModel(RELAY_POOL_ROUTE_ID) as LanguageModelV4;
+    const stream = simulateReadableStream<LanguageModelV4StreamPart>({ chunks: [
+      { type: 'text-delta', id: '1', delta: 'ok' },
+      { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' },
+        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } } },
+    ] });
+    vi.mocked(createLanguageModel).mockResolvedValueOnce(new MockLanguageModelV4({ doStream: { stream } }));
+    expect((await model.doGenerate({ prompt: [] })).content).toEqual([{ type: 'text', text: 'ok' }]);
+    expect(createLanguageModel).toHaveBeenCalledWith(expect.objectContaining({ modelId: 'models/wire' }));
+  });
+
+  it('uses one Copilot plan lookup across admission checks and refreshes it on the next call', async () => {
+    const a = await upstream('A');
+    setup([a.url], { copilot: true, configure: ([provider]) => {
+      provider!.modelsCache!.models[0]!.id = 'gpt-5-mini';
+    } });
+    const plan = vi.spyOn(credentials, 'resolveProviderOAuthProviderData')
+      .mockResolvedValueOnce({ copilot: { is_free_plan: false } })
+      .mockResolvedValue({ copilot: { is_free_plan: true } });
+    const model = await createRelayModel(RELAY_POOL_ROUTE_ID) as LanguageModelV4;
+    const aborted = AbortSignal.abort(new Error('canceled'));
+    await expect(model.doGenerate({ prompt: [], abortSignal: aborted })).rejects.toBe(aborted.reason);
+    expect(plan).not.toHaveBeenCalled();
+    expect((await generateText({ model, prompt: 'first', maxRetries: 0 })).text).toBe('A');
+    expect(plan).toHaveBeenCalledTimes(1);
+    await expect(generateText({ model, prompt: 'second', maxRetries: 0 })).rejects.toMatchObject({ code: 'UNSUPPORTED_MODEL' });
+    expect(plan).toHaveBeenCalledTimes(2);
+    expect(a.hits).toHaveLength(1);
+  });
+
+  it('does not open a built model after settings change during model construction', async () => {
+    const a = await upstream('A'); const b = await upstream('B');
+    setup([a.url, b.url]);
+    const model = await createRelayModel(RELAY_POOL_ROUTE_ID);
+    const build = vi.mocked(createLanguageModel).getMockImplementation()!;
+    vi.mocked(createLanguageModel).mockImplementationOnce(async spec => {
+      const member = await build(spec);
+      const registry = loadRegistry();
+      registry.providers[0]!.hiddenModelIds = ['m'];
+      writeFileSync(join(home, 'providers.json'), JSON.stringify(registry));
+      return member;
+    });
+    expect((await generateText({ model, prompt: 'test', maxRetries: 0 })).text).toBe('B');
+    expect(a.hits).toHaveLength(0);
+  });
+
+  it('checks for a revoked receipt after acquiring health without cooling a healthy member', async () => {
+    const a = await upstream('A'); const b = await upstream('B');
+    setup([a.url, b.url], { enabled: false });
+    const model = createRelayPoolModel({ ignoreEnabled: true });
+    const path = join(home, 'config.json');
+    const original = readFileSync(path, 'utf8');
+    const acquire = PoolHealthStore.prototype.acquire;
+    vi.spyOn(PoolHealthStore.prototype, 'acquire').mockImplementationOnce(async function (this: InstanceType<typeof PoolHealthStore>, route) {
+      const decision = await acquire.call(this, route);
+      const prefs = JSON.parse(original);
+      prefs.freePool.receipts.shift();
+      writeFileSync(path, JSON.stringify(prefs));
+      return decision;
+    });
+    expect((await generateText({ model, prompt: 'first', maxRetries: 0 })).text).toBe('B');
+    expect(a.hits).toHaveLength(0);
+    writeFileSync(path, original);
+    expect((await generateText({ model, prompt: 'second', maxRetries: 0 })).text).toBe('A');
+  });
+
   it('does not fail over once output has started', async () => {
     const a = await upstream('from A'); const b = await upstream('from B');
     a.mode.current = 'cut';

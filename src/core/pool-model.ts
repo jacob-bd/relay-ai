@@ -6,6 +6,7 @@
 // so a pool edit in `relay-ai ui` takes effect without restarting the host.
 
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult, LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
@@ -13,9 +14,11 @@ import type { LanguageModel } from 'ai';
 import { readCorePreferences } from '../config.js';
 import { resolveProviderOAuthProviderData } from '../env.js';
 import { isProviderKind } from '../registry/provider-kind.js';
-import { copilotPlanTier, filterCachedCopilotModels } from '../registry/copilot-models.js';
+import { copilotPlanTier, filterCachedCopilotModels, type CopilotPlanTier } from '../registry/copilot-models.js';
 import { poolFreeStatus } from '../free-models.js';
 import { materializeRegistry } from '../registry/materialize.js';
+import type { ProviderRegistry } from '../registry/types.js';
+import { sameProviderTarget } from '../registry/validate.js';
 import { PoolAttemptError, type PoolEvent, MAX_POOL_ATTEMPTS } from '../pool/attempt.js';
 import { currentPoolReceipt, poolEndpointRevision } from '../pool/capabilities.js';
 import { poolCatalogEntry } from '../pool/catalog.js';
@@ -27,7 +30,7 @@ import { describePoolFailure, poolRouteMember, recordPoolActivity } from '../poo
 import { poolErrorDetail } from '../pool/diagnostic.js';
 import { retryPoolFailure } from '../pool/errors.js';
 import { lazyPoolRoute } from '../pool/lazy-route.js';
-import { parseFreePool } from '../pool/membership.js';
+import { parseFreePool, sameMember } from '../pool/membership.js';
 import { poolOutputCap } from '../pool/output-limit.js';
 import { PoolHealthStore, poolAccountScope, poolEndpointScope } from '../pool/health.js';
 import { poolRouteFromStream } from '../pool/sdk-route.js';
@@ -53,15 +56,18 @@ const RAW = Symbol('relay-pool-raw-part');
 const NO_CREDENTIAL_NEEDED = () => 'relay-core-pool';
 
 interface PoolState {
+  registry: ProviderRegistry;
   pool: FreePoolPreferences;
   providers: LocalProvider[];
+  copilotPlans?: ReadonlyMap<string, CopilotPlanTier>;
 }
 
 /** Pool settings plus the pool members' providers, read fresh and without touching any credential. */
 export function loadPoolState(
   registryPath?: string,
-  copilotData?: ReadonlyMap<string, Record<string, unknown> | undefined>,
+  copilotPlans?: ReadonlyMap<string, CopilotPlanTier>,
   ignoreEnabled = false,
+  only?: ServableMember,
 ): PoolState | undefined {
   let pool: FreePoolPreferences;
   try {
@@ -69,37 +75,46 @@ export function loadPoolState(
   } catch {
     return undefined;
   }
+  if (only) pool.members = pool.members.filter(member => sameMember(member, only.member));
   if ((!ignoreEnabled && pool.enabled !== true) || pool.members.length === 0) return undefined;
   const ids = new Set(pool.members.map(member => member.providerId));
   const registry = loadCoreRegistry(registryPath);
   const trimmed = {
     ...registry,
     providers: registry.providers.filter(provider => ids.has(provider.id)).map(provider => {
-      // Copilot's free models depend on the account's plan, which is stored with its credentials: it is applied
-      // only when the caller (a real request) has read it, exactly as the CLI loader does.
-      if (!copilotData?.has(provider.id) || !provider.modelsCache) return provider;
+      // A lazy attempt needs only its own registry row, including a possible manual override.
+      if (only) {
+        const id = only.model.registryModelId ?? only.model.id;
+        const cache = provider.modelsCache;
+        provider = {
+          ...provider,
+          modelsCache: cache && { ...cache, models: cache.models.filter(m => m.id === id) },
+          manualModels: provider.manualModels?.filter(m => m.id === id),
+        };
+      }
+      // Never apply a plan read from another credential, even if the provider id was reused.
+      if (!copilotPlans || !isProviderKind(provider.id, 'github-copilot') || !provider.modelsCache) return provider;
+      const tier = copilotPlans.get(provider.authRef);
+      if (!tier) return { ...provider, enabled: false };
       return { ...provider, modelsCache: { ...provider.modelsCache,
-        models: filterCachedCopilotModels(provider.modelsCache.models, copilotPlanTier(copilotData.get(provider.id))) } };
+        models: filterCachedCopilotModels(provider.modelsCache.models, tier) } };
     }),
   };
   // Same agent the other SDK-driven surfaces use, so a member's endpoint revision matches its saved Test.
-  return { pool, providers: materializeRegistry(trimmed, NO_CREDENTIAL_NEEDED, { agent: 'codex' }) };
+  return { pool, registry: trimmed, copilotPlans, providers: materializeRegistry(trimmed, NO_CREDENTIAL_NEEDED, { agent: 'codex' }) };
 }
 
 /** The state a real request judges members by: Copilot's plan is read (only for Copilot members), nothing else. */
 export async function loadPoolStateForCall(ignoreEnabled = false): Promise<PoolState | undefined> {
   const first = loadPoolState(undefined, undefined, ignoreEnabled);
   if (!first) return undefined;
-  const copilot = first.pool.members.filter(member => isProviderKind(member.providerId, 'github-copilot'));
-  if (copilot.length === 0) return first;
-  const registry = loadCoreRegistry();
-  const data = new Map<string, Record<string, unknown> | undefined>();
-  for (const member of copilot) {
-    const provider = registry.providers.find(item => item.id === member.providerId);
-    if (!provider || data.has(provider.id)) continue;
-    try { data.set(provider.id, await resolveProviderOAuthProviderData(provider.authRef)); } catch { data.set(provider.id, undefined); }
+  const plans = new Map<string, CopilotPlanTier>();
+  for (const provider of first.registry.providers) {
+    if (!provider.enabled || !isProviderKind(provider.id, 'github-copilot') || plans.has(provider.authRef)) continue;
+    try { plans.set(provider.authRef, copilotPlanTier(await resolveProviderOAuthProviderData(provider.authRef))); }
+    catch { plans.set(provider.authRef, 'unknown'); }
   }
-  return loadPoolState(undefined, data, ignoreEnabled);
+  return plans.size ? loadPoolState(undefined, plans, ignoreEnabled) : first;
 }
 
 interface ServableMember {
@@ -112,7 +127,7 @@ interface ServableMember {
   routeId: RelayRouteId;
 }
 
-export function servableMembers(state: PoolState, now: number, planKnown = true): ServableMember[] {
+export function servableMembers(state: Pick<PoolState, 'pool' | 'providers'>, now: number, planKnown = true): ServableMember[] {
   const found: ServableMember[] = [];
   for (const member of state.pool.members) {
     const provider = state.providers.find(item => item.id === member.providerId);
@@ -129,7 +144,7 @@ export function servableMembers(state: PoolState, now: number, planKnown = true)
     });
     const receipt = currentPoolReceipt(state.pool.receipts, member, revision, now, model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes('core')) continue;
-    found.push({ member, provider, model, revision, receipt, routeId: `${provider.id}::${model.id}` });
+    found.push({ member, provider, model, revision, receipt, routeId: `${provider.id}::${model.registryModelId ?? model.id}` });
   }
   return found;
 }
@@ -140,6 +155,18 @@ function commonEffortLevels(members: readonly ServableMember[]): RelayReasoningL
   return members[0]!.receipt.effortLevels
     .filter(level => members.every(item => item.receipt.effortLevels.includes(level)))
     .filter(isRelayReasoningLevel);
+}
+
+function checkReasoning(members: readonly ServableMember[], level?: RelayReasoningLevel): void {
+  if (level === undefined) return;
+  const levels = commonEffortLevels(members);
+  if (!levels.includes(level)) {
+    throw new RelayCoreError(
+      'UNSUPPORTED_REASONING_LEVEL',
+      `Relay Free Pool cannot apply reasoning level "${level}": every member must have verified it (verified by all: ${levels.join(', ') || 'none'}).`,
+      { routeId: RELAY_POOL_ROUTE_ID },
+    );
+  }
 }
 
 /**
@@ -263,8 +290,11 @@ function wrapPoolError(error: unknown): unknown {
 /** Conversations stay on the member that last answered them (until it fails), across calls and model instances. */
 const sessions = new PoolSessionRoutes();
 
+type PoolOptions = CreateRelayModelOptions & { ignoreEnabled?: boolean };
+
 interface BuildContext {
-  options: CreateRelayModelOptions | undefined;
+  options?: PoolOptions;
+  state: PoolState;
   call: LanguageModelV4CallOptions;
   /** Always set: Go and Zen members require a session header, so a per-call id stands in when the host gave none. */
   sessionId: string;
@@ -274,15 +304,33 @@ interface BuildContext {
   onBuilt?: () => void;
 }
 
-/** `createRelayModel` is imported lazily: model.ts imports this file for the pool route. */
-async function memberModel(routeId: RelayRouteId, context: BuildContext) {
-  const { createRelayModel } = await import('./model.js');
-  return createRelayModel(routeId, {
+/** Check only the member being attempted. Never redirect a prepared request to a new endpoint or account. */
+function currentMemberRegistry(item: ServableMember, context: BuildContext): ProviderRegistry | undefined {
+  const state = loadPoolState(undefined, context.state.copilotPlans, context.options?.ignoreEnabled === true, item);
+  // A duplicate provider can be hidden during materialization but still win the raw registry lookup.
+  if (!state || state.registry.providers.length !== 1) return undefined;
+  const original = context.state.registry.providers.find(provider => provider.id === item.provider.id);
+  if (!original || !sameProviderTarget(state.registry.providers[0]!, original)) return undefined;
+  const [current] = servableMembers(state, Date.now());
+  if (!current || current.routeId !== item.routeId || current.revision !== item.revision
+    || current.model.useResponsesLite !== item.model.useResponsesLite
+    || current.model.preferWebSockets !== item.model.preferWebSockets
+    || !isDeepStrictEqual(current.receipt, item.receipt)) return undefined;
+  return state.registry;
+}
+
+/** Import lazily because model.ts imports this file for the pool route. */
+async function memberModel(item: ServableMember, context: BuildContext, signal: AbortSignal) {
+  const { createRegistryModel } = await import('./model.js');
+  signal.throwIfAborted();
+  const registry = currentMemberRegistry(item, context);
+  if (!registry) return undefined;
+  return createRegistryModel(item.routeId, {
     sessionId: context.sessionId,
     ...(context.options?.onDebug ? { onDebug: context.options.onDebug } : {}),
     ...(context.options?.fetchImpl ? { fetchImpl: context.options.fetchImpl } : {}),
     ...(context.options?.reasoning !== undefined ? { reasoning: context.options.reasoning } : {}),
-  });
+  }, registry);
 }
 
 function buildRoutes(members: readonly ServableMember[], context: BuildContext, skips: string[]): DispatchRoute[] {
@@ -295,7 +343,7 @@ function buildRoutes(members: readonly ServableMember[], context: BuildContext, 
       member: item.member, revision: item.revision, freeStatus: 'verified_free', catalogVerified: true,
       accessVerified: true, billingSafe: true, targets: item.receipt.targets, toolsVerified: item.receipt.tools,
       defaultEffortVerified: true, effortLevels: item.receipt.effortLevels, contextFits: true, contextVerified: true,
-    }, async () => {
+    }, async signal => {
       const gone = (reason: string) => { skips.push(label + ': ' + reason); return { skip: reason }; };
       const off = await context.health.disabledFor(scopes);
       if (off) return gone('DISABLED: ' + off.note + ' (run Test to re-enable)');
@@ -315,7 +363,8 @@ function buildRoutes(members: readonly ServableMember[], context: BuildContext, 
 
       let model: Awaited<ReturnType<typeof memberModel>>;
       try {
-        model = await memberModel(item.routeId, context);
+        model = await memberModel(item, context, signal);
+        if (!model) return gone('member or saved Test changed');
       } catch (error) {
         if (isRelayCoreError(error) && (error.code === 'CREDENTIAL_UNAVAILABLE' || error.code === 'OAUTH_REFRESH_FAILED')) {
           return gone('no credential');
@@ -353,7 +402,7 @@ function buildRoutes(members: readonly ServableMember[], context: BuildContext, 
               await reader.cancel().catch(() => {});
             }
           })();
-        }, { store: context.health, scopes, accountScopes }),
+        }, { store: context.health, scopes, accountScopes }, () => currentMemberRegistry(item, context) !== undefined),
       };
     });
   });
@@ -361,28 +410,31 @@ function buildRoutes(members: readonly ServableMember[], context: BuildContext, 
 
 /** Runs one call through the shared coordinator and yields the members' spec stream parts. */
 async function* runPool(
-  options: (CreateRelayModelOptions & { ignoreEnabled?: boolean }) | undefined,
+  options: PoolOptions | undefined,
   call: LanguageModelV4CallOptions,
 ): AsyncGenerator<Part> {
-  const now = Date.now();
+  const signal = call.abortSignal ?? new AbortController().signal;
+  signal.throwIfAborted();
   const state = await loadPoolStateForCall(options?.ignoreEnabled === true);
+  signal.throwIfAborted();
   if (!state) {
     throw new RelayCoreError('UNSUPPORTED_MODEL', 'Relay Free Pool is not enabled or has no members — set it up with `relay-ai pool` or relay-ai ui.', { routeId: RELAY_POOL_ROUTE_ID });
   }
+  const now = Date.now();
   const members = servableMembers(state, now);
+  if (members.length) checkReasoning(members, options?.reasoning);
   const skips: string[] = [];
   const requestId = randomUUID().slice(0, 8);
-  const signal = call.abortSignal ?? new AbortController().signal;
   const started = { at: Date.now() };
   let answering: string | undefined;
   const routes = buildRoutes(members, {
-    options, call, requestId, now, health: new PoolHealthStore(),
+    options, state, call, requestId, now, health: new PoolHealthStore(),
     // A host-supplied conversation id is kept; otherwise Go/Zen members still get a header for this call.
     sessionId: options?.sessionId ?? randomUUID(),
   }, skips);
   const hasTools = Boolean(call.tools?.length);
   const events = dispatchFreePool(state.pool, routes, {
-    target: 'core', tools: hasTools, effort: 'auto', signal,
+    target: 'core', tools: hasTools, effort: options?.reasoning ?? 'auto', signal,
     ...(options?.sessionId ? { conversationScope: options.sessionId } : {}),
   }, {
     limits: { ...DEFAULT_POOL_LIMITS, attempts: MAX_POOL_ATTEMPTS },
@@ -470,22 +522,13 @@ async function generateFromStream(parts: AsyncIterable<Part>): Promise<LanguageM
 }
 
 /** The pool as a LanguageModel. Pool settings are read on every call. */
-export function createRelayPoolModel(options?: CreateRelayModelOptions & { ignoreEnabled?: boolean }): LanguageModel {
+export function createRelayPoolModel(options?: PoolOptions): LanguageModel {
   const state = loadPoolState(undefined, undefined, options?.ignoreEnabled === true);
   const members = state ? servableMembers(state, Date.now(), false) : [];
   if (!state || members.length === 0) {
     throw new RelayCoreError('UNSUPPORTED_MODEL', 'Relay Free Pool is not enabled or has no usable members — set it up with `relay-ai pool` or relay-ai ui.', { routeId: RELAY_POOL_ROUTE_ID });
   }
-  if (options?.reasoning !== undefined) {
-    const levels = commonEffortLevels(members);
-    if (!levels.includes(options.reasoning)) {
-      throw new RelayCoreError(
-        'UNSUPPORTED_REASONING_LEVEL',
-        `Relay Free Pool cannot apply reasoning level "${options.reasoning}": every member must have verified it (verified by all: ${levels.join(', ') || 'none'}).`,
-        { routeId: RELAY_POOL_ROUTE_ID },
-      );
-    }
-  }
+  checkReasoning(members, options?.reasoning);
   const model: LanguageModelV4 = {
     specificationVersion: 'v4',
     provider: 'relay',
