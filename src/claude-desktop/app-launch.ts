@@ -218,9 +218,10 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function waitForQuit(timeoutMs: number): Promise<boolean> {
+async function waitForQuit(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (signal?.aborted) return false;
     // Check actual process existence, not window visibility — apps that
     // minimize to the tray on close clear their window handle immediately
     // while staying alive, which would make this return early with the
@@ -234,6 +235,7 @@ async function waitForQuit(timeoutMs: number): Promise<boolean> {
     }
     await sleep(200);
   }
+  if (signal?.aborted) return false;
   if (process.platform === 'win32') return winMatchingPids().length === 0;
   if (process.platform === 'linux') return linuxMatchingPids().length === 0;
   return !darwinIsRunning();
@@ -303,7 +305,9 @@ function winForceQuit(): void {
 
 export async function launchOrRestartClaudeApp(
   prompt = 'Restart Claude Desktop to apply relay-ai settings?',
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return;
   const appPath = findClaudeApp();
   if (!isClaudeAppRunning()) {
     if (!appPath) {
@@ -322,6 +326,7 @@ export async function launchOrRestartClaudeApp(
     linuxQuit();
   } else {
     const restart = await p.confirm({ message: prompt, initialValue: true });
+    if (signal?.aborted) return;
     if (p.isCancel(restart) || !restart) {
       p.log.info('Quit and reopen Claude Desktop when you are ready for the new model to take effect.');
       return;
@@ -331,12 +336,14 @@ export async function launchOrRestartClaudeApp(
     else if (process.platform === 'win32') winQuitGraceful();
   }
 
-  if (!(await waitForQuit(5000))) {
+  if (!(await waitForQuit(5000, signal))) {
+    if (signal?.aborted) return;
     if (process.platform === 'win32') winForceQuit();
     else if (process.platform === 'linux') linuxForceQuit();
-    await waitForQuit(5000);
+    await waitForQuit(5000, signal);
   }
 
+  if (signal?.aborted) return;
   if (appPath) openClaudeAppAt(appPath);
   else openClaudeApp();
 }

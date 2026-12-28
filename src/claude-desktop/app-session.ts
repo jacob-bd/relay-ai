@@ -258,7 +258,7 @@ export function recoverSession(): RecoverSessionResult {
   return { recovered: true, message: 'Restored Claude Desktop relay-ai config.' };
 }
 
-export function waitForShutdown(): Promise<'sigint' | 'sigterm'> {
+export function waitForShutdown(signal?: AbortSignal): Promise<'sigint' | 'sigterm'> {
   return new Promise(resolve => {
     const cleanup = (): void => {
       process.removeListener('SIGINT', onSigint);
@@ -274,6 +274,7 @@ export function waitForShutdown(): Promise<'sigint' | 'sigterm'> {
     };
     process.once('SIGINT', onSigint);
     process.once('SIGTERM', onSigterm);
+    signal?.addEventListener('abort', cleanup, { once: true });
   });
 }
 
@@ -291,17 +292,19 @@ export function cleanupSession(uuid: string): void {
   });
 }
 
-export function setupExitCleanup(uuid: string): void {
+export function setupExitCleanup(uuid: string, signal?: AbortSignal): void {
   // A step throwing (e.g. disk full mid-Ctrl+C) must not surface as an
   // uncaught exception on the 'exit' event — Node has no recovery path left
   // at that point and would print a raw stack trace instead of cleaning up
   // what it still can. cleanupSession's own steps are independently guarded
   // by safeCleanupStep; this is the last line of defense around the whole call.
-  process.on('exit', () => {
+  const onExit = () => {
     try {
       cleanupSession(uuid);
     } catch (err) {
       console.error(`[claude-app] cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-  });
+  };
+  process.once('exit', onExit);
+  signal?.addEventListener('abort', () => process.removeListener('exit', onExit), { once: true });
 }

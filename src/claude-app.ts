@@ -289,6 +289,7 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
 
   let proxyHandle: ServerHandle | null = null;
   let uuid: string | undefined;
+  const lifetime = new AbortController();
 
   try {
     const builtCatalog = await buildClaudeAppServerCatalog(
@@ -318,9 +319,11 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
       debugLogPath,
     });
 
+    // A shutdown can arrive while the restart confirmation or quit wait is pending.
+    const shutdown = waitForShutdown(lifetime.signal);
     const session = startSession(proxyHandle.port, localIsoTimestamp());
     uuid = session.uuid;
-    setupExitCleanup(uuid);
+    setupExitCleanup(uuid, lifetime.signal);
 
     if (!startOnPool && activeProvider && selectedModel) {
       const prevRecent = prefs.recentModelsByProvider?.[activeProvider.id] ?? [];
@@ -338,7 +341,8 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     }
 
     try {
-      await launchOrRestartClaudeApp();
+      const interrupted = await Promise.race([launchOrRestartClaudeApp(undefined, lifetime.signal), shutdown]);
+      if (interrupted) return 0;
     } catch (err) {
       p.log.warn(String(err instanceof Error ? err.message : err));
     }
@@ -360,7 +364,7 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     console.log(`${pc.cyan('Press Ctrl+C to stop and restore config.')}`);
     printUiUrlLast();
 
-    const signal = await waitForShutdown();
+    const signal = await shutdown;
     console.log('');
     
     // We do cleanup before prompting so that Claude gets restored ASAP
@@ -377,12 +381,11 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     return 0;
 
   } catch (err) {
-    if (uuid) {
-      cleanupSession(uuid);
-    }
     p.log.error(String(err instanceof Error ? err.message : err));
     return 1;
   } finally {
+    lifetime.abort();
+    if (uuid) cleanupSession(uuid);
     // Stop accepting requests before releasing the backend they depend on.
     try {
       await proxyHandle?.close();

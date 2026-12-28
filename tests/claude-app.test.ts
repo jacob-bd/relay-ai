@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import type { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -89,7 +90,7 @@ import { confirm } from '@clack/prompts';
 import { startServer } from '../src/server/router.js';
 import { getClaudeDesktopConfigJsonPath, getConfigLibraryPath, getMetaJsonPath } from '../src/claude-desktop/app-config.js';
 import { isClaudeAppRunning, launchOrRestartClaudeApp, quitClaudeAppGracefully } from '../src/claude-desktop/app-launch.js';
-import { cleanupSession, getSessionLockPath, readSessionLock, recoverSession, waitForShutdown } from '../src/claude-desktop/app-session.js';
+import { cleanupSession, getSessionLockPath, readSessionLock, recoverSession, setupExitCleanup, waitForShutdown } from '../src/claude-desktop/app-session.js';
 import { modelToServerModelInfo, runClaudeAppCommand } from '../src/claude-app.js';
 
 const helperModel: LocalProviderModel = {
@@ -167,7 +168,7 @@ function poolReceipt(provider: LocalProvider): PoolCapabilityReceipt {
     endpointRevision: poolEndpointRevision({
       providerId: provider.id,
       authRef: provider.authRef,
-      npm: model.npm,
+      npm: model.npm!,
       baseURL: model.apiBaseUrl,
       upstreamModelId: model.upstreamModelId,
       headers: provider.headers,
@@ -351,16 +352,60 @@ describe('runClaudeAppCommand', () => {
 
   it('records the unpinned mode and cleans up a first launch without original metadata', async () => {
     state.providers = [appProvider('local', [appModel('m')])];
-    vi.mocked(waitForShutdown).mockImplementationOnce(async () => {
-      const lock = readSessionLock();
-      expect(lock).toMatchObject({ pid: process.pid, previousDeploymentMode: null, proxyPort: 17646 });
-      expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8')).appliedId).toBe(lock?.uuid);
-      return 'sigterm';
+    let observed: ReturnType<typeof readSessionLock> | undefined;
+    let appliedId: string | undefined;
+    vi.mocked(launchOrRestartClaudeApp).mockImplementationOnce(async () => {
+      observed = readSessionLock();
+      appliedId = JSON.parse(readFileSync(getMetaJsonPath(), 'utf8')).appliedId;
     });
+    vi.mocked(waitForShutdown).mockResolvedValueOnce('sigterm');
     expect(await runClaudeAppCommand([], { launchProvider: 'local', launchModel: 'm' })).toBe(0);
+    expect(observed).toMatchObject({ pid: process.pid, previousDeploymentMode: null, proxyPort: 17646 });
+    expect(appliedId).toBe(observed?.uuid);
     expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8'))).toEqual({});
     expect(readdirSync(getConfigLibraryPath())).toEqual([]);
     expect(existsSync(getSessionLockPath())).toBe(false);
+  });
+
+  it.each(['starting', 'running', 'setup failure'])('cleans up signals and settings during %s', async phase => {
+    const session = await vi.importActual<typeof import('../src/claude-desktop/app-session.js')>('../src/claude-desktop/app-session.js');
+    vi.mocked(waitForShutdown).mockImplementationOnce(session.waitForShutdown);
+    vi.mocked(setupExitCleanup).mockImplementationOnce(session.setupExitCleanup);
+    const events = ['exit', 'SIGINT', 'SIGTERM'] as const;
+    const emitter: EventEmitter = process;
+    const before = events.map(event => emitter.listeners(event));
+    const extra = (i: number) => emitter.listeners(events[i]).filter(fn => !before[i].includes(fn));
+    const opening = Promise.withResolvers<void>();
+    let signal: AbortSignal | undefined;
+    if (phase === 'setup failure') state.failWrite = getSessionLockPath();
+    else vi.mocked(launchOrRestartClaudeApp).mockImplementationOnce(async (_, abort) => {
+      signal = abort;
+      if (phase === 'starting') await opening.promise;
+    });
+    state.providers = [appProvider('local', [appModel('m')])];
+    const command = runClaudeAppCommand([], { launchProvider: 'local', launchModel: 'm' });
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      if (phase !== 'setup failure') {
+        expect(readSessionLock()).not.toBeNull();
+        expect(extra(2)).toHaveLength(1);
+        extra(2)[0]('SIGTERM'); // invoke only the handler installed by this command
+        await vi.waitFor(() => expect(state.close).toHaveBeenCalledOnce());
+        if (phase === 'starting') expect(signal?.aborted).toBe(true);
+      }
+      expect(await command).toBe(phase === 'setup failure' ? 1 : 0);
+      expect(readSessionLock()).toBeNull();
+      expect(vi.mocked(confirm)).not.toHaveBeenCalled();
+      expect(events.map((_, i) => extra(i).length)).toEqual([0, 0, 0]);
+    } finally {
+      opening.resolve();
+      await new Promise(resolve => setImmediate(resolve));
+      extra(2)[0]?.('SIGTERM');
+      await command;
+      vi.mocked(waitForShutdown).mockReset();
+      vi.mocked(setupExitCleanup).mockReset();
+      events.forEach((event, i) => extra(i).forEach(fn => emitter.removeListener(event, fn as () => void)));
+    }
   });
 
   it.each(['sigterm', 'sigint'] as const)('only asks to close a running app on Ctrl+C (%s)', async signal => {
@@ -386,8 +431,10 @@ describe('runClaudeAppCommand', () => {
   it.each(['stop', 'failure', 'close error'])('restores the session and awaits its proxy on %s', async mode => {
     state.providers = [appProvider('local', [appModel('m')])];
     let sessionId: string | undefined;
-    vi.mocked(waitForShutdown).mockImplementationOnce(async () => {
+    vi.mocked(launchOrRestartClaudeApp).mockImplementationOnce(async () => {
       sessionId = readSessionLock()?.uuid;
+    });
+    vi.mocked(waitForShutdown).mockImplementationOnce(async () => {
       if (mode !== 'stop') throw new Error('session failed');
       return 'sigterm';
     });
