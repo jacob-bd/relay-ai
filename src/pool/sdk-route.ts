@@ -47,6 +47,7 @@ export function poolRouteFromStream(
   evidence: PoolRouteEvidence,
   start: (abortSignal: AbortSignal) => AsyncIterable<PoolEvent>,
   health?: { store: PoolHealthStore; scopes: readonly string[]; accountScopes?: readonly string[] },
+  isCurrent?: () => boolean,
 ): DispatchRoute {
   // Free-tier rate limits apply to the provider account, so every model on it must wait; any other
   // failure (a bad model, a server error) says nothing about its siblings.
@@ -78,9 +79,15 @@ export function poolRouteFromStream(
       }
       return (async function* () {
         abortSignal.removeEventListener('abort', releaseLateClaim);
+        let started = false;
         let success = false;
         let recorded = false;
         try {
+          // The health lock and the first pull can both yield to an edit.
+          // Release a stale claim without counting it as a provider failure.
+          abortSignal.throwIfAborted();
+          if (isCurrent && !isCurrent()) throw new Error('Pool member changed before dispatch');
+          started = true;
           // streamText can throw synchronously. Constructing it inside the generator
           // keeps that failure on the attempt coordinator's stream path so it is
           // classified, reported and the recovery claim is settled.
@@ -97,7 +104,7 @@ export function poolRouteFromStream(
             yield part;
           }
         } catch (error) {
-          if (health && decision && decision.ok && !abortSignal.aborted) {
+          if (started && health && decision && decision.ok && !abortSignal.aborted) {
             const failure = poolFailure(error);
             if (failure.kind !== 'canceled') {
               const result = await health.store.record(scopesFor(failure), failure);
