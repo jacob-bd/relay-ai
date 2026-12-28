@@ -86,7 +86,7 @@ export function validPoolReceipts(receipts: readonly PoolCapabilityReceipt[]) {
 type ReceiptChange = {
   member: FavoriteModel;
   revision?: string;
-  sameTest: ReturnType<typeof modelTestGuard>;
+  sameTest: ReturnType<typeof modelTestGuard>['canVerify'];
   receipt?: PoolCapabilityReceipt;
 };
 
@@ -167,8 +167,9 @@ export async function runPoolCommand(args: string[]): Promise<number> {
       console.log('Test: 1 request, up to 1024 output tokens, no retries.');
       const startedAt = Date.now();
       const member = { providerId: first, modelId: second };
-      const current = modelTestGuard(member);
+      const guard = modelTestGuard(member);
       const result = await testModel(first, second, signal);
+      const current = result.ok && result.toolsPassed ? guard.canProbe : guard.canRecord;
       if (result.poolFailure?.kind === 'canceled' || !current() || !memberUnchanged(member, pool, loadPreferences().freePool)) {
         console.log(JSON.stringify(result));
         return result.ok ? 0 : 1;
@@ -367,7 +368,8 @@ export async function runPoolCommand(args: string[]): Promise<number> {
           const foundModel = foundProvider?.models.find(item => item.id === member.modelId);
           const startedAt = Date.now();
           const revision = memberEndpointRevision(providers, member);
-          const sameTest = modelTestGuard(member, initialProviders);
+          const guard = modelTestGuard(member, initialProviders);
+          const sameTest = guard.canVerify;
           const current = () => !controller.signal.aborted && sameTest(revision)
             && memberUnchanged(member, pool, loadPreferences().freePool);
           if (!current()) {
@@ -440,7 +442,9 @@ export async function runPoolCommand(args: string[]): Promise<number> {
               disabledNote = recorded.note ?? failure.note;
             }
             // Keep existing Ready receipts intact when --all hits a transient 429/5xx/timeout.
-            if (failure?.kind !== 'canceled' && (!wasReady || !isTransient)) changes.push({ member, revision, sameTest });
+            if (failure?.kind !== 'canceled' && result.reason !== 'pool-member-changed' && (!wasReady || !isTransient)) {
+              changes.push({ member, revision, sameTest: result.reason.startsWith('probe-') ? guard.canRecord : sameTest });
+            }
             if (markedDisabled) {
               disabledCount++;
               failed++;

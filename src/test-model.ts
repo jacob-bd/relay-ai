@@ -143,7 +143,7 @@ export async function checkContextWindow(
 ): Promise<ContextCheckResult> {
   const timeout = AbortSignal.timeout(20_000);
   const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const current = modelTestGuard({ providerId, modelId });
+  const current = modelTestGuard({ providerId, modelId }).canVerify;
   // lookupOnly skips the huge-output probe (which must never reach a paid model) and only reads what the server states.
   const probe = opts?.lookupOnly ? {} as { limit?: number; chat?: boolean } : await probeModel(providerId, modelId, bounded);
   const measured = probe.limit ?? await ollamaContextLimit(providerId, modelId, bounded);
@@ -180,7 +180,7 @@ export async function testModel(
   if (!provider?.enabled || !getProviderModels(provider).some(m => m.id === modelId)) {
     return { ok: false, error: 'Model is no longer available. Refresh this provider.' };
   }
-  const current = modelTestGuard({ providerId, modelId }, [provider]);
+  const { canRecord, canProbe } = modelTestGuard({ providerId, modelId }, [provider]);
   const started = Date.now();
   const timeout = AbortSignal.timeout(30_000);
   const abortSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -236,23 +236,23 @@ export async function testModel(
       return { ok: false, error: 'The model returned no complete text response. Try again or choose another model.' };
     }
     const latencyMs = Date.now() - started;
-    if (current()) rememberChatResult(providerId, modelId, true);
+    if (canRecord()) rememberChatResult(providerId, modelId, true);
     return { ok: true, latencyMs, notChat: false, toolsPassed: toolsPassed === true };
   } catch (error) {
     // Do not retry a canceled request even if its message mentions tools.
     const classified = abortSignal.aborted ? undefined : poolFailure(error);
-    if (classified?.kind === 'canceled' || !current()) {
+    if (classified?.kind === 'canceled' || !canRecord()) {
       return { ok: false, error: 'The test was canceled.', transient: true, poolFailure: { kind: 'canceled' } };
     }
     const errTxt = errorText(error);
     // Some OpenAI-compatible servers (e.g. vLLM / NIM) reject tool_choice="required" while still supporting tools in auto mode.
     if (!opts?.withoutTools && !opts?.autoToolChoice && !abortSignal.aborted
-      && /tool_choice|auto tool choice|choice.*required|required.*tool/i.test(errTxt)) {
+      && /tool_choice|auto tool choice|choice.*required|required.*tool/i.test(errTxt) && canProbe()) {
       return testModel(providerId, modelId, signal, { autoToolChoice: true });
     }
     // Some servers (Ollama) refuse the tool part for models that chat fine but cannot call tools.
     // That is a capability, not a failure: retry as a plain chat and report tools as not supported.
-    if (!opts?.withoutTools && !abortSignal.aborted && /does not support tools|tools? (?:are|is) not supported|tool calling/i.test(errTxt)) {
+    if (!opts?.withoutTools && !abortSignal.aborted && /does not support tools|tools? (?:are|is) not supported|tool calling/i.test(errTxt) && canProbe()) {
       return testModel(providerId, modelId, signal, { withoutTools: true });
     }
     if (!abortSignal.aborted && isNotChatRefusal(error)) {

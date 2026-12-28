@@ -6,6 +6,7 @@ import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { setContextWindowOverride } from '../src/registry/crud.js';
 import { checkContextWindow, testModel } from '../src/test-model.js';
 import { createRelayModel } from '../src/core/model.js';
+import { streamText } from 'ai';
 
 vi.mock('../src/core/model.js', () => ({ createRelayModel: vi.fn(async () => ({})) }));
 let probeReply: { error?: unknown } = {};
@@ -43,6 +44,22 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true
 const vllmError = { message: 'Bad Request', responseBody: '{"error":{"message":"max_tokens=100000000 cannot be greater than max_model_len=max_total_tokens=40960."}}' };
 
 describe('Measure context size', () => {
+  it('keeps a completed refusal when visibility changes, without a tool fallback request', async () => {
+    const stream = vi.mocked(streamText);
+    stream.mockClear();
+    stream.mockImplementationOnce(() => ({
+      stream: (async function* () {
+        const registry = loadRegistry();
+        registry.providers[0].hiddenModelIds = ['qwen3-14b'];
+        saveRegistry(registry);
+        yield { type: 'error', error: { statusCode: 400, responseBody: 'tool_choice=required is not supported' } };
+      })(),
+    } as never));
+    const result = await testModel('custom-gw', 'qwen3-14b');
+    expect(result.ok).toBe(false);
+    expect(result.poolFailure?.kind).not.toBe('canceled');
+    expect(stream).toHaveBeenCalledOnce();
+  });
   it.each(['context', 'test', 'aborted context'])('ignores stale %s evidence for a replaced or canceled request', async mode => {
     const controller = new AbortController();
     const original = vi.mocked(createRelayModel).getMockImplementation()!;

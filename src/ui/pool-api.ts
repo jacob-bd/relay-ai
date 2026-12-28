@@ -103,18 +103,21 @@ async function beginVerification(
   const disabled = (await disabledPoolMembers(providers, { members: [member] })).get(member.providerId + '/' + member.modelId);
   signal.throwIfAborted();
   if (alreadyTested && disabled && disabled.since >= startedAt) throw new Error('Pool member changed during Test');
-  const current = (pool = loadPreferences().freePool) =>
-    !signal.aborted && memberUnchanged(member, initial, pool) && sameTest(revision);
+  const unchanged = (guard: typeof sameTest.canVerify) => (pool = loadPreferences().freePool) =>
+    !signal.aborted && memberUnchanged(member, initial, pool) && guard(revision);
+  const current = unchanged(sameTest.canVerify);
+  const canRecord = unchanged(sameTest.canRecord);
   function save(receipt?: FreePoolPreferences['receipts'][number]) {
     const pool = parseFreePool(loadPreferences().freePool);
     signal.throwIfAborted();
-    if (!current(pool)) throw new Error('Pool member changed during verification');
+    const unchanged = receipt ? current(pool) : canRecord(pool);
+    if (!unchanged) throw new Error('Pool member changed during verification');
     const receipts = pool.receipts.filter(item => item.member.providerId !== member.providerId || item.member.modelId !== member.modelId);
     if (receipt) receipts.push(receipt);
     savePreferences({ freePool: parseFreePool({ ...pool, receipts }) });
   }
   return {
-    current,
+    current, canRecord,
     invalidate: () => save(),
     confirm: async (receipt: FreePoolPreferences['receipts'][number]) => {
       const accepted = await clearDisabledPoolMember(member, receipt.endpointRevision, undefined, {
@@ -167,7 +170,10 @@ export async function verifyUiPoolMember(
     const startedAt = options.startedAt ?? Date.now();
     const initial = options.initial ?? parseFreePool(loadPreferences().freePool);
     const sameTest = modelTestGuard({ providerId, modelId });
-    const providers = options.providers ?? await fetchPoolCatalog();
+    const providers = options.providers ?? await fetchPoolCatalog().catch(error => {
+      if (options.evidence?.tools === 'failed') return [];
+      throw error;
+    });
     const provider = providers.find(item => item.id === providerId);
     const model = provider?.models.find(item => item.id === modelId);
     const member = { providerId, modelId };
@@ -176,7 +182,7 @@ export async function verifyUiPoolMember(
     if (options.evidence?.tools === 'failed') {
       signal.throwIfAborted();
       if (!memberUnchanged(member, initial, loadPreferences().freePool)
-        || !sameTest(provider && model?.npm ? revision(provider, model) : undefined)) {
+        || !sameTest.canRecord(provider && model?.npm ? revision(provider, model) : undefined)) {
         return { ok: false, status: 'skipped', reason: 'pool-member-changed' };
       }
       invalidateUiPoolMember(providerId, modelId);
@@ -198,6 +204,7 @@ export async function verifyUiPoolMember(
       signal.throwIfAborted();
       if (result.status !== 'verified') {
         if (result.poolFailure?.kind === 'canceled') return { ok: false, status: 'skipped', reason: 'verification-canceled' };
+        if (result.reason === 'pool-member-changed') return { ok: false, status: 'skipped', reason: result.reason };
         if (result.poolFailure && (result.poolFailure.kind === 'disabled' || result.poolFailure.kind === 'missing')) {
           try {
             const currentPool = parseFreePool(loadPreferences().freePool);
@@ -265,7 +272,7 @@ export async function recordUiPoolTestFailure(
     const providers = await fetchPoolCatalog();
     return await recordTestPoolFailure(member, providers, failure, undefined,
       () => !signal?.aborted && memberUnchanged(member, pool, loadPreferences().freePool)
-        && sameTest(memberEndpointRevision(providers, member)));
+        && sameTest.canRecord(memberEndpointRevision(providers, member)));
   } catch {
     return { disabled: false };
   }
@@ -322,7 +329,7 @@ export async function checkUiPoolMember(
           return { ok: false, status: 'failed', reason: 'receipt-save-failed', diagnostic: poolDiagnostic(error), latencyMs };
         }
         try {
-          if (!signal.aborted && sameTest()) {
+          if (!signal.aborted && sameTest.canVerify()) {
             const prev = testResultFor(provider.id, model.id);
             const ctxConfirmed = prev?.contextConfirmed === true || contextSourceFor(provider.id, model) === 'measured' || contextSourceFor(provider.id, model) === 'set';
             recordModelTestResult(provider.id, model.id, {
@@ -360,7 +367,9 @@ export async function checkUiPoolMember(
 
       // Preserve a valid Ready receipt when retesting hits a transient 429/5xx/timeout;
       // always clear the receipt on permanent or non-transient failures.
-      if (!check.current()) return { ok: false, status: 'unavailable', reason: 'Pool member changed during verification' };
+      if (result.reason === 'pool-member-changed' || !check.canRecord()) {
+        return { ok: false, status: 'unavailable', reason: 'Pool member changed during verification' };
+      }
       if (!isTransient || !options.preserveReceiptOnTransient) {
         try { check.invalidate(); } catch { /* best effort */ }
       }
@@ -534,7 +543,7 @@ export async function handlePoolApi(req: IncomingMessage, res: ServerResponse): 
           if (res.destroyed || disconnected.aborted) return;
           const model = provider?.models.find(item => item.id === member.modelId);
           if (!provider || !model) throw new Error('Model is unavailable or hidden');
-          if (!sameTest(revision(provider, model))) throw new Error('Pool member changed during verification');
+          if (!sameTest.canVerify(revision(provider, model))) throw new Error('Pool member changed during verification');
           const reasoning = body.reasoning === true;
           const signal = AbortSignal.any([disconnected, AbortSignal.timeout(reasoning ? 100_000 : 20_000)]);
           const result = await verifyUiPoolMember(member.providerId, member.modelId, signal, { reasoning, initial: pool, providers: catalog });

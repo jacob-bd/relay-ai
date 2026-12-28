@@ -1101,10 +1101,11 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
     const member = { providerId: body.providerId.trim(), modelId: body.modelId.trim() };
     const initial = parseFreePool(loadPreferences().freePool);
     const startedAt = Date.now();
-    const sameTest = modelTestGuard(member);
-    const current = () => memberUnchanged(member, initial, loadPreferences().freePool) && sameTest();
+    const guard = modelTestGuard(member);
     const { testModel } = await import('../test-model.js');
     const result = await testModel(member.providerId, member.modelId, controller.signal);
+    const sameTest = result.ok && result.toolsPassed ? guard.canProbe : guard.canRecord;
+    const current = () => memberUnchanged(member, initial, loadPreferences().freePool) && sameTest();
     if ((!result.ok && result.poolFailure?.kind === 'canceled') || !current()) {
       if (!res.destroyed) sendJson(res, 200, result);
       return;
@@ -1112,7 +1113,7 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
     // A passing Test also confirms the context size, but only where the probe (which asks for a huge
     // output size) cannot cost money: custom endpoints and free models. Best effort; never fails the Test.
     let context: { measured?: number; previous?: number; updated?: boolean; saved?: boolean; keptManual?: boolean; notChat?: boolean } | undefined;
-    if (result.ok && !controller.signal.aborted) {
+    if (result.ok && !controller.signal.aborted && guard.canProbe()) {
       try {
         const provider = loadRegistry().providers.find(p => p.id === member.providerId);
         const cachedModel = provider ? getProviderModels(provider).find(m => m.id === member.modelId) : undefined;

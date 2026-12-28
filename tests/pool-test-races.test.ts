@@ -7,11 +7,11 @@ import { runPoolCommand } from '../src/pool/command.js';
 import { disabledPoolMembers, memberEndpointRevision } from '../src/pool/disabled.js';
 import { PoolHealthStore, poolEndpointScope } from '../src/pool/health.js';
 import { fetchProviderCatalog } from '../src/provider-catalog.js';
-import { recordModelTestResult, setContextWindowOverride, setModelMarkedFree } from '../src/registry/crud.js';
+import { recordModelTestResult, setContextWindowOverride, setModelHidden, setModelMarkedFree } from '../src/registry/crud.js';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { materializeRegistry } from '../src/registry/materialize.js';
 import { handleUiApiRequest } from '../src/ui/api.js';
-import { verifyUiPoolMember } from '../src/ui/pool-api.js';
+import { checkUiPoolMember, verifyUiPoolMember } from '../src/ui/pool-api.js';
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
 
 const test = vi.hoisted(() => vi.fn());
@@ -157,6 +157,31 @@ it.each([['ui', true], ['ui', false], ['cli', true], ['cli', false]] as const)(
 
 const verified = { text: 'passed', tools: 'passed' } as const;
 
+it.each(['bulk', 'verify', 'check'])('retires a completed failed %s probe after eligibility changes', async kind => {
+  const revoke = configureMarkedFree();
+  const signal = new AbortController().signal;
+  expect((await verifyUiPoolMember(member.providerId, member.modelId, signal, { evidence: verified }))?.ok).toBe(true);
+  probe.mockImplementationOnce(async () => { revoke(); return { text: 'failed', tools: 'failed', failure: 'invalid-output' }; });
+  if (kind === 'bulk') await runPoolCommand(['verify', '--all']);
+  else if (kind === 'verify') await verifyUiPoolMember(member.providerId, member.modelId, signal);
+  else await checkUiPoolMember(member.providerId, member.modelId, signal);
+  expect(probe).toHaveBeenCalledOnce();
+  expect(loadPreferences().freePool?.receipts).toEqual([]);
+});
+
+it.each(['hidden', 'unreadable'])('retires a no-tools result even if the catalog becomes %s during publication', async mode => {
+  savePreferences({ freePool: pool });
+  const signal = new AbortController().signal;
+  expect((await verifyUiPoolMember(member.providerId, member.modelId, signal, { evidence: verified }))?.ok).toBe(true);
+  vi.mocked(fetchProviderCatalog).mockImplementationOnce(async () => {
+    if (mode === 'unreadable') throw new Error('catalog temporarily unavailable');
+    expect(setModelHidden(member.providerId, member.modelId, true).ok).toBe(true);
+    return catalog();
+  });
+  await verifyUiPoolMember(member.providerId, member.modelId, signal, { evidence: { text: 'passed', tools: 'failed' } });
+  expect(loadPreferences().freePool?.receipts).toEqual([]);
+});
+
 function configureMarkedFree(rawId = member.modelId, google = false) {
   const registry = loadRegistry();
   const provider = registry.providers[0];
@@ -189,23 +214,57 @@ it.each(['plain', 'google'])('rechecks a later %s member after its free override
 });
 
 for (const surface of ['cli', 'ui']) {
-  it.each(['credentials', 'base', 'effort'])('stops ' + surface + ' probes on free revocation during %s', async phase => {
+  it.each(['hide', 'unmark'])('retires stale ' + surface + ' readiness when a no-tools result overlaps an edit (%s)', async edit => {
     const revoke = configureMarkedFree();
-    vi.mocked(fetchProviderCatalog).mockImplementationOnce(async () => {
-      const providers = catalog();
-      Object.assign(providers[0].models[0], { reasoning: true, reasoningEffortLevels: ['medium', 'high'] });
-      return providers;
+    expect((await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal,
+      { evidence: verified }))?.ok).toBe(true);
+    expect(loadPreferences().freePool?.receipts).toHaveLength(1);
+    test.mockImplementationOnce(async () => {
+      if (edit === 'hide') expect(setModelHidden(member.providerId, member.modelId, true).ok).toBe(true);
+      else revoke();
+      return { ...pass, toolsPassed: false };
     });
-    key.mockImplementationOnce(async () => { if (phase === 'credentials') revoke(); return 'fake'; });
-    probe.mockImplementationOnce(async () => { if (phase === 'base') revoke(); return verified; });
-    effort.mockImplementationOnce(async () => { if (phase === 'effort') revoke(); return true; });
-    if (surface === 'cli') await runPoolCommand(['verify', '--reasoning']);
-    else await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal, { reasoning: true });
-    expect(key).toHaveBeenCalledOnce();
-    expect.soft(probe).toHaveBeenCalledTimes(phase === 'credentials' ? 0 : 1);
-    expect.soft(effort).toHaveBeenCalledTimes(phase === 'effort' ? 1 : 0);
-    expect(loadPreferences().freePool?.receipts).toEqual([]);
+    if (surface === 'cli') expect(await runPoolCommand(['test', member.providerId, member.modelId])).toBe(0);
+    else await uiTest();
+    if (edit === 'hide') expect(setModelHidden(member.providerId, member.modelId, false).ok).toBe(true);
+    else expect(setModelMarkedFree(member.providerId, member.modelId, true).ok).toBe(true);
+    expect.soft(loadPreferences().freePool?.receipts).toEqual([]);
+    expect(loadRegistry().providers[0].modelTestResults?.[member.modelId]?.toolsPassed).toBe(false);
   });
+
+  it('preserves earlier evidence for an interrupted ' + surface + ' recheck if a member becomes ineligible', async () => {
+    const revoke = configureMarkedFree();
+    expect((await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal,
+      { evidence: verified }))?.ok).toBe(true);
+    const before = loadPreferences().freePool;
+    key.mockImplementationOnce(async () => { revoke(); return 'fake'; });
+    if (surface === 'cli') await runPoolCommand(['verify', '--all']);
+    else await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal);
+    expect(probe).not.toHaveBeenCalled();
+    expect(loadPreferences().freePool).toEqual(before);
+  });
+
+  for (const change of ['free revocation', 'context reduction']) {
+    it.each(['credentials', 'base', 'effort'])('stops ' + surface + ' probes on ' + change + ' during %s', async phase => {
+      savePreferences({ freePool: pool });
+      const revoke = change === 'free revocation' ? configureMarkedFree()
+        : () => expect(setContextWindowOverride(member.providerId, member.modelId, 64000).ok).toBe(true);
+      vi.mocked(fetchProviderCatalog).mockImplementationOnce(async () => {
+        const providers = catalog();
+        Object.assign(providers[0].models[0], { reasoning: true, reasoningEffortLevels: ['medium', 'high'] });
+        return providers;
+      });
+      key.mockImplementationOnce(async () => { if (phase === 'credentials') revoke(); return 'fake'; });
+      probe.mockImplementationOnce(async () => { if (phase === 'base') revoke(); return verified; });
+      effort.mockImplementationOnce(async () => { if (phase === 'effort') revoke(); return true; });
+      if (surface === 'cli') await runPoolCommand(['verify', '--reasoning']);
+      else await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal, { reasoning: true });
+      expect(key).toHaveBeenCalledOnce();
+      expect.soft(probe).toHaveBeenCalledTimes(phase === 'credentials' ? 0 : 1);
+      expect.soft(effort).toHaveBeenCalledTimes(phase === 'effort' ? 1 : 0);
+      expect(loadPreferences().freePool?.receipts).toEqual([]);
+    });
+  }
 }
 
 it.each(['no tools', 'failed'] as const)('an in-flight bulk pass cannot overrule a newer CLI Test (%s)', async kind => {

@@ -27,8 +27,9 @@ export function recordCompletedTest(
   } catch { /* a logging failure must never fail the Test */ }
 }
 
-/** Snapshot the tested endpoint, billing eligibility and last result. Context measurements
- * and display edits must not invalidate a test. No credentials are resolved. */
+/** A completed failure retires evidence for the same endpoint even after an
+ * eligibility edit. New probes also need unchanged access, and pool success
+ * must still describe the current context size. No credentials are resolved. */
 export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?: RegistryProvider[]) {
   function read(providers = loadRegistry(undefined, { persist: false }).providers) {
     const provider = providers.find(p => p.id === providerId);
@@ -43,13 +44,23 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
     }) : undefined;
     return {
       revision, result: provider.modelTestResults?.[modelId],
-      free: model && poolFreeStatus({ model, providerId }),
-      marked: model?.userMarkedFree === true,
-      hidden: cached && provider.hiddenModelIds?.includes(cached.id) === true,
+      eligibility: {
+        free: model && poolFreeStatus({ model, providerId }),
+        marked: model?.userMarkedFree === true,
+        hidden: cached && provider.hiddenModelIds?.includes(cached.id) === true,
+      },
+      window: model?.contextWindow, estimated: model?.contextWindowEstimated === true,
     };
   }
   const before = read(initial);
-  return (revision?: string, latest?: RegistryProvider[]) => before !== null
-    && (!revision || !before?.revision || revision === before.revision)
-    && isDeepStrictEqual(before, read(latest));
+  const matches = (scope: 'result' | 'probe' | 'pool') => (revision?: string, latest?: RegistryProvider[]) => {
+    if (before === null || (revision && before?.revision && revision !== before.revision)) return false;
+    const after = read(latest);
+    if (!before || !after) return before === after;
+    if (before.revision !== after.revision || !isDeepStrictEqual(before.result, after.result)) return false;
+    if (scope === 'result') return true;
+    if (!isDeepStrictEqual(before.eligibility, after.eligibility)) return false;
+    return scope === 'probe' || (before.window === after.window && before.estimated === after.estimated);
+  };
+  return { canRecord: matches('result'), canProbe: matches('probe'), canVerify: matches('pool') };
 }
