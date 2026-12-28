@@ -6,6 +6,8 @@ import { runPoolCommand } from '../src/pool/command.js';
 import { savePreferences, loadPreferences } from '../src/config.js';
 import { PoolHealthStore, poolEndpointScope } from '../src/pool/health.js';
 import { poolEndpointRevision } from '../src/pool/capabilities.js';
+import { probePoolModel } from '../src/pool/probe.js';
+import { fetchProviderCatalog } from '../src/provider-catalog.js';
 import type { LocalProvider } from '../src/types.js';
 
 const fixture = vi.hoisted(() => ({
@@ -53,13 +55,130 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-describe('pool verify and a disabled member', () => {
+describe('pool command verification and health', () => {
   const model = fixture.provider.models[0]!;
   const revision = poolEndpointRevision({ providerId: 'account-2', npm: model.npm, baseURL: model.apiBaseUrl, upstreamModelId: 'free-model' });
   const scope = poolEndpointScope('account-2', revision, 'free-model');
   const receipt = { member: { providerId: 'account-2', modelId: 'free-model' }, endpointRevision: revision, verifiedAt: 1, expiresAt: 2,
     targets: ['codex' as const], tools: true, maxOutputTokens: 4096, contextWindow: 128000, contextSource: 'provider' as const,
     reasoningAccounting: 'inside-output' as const, effortLevels: [], billingSafe: true };
+  const member = receipt.member;
+  const pass = { text: 'passed', tools: 'passed' } as const;
+
+  it('merges a new result into the latest priorities, settings and other test results', async () => {
+    const other = { providerId: 'another-account', modelId: member.modelId };
+    const added = { providerId: provider.id, modelId: 'added' };
+    const candidate = { providerId: provider.id, modelId: 'not-enrolled' };
+    savePreferences({ freePool: { enabled: true, members: [member, other], effort: 'auto', receipts: [] } });
+    vi.mocked(fetchProviderCatalog).mockResolvedValueOnce([provider, { ...provider, id: other.providerId }]);
+    vi.mocked(probePoolModel).mockResolvedValueOnce(pass).mockImplementationOnce(async () => {
+      savePreferences({ freePool: {
+        enabled: false, members: [other, member, added], effort: 'high',
+        receipts: [{ ...receipt, member: other }, { ...receipt, member: candidate }],
+      } });
+      return pass;
+    });
+    expect(await runPoolCommand(['verify'])).toBe(0);
+    const latest = loadPreferences().freePool!;
+    expect(latest).toMatchObject({ enabled: false, members: [other, member, added], effort: 'high' });
+    expect(latest.receipts.map(r => r.member)).toEqual([other, candidate, member]);
+    expect(latest.receipts[0].verifiedAt).toBe(1);
+  });
+
+  it('does not restore a removed member or its evidence while a probe is in flight', async () => {
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    vi.mocked(probePoolModel).mockImplementationOnce(async () => {
+      await runPoolCommand(['remove', member.providerId, member.modelId]);
+      return pass;
+    });
+    expect(await runPoolCommand(['verify'])).toBe(0);
+    expect(loadPreferences().freePool).toMatchObject({ members: [], receipts: [] });
+  });
+
+  it('does not clear Disabled or restore a receipt invalidated during a retest', async () => {
+    const store = new PoolHealthStore();
+    await store.record([scope], { kind: 'disabled', note: 'previous verdict' });
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receipt] } });
+    vi.mocked(probePoolModel).mockImplementationOnce(async () => {
+      savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+      return pass;
+    });
+    expect(await runPoolCommand(['verify', '--all'])).toBe(0);
+    expect(loadPreferences().freePool?.receipts).toEqual([]);
+    expect((await store.disabledFor([scope]))?.note).toBe('previous verdict');
+  });
+
+  it('keeps a new disabled verdict even when there was no receipt to invalidate', async () => {
+    const store = new PoolHealthStore();
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    vi.mocked(probePoolModel).mockImplementationOnce(async () => {
+      await store.record([scope], { kind: 'disabled', note: 'new verdict' });
+      return pass;
+    });
+    expect(await runPoolCommand(['verify'])).toBe(0);
+    expect((await store.disabledFor([scope]))?.note).toBe('new verdict');
+    expect(loadPreferences().freePool?.receipts).toEqual([]);
+  });
+
+  it('checks for newer evidence again after the last async health write', async () => {
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    vi.mocked(probePoolModel).mockResolvedValueOnce(pass);
+    vi.spyOn(PoolHealthStore.prototype, 'clear').mockImplementationOnce(async () => {
+      savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receipt] } });
+      return 0;
+    });
+    expect(await runPoolCommand(['verify'])).toBe(0);
+    expect(loadPreferences().freePool?.receipts.map(r => r.verifiedAt)).toEqual([1]);
+  });
+
+  it('ignores a late failure if a second endpoint receipt changed during the probe', async () => {
+    const prior = { ...receipt, endpointRevision: 'b'.repeat(64) };
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [prior, receipt] } });
+    vi.mocked(probePoolModel).mockImplementationOnce(async () => {
+      savePreferences({ freePool: {
+        members: [member], effort: 'auto', receipts: [prior, { ...receipt, verifiedAt: 2 }],
+      } });
+      return { text: 'failed', tools: 'failed', failure: 'provider', poolFailure: { kind: 'disabled' } };
+    });
+    expect(await runPoolCommand(['verify', '--all'])).toBe(1);
+    expect(loadPreferences().freePool?.receipts.map(r => r.verifiedAt)).toEqual([1, 2]);
+    expect(await new PoolHealthStore().disabledFor([scope])).toBeUndefined();
+  });
+
+  it('preserves a Ready result on a transient retest and cancellation', async () => {
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receipt] } });
+    const original = loadPreferences().freePool;
+    vi.mocked(probePoolModel)
+      .mockResolvedValueOnce({ text: 'failed', tools: 'failed', failure: 'timeout' })
+      .mockRejectedValueOnce(new DOMException('Cancelled', 'AbortError'));
+    expect(await runPoolCommand(['verify', '--all'])).toBe(1);
+    expect(loadPreferences().freePool).toEqual(original);
+    expect(await runPoolCommand(['verify', '--all'])).toBe(1);
+    expect(loadPreferences().freePool).toEqual(original);
+  });
+
+  it('leaves the saved evidence alone when the provider reports cancellation', async () => {
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receipt] } });
+    const original = loadPreferences().freePool;
+    vi.mocked(probePoolModel).mockResolvedValueOnce({
+      text: 'failed', tools: 'failed', failure: 'provider', poolFailure: { kind: 'canceled' },
+    });
+    expect(await runPoolCommand(['verify', '--all'])).toBe(1);
+    expect(loadPreferences().freePool).toEqual(original);
+  });
+
+  it.each(['remove', 'clean'])('keeps edits made during %s health cleanup', async action => {
+    const added = { providerId: provider.id, modelId: 'added' };
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receipt] } });
+    await new PoolHealthStore().record([scope], { kind: 'disabled' });
+    vi.spyOn(PoolHealthStore.prototype, 'clear').mockImplementationOnce(async () => {
+      const current = loadPreferences().freePool!;
+      savePreferences({ freePool: { ...current, members: [...current.members, added], effort: 'high' } });
+      return 1;
+    });
+    expect(await runPoolCommand(action === 'clean' ? ['clean'] : ['remove', member.providerId, member.modelId])).toBe(0);
+    expect(loadPreferences().freePool).toMatchObject({ members: [added], effort: 'high', receipts: [] });
+  });
 
   it('tests a disabled member even though its saved result looks fine, and a pass re-enables it', async () => {
     savePreferences({ freePool: { members: [{ providerId: provider.id, modelId: 'free-model' }], effort: 'auto', receipts: [receipt] } });
@@ -78,5 +197,6 @@ describe('pool verify and a disabled member', () => {
     probeResult.ok = false;
     expect(await runPoolCommand(['verify'])).toBe(1);
     expect((await store.disabledFor([scope]))?.note).toBe('model no longer available');
+    expect(loadPreferences().freePool?.receipts).toEqual([]);
   });
 });
