@@ -578,7 +578,7 @@ export function poolView(providers: LocalProvider[], pool: FreePoolPreferences, 
       status: 'Unavailable', reason: 'Model is unavailable or hidden', targets: [], effortLevels: [] };
     const membershipProblem = poolMembershipProblem(provider, model);
     const routingProblem = poolRoutingProblem(provider, model);
-    const receipt = membershipProblem ? undefined : currentPoolReceipt(pool.receipts, raw, revision(provider, model), Date.now());
+    const receipt = routingProblem ? undefined : currentPoolReceipt(pool.receipts, raw, revision(provider, model), Date.now(), model);
     const off = membershipProblem ? undefined : disabled.get(raw.providerId + '/' + raw.modelId);
     const lastTest = testResultFor(provider.id, model.id);
     const noToolsNote = !receipt && lastTest?.ok && lastTest.toolsPassed === false
@@ -587,7 +587,7 @@ export function poolView(providers: LocalProvider[], pool: FreePoolPreferences, 
     return { ...modelMetadata(provider, model, intelligenceFor), ...raw,
       status: membershipProblem ? 'Unavailable' : off ? 'Disabled' : routingProblem ? 'Needs test' : receipt ? 'Ready' : 'Needs test',
       reason: membershipProblem ?? (off ? disabledMessage(off.note) : routingProblem ?? noToolsNote),
-      // The window routing actually uses is the one saved by the last Test; it can lag a size set or measured since.
+      // A higher limit still needs a new Test.
       routingContextWindow: receipt?.contextWindow,
       ...(lastTest ? { testResult: lastTest } : {}),
       targets: receipt?.targets ?? [], effortLevels: receipt?.effortLevels ?? [] };

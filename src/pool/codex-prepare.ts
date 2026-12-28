@@ -109,7 +109,7 @@ export async function prepareCodexPoolRoutes(options: {
     if (!provider || !model || !model.npm || model.modelFormat === 'cloud-code') { skip('not available in the registry'); continue; }
     const revision = poolEndpointRevision({ providerId: provider.id, authRef: provider.authRef,
       npm: model.npm, baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers });
-    const receipt = currentPoolReceipt(options.receipts, member, revision, Date.now());
+    const receipt = currentPoolReceipt(options.receipts, member, revision, Date.now(), model);
     if (!receipt) { skip('no fresh verification (run Test)'); continue; }
     const freeStatus = poolFreeStatus({ model, providerId: provider.id });
     if (freeStatus !== 'verified_free') { skip('not verified free'); continue; }

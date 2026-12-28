@@ -39,12 +39,13 @@ export function prepareClaudeAutoPool(
     return undefined;
   }
   if ((!options.force && pool.enabled !== true) || pool.members.length === 0) return undefined;
-  const entry = poolCatalogEntry(pool, currentCatalogReceipts(pool, providers, 'claude', now), 'claude', now);
+  const receipts = currentCatalogReceipts(pool, providers, 'claude', now);
+  const entry = poolCatalogEntry(pool, receipts, 'claude', now);
   if (!entry) return undefined;
 
   const health = new PoolHealthStore();
   const runtime = new ClaudePoolRuntime(pool, (body, signal, sessionId, onSkip) => prepareClaudePoolRoutes({
-    pool, providers, receipts: pool.receipts, body, signal, sessionId, health, onSkip,
+    pool, providers, receipts, body, signal, sessionId, health, onSkip,
   }));
   return { pool, displayName: entry.display_name, contextWindow: entry.context_window, runtime };
 }

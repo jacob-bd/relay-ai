@@ -292,6 +292,17 @@ describe('Relay Free Pool in Core: model', () => {
     await expect(generateText({ model, prompt: huge })).rejects.toThrow(/No eligible free pool members/);
     expect(a.hits).toHaveLength(0);
   });
+  it('does not dispatch a request that only fits the old window', async () => {
+    const a = await upstream('A');
+    setup([a.url], { windows: [1048576] });
+    const registry = loadRegistry();
+    registry.providers[0].modelsCache!.models[0].contextWindow = 128000;
+    writeFileSync(join(home, 'providers.json'), JSON.stringify(registry));
+    expect.soft(listRelayModels().find(item => item.routeId === RELAY_POOL_ROUTE_ID)?.contextWindow).toBe(115200);
+    const model = await createRelayModel(RELAY_POOL_ROUTE_ID);
+    await expect(generateText({ model, prompt: 'word '.repeat(80000) })).rejects.toThrow(/No eligible free pool members/);
+    expect(a.hits).toHaveLength(0);
+  });
   it('reports a Core error when every member fails before output, through streamText', async () => {
     const a = await upstream('A'); const b = await upstream('B');
     a.mode.current = '429'; b.mode.current = '429';

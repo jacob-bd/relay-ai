@@ -28,6 +28,17 @@ async function prepareAdmitted(options: Parameters<typeof prepareCodexPoolRoutes
 }
 
 describe('Codex pool route preparation', () => {
+  it.each([{ contextWindow: 64000 }, { contextWindow: 256000, contextWindowEstimated: true }])(
+    'skips a member whose window is now ineligible %j', async patch => {
+      const providers = [{ ...provider, models: [{ ...provider.models[0], ...patch }] }];
+      expect(await prepareAdmitted({ ...base(), providers })).toEqual([]);
+    });
+  it('checks the reduced window at admission, even for an unchanged endpoint', async () => {
+    const providers = [{ ...provider, models: [{ ...provider.models[0], contextWindow: 128000 }] }];
+    const check = vi.fn(async () => ({ verified: true, fits: false }));
+    await prepareAdmitted({ ...base(), providers, checkContext: check, receipts: [{ ...receipt, contextWindow: 1_048_576 }] });
+    expect(check).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ contextWindow: 128000 }));
+  });
   it('resolves exact account credentials and creates per-route session model', async () => {
     const routes = await prepareAdmitted(base());
     expect(routes).toHaveLength(1);

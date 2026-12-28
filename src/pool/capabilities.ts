@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { FavoriteModel, PoolCapabilityReceipt } from '../types.js';
+import { MIN_CONTEXT_WINDOW } from '../constants.js';
+import type { FavoriteModel, LocalProviderModel, PoolCapabilityReceipt } from '../types.js';
 
 export type { PoolCapabilityReceipt };
 
@@ -29,6 +30,7 @@ export function receiptInForce(receipt: Pick<PoolCapabilityReceipt, 'verifiedAt'
 }
 export function currentPoolReceipt(
   receipts: readonly PoolCapabilityReceipt[], member: FavoriteModel, revision: string, now: number,
+  model?: LocalProviderModel,
 ): PoolCapabilityReceipt | undefined {
   const matching = receipts.filter(receipt => receipt.member.providerId === member.providerId
     && receipt.member.modelId === member.modelId && receipt.endpointRevision === revision
@@ -45,6 +47,14 @@ export function currentPoolReceipt(
   if (receipt.defaultEffort !== undefined
     && (typeof receipt.defaultEffort !== 'string' || !receipt.defaultEffort.trim()
       || receipt.defaultEffort !== receipt.defaultEffort.trim())) return undefined;
+  // The endpoint revision does not include context. A reduced limit applies
+  // immediately, but a larger one needs a new Test. Never edit saved evidence.
+  if (model?.contextWindowEstimated) return undefined;
+  if (model?.contextWindow !== undefined) {
+    const window = model.contextWindow;
+    if (!Number.isSafeInteger(window) || Math.min(window, receipt.contextWindow) < MIN_CONTEXT_WINDOW) return undefined;
+    if (window < receipt.contextWindow) return { ...receipt, contextWindow: window };
+  }
   return receipt;
 }
 

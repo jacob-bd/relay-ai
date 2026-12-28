@@ -1,6 +1,5 @@
 
 import type { FreePoolPreferences, LocalProvider, LocalProviderModel, PoolCapabilityReceipt } from '../types.js';
-import { poolFreeStatus } from '../free-models.js';
 import { meetsContextFloor } from '../target-compatibility.js';
 import type { PoolTarget } from './eligibility.js';
 import { FREE_POOL_MODEL_ID } from './codex-runtime.js';
@@ -24,16 +23,13 @@ export function currentCatalogReceipts(
   for (const member of pool.members) {
     const provider = providers.find(item => item.id === member.providerId);
     const model = provider?.models.find(item => item.id === member.modelId);
-    if (!provider || !model?.npm || model.modelFormat === 'cloud-code') continue;
-    if (poolFreeStatus({ model, providerId: provider.id }) !== 'verified_free') continue;
-    if ((target === 'claude' || target === 'core') && poolRoutingProblem(provider, model)) continue;
-    if (target === 'antigravity' && (!Number.isSafeInteger(model.contextWindow) || !meetsContextFloor(target, model.contextWindow))) continue;
+    if (!provider || !model?.npm || poolRoutingProblem(provider, model)) continue;
     const revision = poolEndpointRevision({
       providerId: provider.id, authRef: provider.authRef, npm: model.npm,
       baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
     });
-    const receipt = currentPoolReceipt(pool.receipts, member, revision, now);
-    if (receipt) receipts.push(receipt);
+    const receipt = currentPoolReceipt(pool.receipts, member, revision, now, model);
+    if (receipt && (target !== 'antigravity' || meetsContextFloor(target, receipt.contextWindow))) receipts.push(receipt);
   }
   return receipts;
 }

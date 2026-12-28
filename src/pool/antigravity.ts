@@ -235,13 +235,14 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
     if (freeStatus !== 'verified_free') continue;
     // Enrollment only mints a receipt for a known provider-declared window.
     // Never substitute a presumed floor for an unknown one.
-    if (!Number.isSafeInteger(model.contextWindow) || !meetsContextFloor('antigravity', model.contextWindow)) continue;
+    if (!Number.isSafeInteger(model.contextWindow)) continue;
     const revision = poolEndpointRevision({
       providerId: provider.id, authRef: provider.authRef, npm: model.npm,
       baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
     });
-    const receipt = currentPoolReceipt(opts.receipts, member, revision, now);
+    const receipt = currentPoolReceipt(opts.receipts, member, revision, now, model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes('antigravity')) continue;
+    if (!meetsContextFloor('antigravity', receipt.contextWindow)) continue;
     const concrete = buildAntigravityRoutes([{
       providerId: provider.id,
       providerName: provider.name,
@@ -258,14 +259,14 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
     if (base) {
       autoRoutes.push({
         ...base, reasoningEffort: undefined, reasoningMetadata: undefined,
-        contextWindow: model.contextWindow, poolEvidence: { revision, receipt },
+        contextWindow: receipt.contextWindow, poolEvidence: { revision, receipt },
       });
     }
     const byLevel = new Map<string, AntigravityRoute>();
     for (const route of concrete) {
       if (!route.reasoningEffort || !receipt.effortLevels.includes(route.reasoningEffort)) continue;
       if (!byLevel.has(route.reasoningEffort)) {
-        byLevel.set(route.reasoningEffort, { ...route, contextWindow: model.contextWindow, poolEvidence: { revision, receipt } });
+        byLevel.set(route.reasoningEffort, { ...route, contextWindow: receipt.contextWindow, poolEvidence: { revision, receipt } });
       }
     }
     if (byLevel.size > 0) routesByMember.set(provider.id + ':' + model.id, byLevel);

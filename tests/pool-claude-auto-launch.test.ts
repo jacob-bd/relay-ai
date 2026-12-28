@@ -30,6 +30,17 @@ function prefs(enabled: boolean, receipts: PoolCapabilityReceipt[] = [receipt]) 
 }
 
 describe('Claude auto pool gate', () => {
+  it.each([{ contextWindow: 64000 }, { contextWindowEstimated: true }, { contextWindow: undefined }])('excludes an ineligible Codex window %j', patch => {
+    const { freePool } = prefs(true, [{ ...receipt, targets: ['codex'] }]);
+    expect(createAdditivePoolRuntime(freePool, [{ ...provider, models: [{ ...model, ...patch }] }])).toBeUndefined();
+  });
+  it('never advertises a verified window larger than the current endpoint supports', () => {
+    const saved = prefs(true, [{ ...receipt, targets: ['claude', 'codex'], contextWindow: 1_048_576 }]);
+    expect.soft(prepareClaudeAutoPool(saved, [provider])?.contextWindow).toBe(115200);
+    expect(createAdditivePoolRuntime(saved.freePool, [provider])?.catalog.context_window).toBe(115200);
+    expect(saved.freePool.receipts[0].contextWindow).toBe(1_048_576);
+  });
+
   it.each(['claude', 'codex', 'codex-app'])('uses only current endpoint evidence for the %s picker', target => {
     const current = { ...receipt, targets: ['claude', 'codex'] as PoolCapabilityReceipt['targets'], effortLevels: ['low'] };
     const old = { ...current, endpointRevision: 'b'.repeat(64), contextWindow: 1_048_576, effortLevels: ['high'] };

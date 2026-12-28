@@ -154,6 +154,8 @@ describe('showing a disabled member', () => {
     expect(poolView([estimated], pool).members[0]).toMatchObject({ contextSource: 'estimate' });
     const newer = { ...provider, models: [{ ...model, contextWindow: 262144 }] };
     expect(poolView([newer], pool).members[0]).toMatchObject({ contextWindow: 262144, routingContextWindow: 200000 });
+    const smaller = { ...provider, models: [{ ...model, contextWindow: 128000 }] };
+    expect(poolView([smaller], pool).members[0]).toMatchObject({ contextWindow: 128000, routingContextWindow: 128000 });
   });
 
   it('finds disabled members through the real health store and prints a glaring launch warning', async () => {

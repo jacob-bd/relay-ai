@@ -1,5 +1,6 @@
 // codex.ts — relay-ai codex: launch OpenAI Codex CLI with registry providers
 import { receiptInForce } from './pool/capabilities.js';
+import { codexPoolCatalogEntry } from './pool/catalog.js';
 import { warnDisabledPoolMembers } from './pool/disabled.js';
 import pc from 'picocolors';
 import * as p from '@clack/prompts';
@@ -463,7 +464,7 @@ export async function runCodexCommand(
       return 1;
     }
     const fresh = pool.receipts.filter(receipt => receiptInForce(receipt, Date.now()));
-    if (fresh.length === 0) {
+    if (!codexPoolCatalogEntry(pool, fresh)) {
       console.error(pc.red('No verified free pool members. Run: relay-ai pool verify'));
       return 1;
     }

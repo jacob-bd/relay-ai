@@ -44,6 +44,10 @@ const receipt = {
   reasoningAccounting: 'inside-output', effortLevels: [], billingSafe: true,
 };
 describe('relay-ai codex --pool launch gate', () => {
+  it.each([{ targets: ['claude'] }, { billingSafe: false }])('does not preview an ineligible receipt %j', async patch => {
+    writeConfig([{ ...receipt, ...patch }]);
+    expect(await runCodexCommand(['--pool', '--config'], false, { pool: true })).toBe(1);
+  });
   it('forces the pooled Codex provider onto HTTP Responses', () => {
     const profile = buildCodexProfileToml({
       route: { tier: 'proxy', modelId: 'relay-free-pool', providerId: 'relay-free-pool', npm: '@ai-sdk/openai-compatible', upstreamModelId: 'relay-free-pool', apiKey: '' },

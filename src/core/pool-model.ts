@@ -127,7 +127,7 @@ export function servableMembers(state: PoolState, now: number, planKnown = true)
       providerId: provider.id, authRef: provider.authRef, npm: model.npm,
       baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
     });
-    const receipt = currentPoolReceipt(state.pool.receipts, member, revision, now);
+    const receipt = currentPoolReceipt(state.pool.receipts, member, revision, now, model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes('core')) continue;
     found.push({ member, provider, model, revision, receipt, routeId: `${provider.id}::${model.id}` });
   }

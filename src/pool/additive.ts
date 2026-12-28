@@ -29,7 +29,8 @@ export function createAdditivePoolRuntime(
   providers: readonly LocalProvider[],
   options: { appCatalog?: boolean; priority?: number } = {},
 ): { runtime: CodexPoolRuntime; catalog: CodexCatalogModel } | undefined {
-  const catalog = codexPoolCatalogModel(pool, currentCatalogReceipts(pool, providers, 'codex'), {
+  const receipts = currentCatalogReceipts(pool, providers, 'codex');
+  const catalog = codexPoolCatalogModel(pool, receipts, {
     appCatalog: options.appCatalog,
     priority: options.priority ?? 1,
   });
@@ -40,7 +41,7 @@ export function createAdditivePoolRuntime(
       onSkip,
       pool,
       providers,
-      receipts: pool.receipts,
+      receipts,
       body,
       source,
       signal,

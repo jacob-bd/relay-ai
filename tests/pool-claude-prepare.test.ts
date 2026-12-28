@@ -33,6 +33,15 @@ const receipt: PoolCapabilityReceipt = {
 };
 
 describe('Claude pool route preparation', () => {
+  it.each([{ contextWindow: 64000 }, { contextWindow: 256000, contextWindowEstimated: true }])(
+    'does not prepare an ineligible member %j even when another member opens the pool', async patch => {
+      const providers = [{ ...provider, models: [{ ...provider.models[0], ...patch }] }];
+      expect(await prepareClaudePoolRoutes({
+        pool: { members: [member], effort: 'auto', receipts: [receipt] }, providers, receipts: [receipt],
+        body: { model: 'claude-pool', messages: [{ role: 'user', content: 'hello' }] },
+        signal: new AbortController().signal, health: {} as PoolHealthStore,
+      })).toEqual([]);
+    });
   it('creates the per-member model with the request conversation id', async () => {
     const routes = await prepareClaudePoolRoutes({
       pool: { members: [member], effort: 'auto', receipts: [] },
