@@ -33,18 +33,18 @@ export function currentCatalogReceipts(
       baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
     });
     const receipt = currentPoolReceipt(pool.receipts, member, revision, now);
-    if (receipt && (target !== 'claude' || receipt.tools)) receipts.push(receipt);
+    if (receipt) receipts.push(receipt);
   }
   return receipts;
 }
 
 /** Same servability predicate the runtime uses, minus provider-specific checks. */
-function servable(receipt: PoolCapabilityReceipt | undefined, target: PoolTarget, now: number): receipt is PoolCapabilityReceipt {
-  return Boolean(receipt
-    && receiptInForce(receipt, now)
+function servable(receipt: PoolCapabilityReceipt, target: PoolTarget, now: number): boolean {
+  return receiptInForce(receipt, now)
     && receipt.targets.includes(target)
+    && (target !== 'claude' || receipt.tools)
     && receipt.billingSafe
-    && Number.isSafeInteger(receipt.contextWindow) && receipt.contextWindow > 0);
+    && Number.isSafeInteger(receipt.contextWindow) && receipt.contextWindow > 0;
 }
 
 /**
@@ -63,8 +63,8 @@ export function poolCatalogEntry(
 ) {
   const verified = pool.members
     .map(member => receipts.find(receipt => receipt.member.providerId === member.providerId
-      && receipt.member.modelId === member.modelId))
-    .filter(receipt => servable(receipt, target, now)) as PoolCapabilityReceipt[];
+      && receipt.member.modelId === member.modelId && servable(receipt, target, now)))
+    .filter((receipt): receipt is PoolCapabilityReceipt => receipt !== undefined);
   if (!verified.length) return undefined;
   const window = Math.max(...verified.map(receipt => receipt.contextWindow));
   const reserve = Math.max(4096, Math.ceil(window * 0.1));
