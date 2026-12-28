@@ -273,6 +273,34 @@ describe('claude-app session ownership', () => {
     expect(readdirSync(getConfigLibraryPath())).toEqual([]);
   });
 
+  it.each(['exit', 'restore'])('restores everything after Desktop encrypts the gateway key (%s)', how => {
+    const original = JSON.stringify({ appliedId: 'user', entries: [{ id: 'user', name: 'Home' }] });
+    writeFileSync(getMetaJsonPath(), original);
+    const { uuid } = startSession(11111, '2026-12-28T00:00:00.000Z');
+    const profile = join(getConfigLibraryPath(), `${uuid}.json`);
+    const sealed = { ...buildRelayAiConfig(11111), inferenceGatewayApiKey: '__sealed__:v1:ZXhhbXBsZQ==' };
+    writeFileSync(profile, JSON.stringify(sealed, null, 2));
+
+    if (how === 'exit') cleanupSession(uuid);
+    else expect(recoverSession()).toMatchObject({ recovered: true });
+
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(original);
+    expect(readdirSync(getConfigLibraryPath())).toEqual(['_meta.json']);
+    expect(existsSync(getSessionLockPath())).toBe(false);
+  });
+
+  it('keeps a profile with an encrypted key if anything else in it was edited', () => {
+    const { uuid } = startSession(11111, '2026-12-28T00:00:00.000Z');
+    const profile = join(getConfigLibraryPath(), `${uuid}.json`);
+    const edited = JSON.stringify({
+      ...buildRelayAiConfig(11111), inferenceGatewayApiKey: '__sealed__:v1:ZXhhbXBsZQ==',
+      inferenceGatewayBaseUrl: 'https://example.com',
+    });
+    writeFileSync(profile, edited);
+    cleanupSession(uuid);
+    expect(readFileSync(profile, 'utf8')).toBe(edited);
+  });
+
   it('keeps an edited profile when the owner exits', () => {
     const { uuid } = startSession(11111, 'now');
     const profile = join(getConfigLibraryPath(), `${uuid}.json`);

@@ -210,8 +210,13 @@ function verifiedGateway({ uuid, proxyPort }: Pick<ClaudeSessionLock, 'uuid' | '
   const version = desktopFileVersion(path);
   if (!version) return { path, version };
   try {
-    const config: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> | null;
     const expected = buildRelayAiConfig(proxyPort);
+    // Desktop encrypts the placeholder key in place soon after it loads the profile.
+    const key = config?.inferenceGatewayApiKey;
+    if (config && typeof key === 'string' && key.startsWith('__sealed__:')) {
+      config.inferenceGatewayApiKey = expected.inferenceGatewayApiKey;
+    }
     const { coworkEgressAllowedHosts: _, ...legacy } = expected;
     if (isDeepStrictEqual(config, expected) || isDeepStrictEqual(config, legacy)) return { path, version };
   } catch { /* Never report profile contents. */ }

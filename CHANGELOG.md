@@ -25,7 +25,7 @@
 - **Unusual tool calls reach your tool.** Blank or repeated tool IDs and unreadable arguments are repaired or handed back so the model can correct itself. At a length limit, only the cut-off call is dropped in most tools.
 - **Sign-ins are more reliable.** Expired logins refresh and retry in more places, and a refresh no longer overwrites a newer sign-in.
 - **Settings and provider edits are safer.** Simultaneous changes no longer overwrite each other, and Free Pool tests keep newer results.
-- **Claude Desktop recovery no longer gets stuck.** `relay-ai claude-app --restore` and the next launch recover after a crash and keep a copy of any file they could not verify. An unreadable settings file is left alone instead of being overwritten.
+- **Claude Desktop recovery no longer gets stuck.** `relay-ai claude-app --restore` and the next launch recover after a crash and keep a copy of any file they could not verify. An unreadable settings file is left alone instead of being overwritten. Closing a session also works after Claude Desktop encrypts Relay's temporary profile.
 - **Accounts sharing a model name stay separate.** The API server no longer sends one account's request through another.
 - **Long sessions use less memory.** Old conversation state is released.
 - **Codex phone and desktop handoff.** Removed Relay’s 48-hour minimum for idle conversations, which could block the other device. Codex now uses its own idle delay or your existing setting. No launch options are needed.

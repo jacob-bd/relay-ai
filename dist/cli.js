@@ -14686,6 +14686,10 @@ function verifiedGateway({ uuid, proxyPort }) {
   try {
     const config = JSON.parse(readFileSync13(path3, "utf8"));
     const expected = buildRelayAiConfig(proxyPort);
+    const key = config?.inferenceGatewayApiKey;
+    if (config && typeof key === "string" && key.startsWith("__sealed__:")) {
+      config.inferenceGatewayApiKey = expected.inferenceGatewayApiKey;
+    }
     const { coworkEgressAllowedHosts: _, ...legacy } = expected;
     if (isDeepStrictEqual(config, expected) || isDeepStrictEqual(config, legacy)) return { path: path3, version };
   } catch {
