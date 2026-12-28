@@ -16,6 +16,7 @@ const provider: LocalProvider = {
   models: [{
     id: 'm', name: 'm', family: '', brand: '', modelFormat: 'openai',
     upstreamModelId: 'm', npm: '@ai-sdk/openai-compatible',
+    useResponsesLite: true, preferWebSockets: false,
     apiBaseUrl: 'http://127.0.0.1:12345/v1', cost: { input: 0, output: 0 },
   }],
 };
@@ -59,6 +60,7 @@ describe('Claude pool route preparation', () => {
       providerId: 'account-2',
       sessionId: 'claude-conversation-1',
       apiKey: 'fake',
+      useResponsesLite: true, preferWebSockets: false,
     }));
   });
 

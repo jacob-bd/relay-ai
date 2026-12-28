@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   clearDisabledPoolMember,
@@ -16,14 +15,13 @@ import pc from 'picocolors';
 import { loadPreferences, savePreferences } from '../config.js';
 import { fetchPoolCatalog } from './verify.js';
 import { resolveLocalProviderApiKey } from '../provider-catalog.js';
-import { createLanguageModel, effortProviderOptions } from '../provider-factory.js';
-import { providerRefreshToken } from '../provider-runtime.js';
+import { effortProviderOptions } from '../provider-factory.js';
 import type { FavoriteModel, FreePoolPreferences, LocalProvider, PoolCapabilityReceipt } from '../types.js';
 import { addFreePoolMember, memberUnchanged, parseFreePool, removeFreePoolMember, sameMember } from './membership.js';
 import { parsePoolReceipt } from './capabilities.js';
 import { probePoolModel, probePoolEffort } from './probe.js';
 import { verifyPoolMember } from './enroll.js';
-import { poolProviderHeaders } from './session-id.js';
+import { createPoolProbeModel } from './provider-model.js';
 import { clearForceFail, DEFAULT_FORCE_FAIL_MINUTES, readForceFailState, setForceFail } from './force-fail.js';
 import { followPoolActivity, formatPoolCurrentLine, formatPoolEventLines, formatPoolRequestLines, groupPoolActivity, PoolEventFilter, PoolRequestGrouper, readPoolActivity, summarizePoolEvents } from './activity.js';
 
@@ -380,15 +378,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
           const result = await verifyPoolMember(member, providers, controller.signal, {
             current,
             resolveKey: resolveLocalProviderApiKey,
-            createModel: (provider, model, apiKey) => createLanguageModel({
-              npm: model.npm!, modelId: model.upstreamModelId,
-              apiKey, baseURL: model.apiBaseUrl, providerId: provider.id,
-              authType: provider.authType, oauthAccountId: provider.oauthAccountId,
-              providerData: provider.providerData,
-              headers: poolProviderHeaders(provider, model, `relay-pool-verify-${randomUUID()}`),
-              sessionId: `relay-pool-verify-${randomUUID()}`,
-              refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef),
-            }),
+            createModel: createPoolProbeModel,
             probe: (languageModel, sig) => probePoolModel(
               languageModel,
               sig,

@@ -1,8 +1,6 @@
 import { appendCompactionInstruction } from '../codex-responses-adapter.js';
-import { createLanguageModel } from '../provider-factory.js';
 import { poolRequestFitsWindow } from './context.js';
 import { resolveLocalProviderApiKey } from '../provider-catalog.js';
-import { providerRefreshToken } from '../provider-runtime.js';
 import { poolFreeStatus } from '../free-models.js';
 import type { FreePoolPreferences, LocalProvider } from '../types.js';
 import type { CodexSdkCallParams } from '../codex-responses-adapter.js';
@@ -12,7 +10,7 @@ import { lazyPoolRoute } from './lazy-route.js';
 import { sdkPoolRoute } from './sdk-route.js';
 import { poolMemberEffort } from './effort.js';
 import { poolOutputCap } from './output-limit.js';
-import { poolProviderHeaders } from './session-id.js';
+import { createPoolLanguageModel } from './provider-model.js';
 import type { CodexPoolRoute } from './codex-runtime.js';
 import { PoolHealthStore, poolAccountScope, poolEndpointScope } from './health.js';
 
@@ -155,13 +153,7 @@ export async function prepareCodexPoolRoutes(options: {
         if (unavailableUntil !== undefined && unavailableUntil > Date.now()) { return gone('cooling down after a failure'); }
         const apiKey = await resolveLocalProviderApiKey(provider);
         if (apiKey === null || apiKey === undefined) { return gone('no credential'); }
-        const languageModel = await createLanguageModel({
-          npm: npm, modelId: model.upstreamModelId, apiKey,
-          baseURL: model.apiBaseUrl, providerId: provider.id, authType: provider.authType,
-          oauthAccountId: provider.oauthAccountId, providerData: provider.providerData,
-          headers: poolProviderHeaders(provider, model, options.sessionId), sessionId: options.sessionId,
-          refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef),
-        });
+        const languageModel = await createPoolLanguageModel(provider, model, apiKey, options.sessionId);
         const { toolContext: _toolContext, instructions, ...sdkParams } = params;
         const dispatch = sdkPoolRoute({ member, revision, freeStatus, catalogVerified: true,
           accessVerified: true, billingSafe: receipt.billingSafe, targets: receipt.targets,

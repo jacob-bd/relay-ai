@@ -1,9 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { poolProviderHeaders } from './session-id.js';
+import { createPoolProbeModel } from './provider-model.js';
 import { redactDiagnostic } from './diagnostic.js';
-import { createLanguageModel, effortProviderOptions } from '../provider-factory.js';
+import { effortProviderOptions } from '../provider-factory.js';
 import { fetchProviderCatalog, resolveLocalProviderApiKey } from '../provider-catalog.js';
-import { providerRefreshToken } from '../provider-runtime.js';
 import { poolFreeStatus } from '../free-models.js';
 import { contextFloorForTarget, meetsContextFloor } from '../target-compatibility.js';
 import type { FavoriteModel, LocalProvider, LocalProviderModel } from '../types.js';
@@ -66,15 +64,7 @@ export async function verifyConfiguredPoolMember(
     return await verifyPoolMember(member, providers, signal, {
       current: options.current,
       resolveKey: resolveLocalProviderApiKey,
-      createModel: (provider, model, apiKey) => createLanguageModel({
-        npm: model.npm!, modelId: model.upstreamModelId, apiKey, baseURL: model.apiBaseUrl,
-        providerId: provider.id, authType: provider.authType, oauthAccountId: provider.oauthAccountId,
-        providerData: provider.providerData,
-        // Some gateways (OpenCode Go) reject requests that carry no session id header.
-        sessionId: `relay-pool-verify-${randomUUID()}`,
-        headers: poolProviderHeaders(provider, model, `relay-pool-verify-${randomUUID()}`),
-        refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef),
-      }),
+      createModel: createPoolProbeModel,
       probe: options.evidence ? async () => options.evidence! : probePoolModel,
       probeEffort: options.reasoning ? (languageModel, level) => probePoolEffort(languageModel,
         effortProviderOptions(model.npm!, level, model.upstreamModelId, {

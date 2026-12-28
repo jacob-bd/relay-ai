@@ -8,7 +8,8 @@ import { createLanguageModel } from '../src/provider-factory.js';
 import { resolveLocalProviderApiKey } from '../src/provider-catalog.js';
 import type { PoolHealthStore } from '../src/pool/health.js';
 import type { LocalProvider } from '../src/types.js';
-const provider: LocalProvider = { id: 'account-2', name: 'Account 2', apiKey: '', models: [{ id: 'm', name: 'm', family: '', brand: '', modelFormat: 'openai', upstreamModelId: 'm', npm: '@ai-sdk/openai-compatible', apiBaseUrl: 'http://127.0.0.1:12345/v1', cost: { input: 0, output: 0 } }] };
+const flags = { preferWebSockets: true, useResponsesLite: false };
+const provider: LocalProvider = { id: 'account-2', name: 'Account 2', apiKey: '', models: [{ ...flags, id: 'm', name: 'm', family: '', brand: '', modelFormat: 'openai', upstreamModelId: 'm', npm: '@ai-sdk/openai-compatible', apiBaseUrl: 'http://127.0.0.1:12345/v1', cost: { input: 0, output: 0 } }] };
 const member = { providerId: provider.id, modelId: 'm' };
 const receipt: PoolCapabilityReceipt = {
   member, endpointRevision: poolEndpointRevision({ providerId: provider.id, npm: '@ai-sdk/openai-compatible', baseURL: provider.models[0].apiBaseUrl, upstreamModelId: 'm' }),
@@ -43,6 +44,7 @@ describe('Codex pool route preparation', () => {
     const routes = await prepareAdmitted(base());
     expect(routes).toHaveLength(1);
     expect(resolveLocalProviderApiKey).toHaveBeenCalledWith(provider);
+    expect(createLanguageModel).toHaveBeenCalledWith(expect.objectContaining(flags));
     expect(createLanguageModel).toHaveBeenCalledWith(expect.objectContaining({ providerId: 'account-2', sessionId: 'verified-session', apiKey: 'fake' }));
     expect(routes[0].identity.account).toBe('account-2');
   });

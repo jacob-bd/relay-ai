@@ -1,6 +1,4 @@
-import { createLanguageModel } from '../provider-factory.js';
 import { resolveLocalProviderApiKey } from '../provider-catalog.js';
-import { providerRefreshToken } from '../provider-runtime.js';
 import { poolFreeStatus } from '../free-models.js';
 import type { FreePoolPreferences, LocalProvider } from '../types.js';
 import { translateRequest, type AnthropicRequest, type SdkCallParams } from '../sdk-adapter.js';
@@ -17,7 +15,7 @@ import { poolOutputCap } from './output-limit.js';
 import { claudePoolSignatures } from './claude-signatures.js';
 import { poolRouteKey } from './continuation.js';
 import { splitToolUseId } from '../proxy-shared.js';
-import { poolProviderHeaders } from './session-id.js';
+import { createPoolLanguageModel } from './provider-model.js';
 
 export function omitClaudeEffort(
   body: Record<string, unknown>, level: string | null,
@@ -131,13 +129,7 @@ export async function prepareClaudePoolRoutes(options: ClaudeRouteOptions): Prom
         if (until !== undefined && until > Date.now()) { return gone('cooling down after a failure'); }
         const apiKey = await resolveLocalProviderApiKey(provider);
         if (!apiKey) { return gone('no credential'); }
-        const languageModel = await createLanguageModel({
-          npm: npm, modelId: model.upstreamModelId, apiKey,
-          baseURL: model.apiBaseUrl, providerId: provider.id, authType: provider.authType,
-          oauthAccountId: provider.oauthAccountId, providerData: provider.providerData,
-          headers: poolProviderHeaders(provider, model, options.sessionId), sessionId: options.sessionId,
-          refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef),
-        });
+        const languageModel = await createPoolLanguageModel(provider, model, apiKey, options.sessionId);
         return { route: sdkPoolRoute({
           member, revision, freeStatus, catalogVerified: true, accessVerified: true,
           billingSafe: true, targets: receipt.targets, toolsVerified: receipt.tools,
