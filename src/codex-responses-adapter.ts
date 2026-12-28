@@ -530,7 +530,12 @@ export function translateResponsesInput(
   }
 
   const { system, remaining } = extractDeveloperAndInstructions(input, instructions);
-  const toolNames = annotateToolNamesFromCalls(remaining);
+  // IDs may repeat on later turns. Prefer the most recent preceding call,
+  // keeping the old whole-history lookup only for out-of-order results.
+  const toolNames = new Map<string, string>();
+  let fallbackNames: Map<string, string> | undefined;
+  const resultName = (id: string) => toolNames.get(id)
+    ?? (fallbackNames ??= annotateToolNamesFromCalls(remaining)).get(id) ?? 'unknown';
   const messages: ModelMessage[] = [];
   const deferredTools: ResponsesTool[] = [];
   let pendingReasoning = '';
@@ -561,6 +566,8 @@ export function translateResponsesInput(
     }
     if (item.type === 'function_call') {
       const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      const toolName = item.namespace ? flatNamespaceName(item.namespace, item.name) : item.name;
+      toolNames.set(rawId, toolName);
       const parts: Record<string, unknown>[] = [];
       if (pendingReasoning.trim()) {
         parts.push({ type: 'reasoning', text: pendingReasoning });
@@ -569,7 +576,7 @@ export function translateResponsesInput(
       const toolPart: Record<string, unknown> = {
         type: 'tool-call',
         toolCallId: rawId,
-        toolName: item.namespace ? flatNamespaceName(item.namespace, item.name) : item.name,
+        toolName,
         input: parseToolArguments(item.arguments),
       };
       if (thoughtSignature && npm === '@ai-sdk/google') {
@@ -588,10 +595,11 @@ export function translateResponsesInput(
       }
     } else if (item.type === 'function_call_output') {
       const { rawId } = splitToolUseId(item.call_id!);
-      const toolName = toolNames.get(rawId) ?? 'unknown';
+      const toolName = resultName(rawId);
       closeCall(rawId, pushToolResult(messages, rawId, toolName, item.output));
     } else if (item.type === 'tool_search_call') {
       const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      toolNames.set(rawId, TOOL_SEARCH_NAME);
       const parts: Record<string, unknown>[] = [];
       if (pendingReasoning.trim()) {
         parts.push({ type: 'reasoning', text: pendingReasoning });
@@ -626,6 +634,7 @@ export function translateResponsesInput(
       closeCall(rawId);
     } else if (item.type === 'custom_tool_call') {
       const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      toolNames.set(rawId, item.name);
       const parts: Record<string, unknown>[] = [];
       if (pendingReasoning.trim()) {
         parts.push({ type: 'reasoning', text: pendingReasoning });
@@ -642,7 +651,7 @@ export function translateResponsesInput(
       openCalls.add(rawId);
     } else if (item.type === 'custom_tool_call_output') {
       const { rawId } = splitToolUseId(item.call_id);
-      closeCall(rawId, pushToolResult(messages, rawId, toolNames.get(rawId) ?? 'unknown', item.output));
+      closeCall(rawId, pushToolResult(messages, rawId, resultName(rawId), item.output));
     } else if (item.type === 'agent_message') {
       const text = messageText(item.content);
       if (text.trim()) {

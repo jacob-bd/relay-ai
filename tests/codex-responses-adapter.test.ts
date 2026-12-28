@@ -47,6 +47,28 @@ describe('translateResponsesRequest max_output_tokens', () => {
 });
 
 describe('translateResponsesRequest', () => {
+  it('pairs results with the preceding tool when later turns reuse a call id', () => {
+    const params = translateResponsesInput([
+      { type: 'function_call', call_id: 'same::ts::first', namespace: 'mcp__repo', name: 'read', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'same', output: 'contents' },
+      { type: 'custom_tool_call', call_id: 'same', name: 'exec', input: 'read()' },
+      { type: 'custom_tool_call_output', call_id: 'same', output: 'result' },
+      { type: 'function_call', call_id: 'same', name: 'save', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'same', output: 'ok' },
+    ], undefined, '@ai-sdk/google');
+    const names = params.messages.flatMap(m => m.role === 'tool'
+      ? m.content.flatMap(part => part.type === 'tool-result' ? [part.toolName] : []) : []);
+    expect(names).toEqual(['mcp__repo__read', 'exec', 'save']);
+  });
+
+  it('preserves the fallback for results recorded before their call', () => {
+    const params = translateResponsesInput([
+      { type: 'function_call_output', call_id: 'later', output: 'ok' },
+      { type: 'function_call', call_id: 'later', name: 'save', arguments: '{}' },
+    ], undefined, '@ai-sdk/google');
+    expect(params.messages[0]).toMatchObject({ role: 'tool', content: [{ toolName: 'save' }] });
+  });
+
   it.each(['custom_tool_call', 'tool_search_call'] as const)('preserves a signed %s on Google replay', type => {
     const params = translateResponsesInput([
       { type, call_id: 'google_replay::ts::original-signature', name: 'exec', input: 'read()', arguments: { query: 'read' } } as any,
