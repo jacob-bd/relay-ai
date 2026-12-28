@@ -213,6 +213,18 @@ describe('free pool UI API', () => {
     expect(loadPreferences().freePool).toEqual(before);
   });
 
+  it.each(['check', 'verify'])('preserves Ready when only the provider cancels a %s', async action => {
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receiptFor()] } });
+    const before = loadPreferences().freePool;
+    const signal = new AbortController().signal;
+    fixture.verify.mockResolvedValueOnce({ status: 'skipped', reason: 'probe-failed', poolFailure: { kind: 'canceled' } });
+    const run = action === 'check' ? checkUiPoolMember : verifyUiPoolMember;
+    const result = await run(member.providerId, member.modelId, signal);
+    expect(result?.ok).toBe(false);
+    expect(signal.aborted).toBe(false);
+    expect(loadPreferences().freePool).toEqual(before);
+  });
+
   it('still clears Ready when a completed Retest all probe returns invalid output', async () => {
     savePreferences({ freePool: { enabled: true, members: [member], effort: 'auto', receipts: [receiptFor()] } });
     fixture.verify.mockResolvedValueOnce({ status: 'skipped', reason: 'probe-invalid-output' });

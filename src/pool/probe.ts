@@ -44,6 +44,7 @@ export async function probePoolModel(
     let finish = '';
     for await (const part of stream) {
       if (part.type === 'error') throw part.error;
+      if (part.type === 'abort') throw new DOMException('Provider canceled the probe', 'AbortError');
       if (part.type === 'tool-call') validTool = validTool !== false && isValidProbeCall(part);
       if (part.type === 'finish') {
         if (streamFinishError(part.finishReason, part.rawFinishReason)) throw new Error('invalid-finish');

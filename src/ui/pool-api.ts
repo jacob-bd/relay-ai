@@ -162,6 +162,7 @@ export async function verifyUiPoolMember(
       // Verification may return a skipped result on abort. Only completed tests change readiness.
       signal.throwIfAborted();
       if (result.status !== 'verified') {
+        if (result.poolFailure?.kind === 'canceled') return { ok: false, status: 'skipped', reason: 'verification-canceled' };
         if (result.poolFailure && (result.poolFailure.kind === 'disabled' || result.poolFailure.kind === 'missing')) {
           try {
             const currentPool = parseFreePool(loadPreferences().freePool);
@@ -294,6 +295,9 @@ export async function checkUiPoolMember(
       }
 
       const failure = result.poolFailure;
+      if (failure?.kind === 'canceled') {
+        return { ok: false, status: 'transient', transient: true, reason: 'Verification canceled', latencyMs };
+      }
       const rateLimited = failure?.kind === 'rate-limit' || failure?.kind === 'quota';
       const isTransient = rateLimited
         || failure?.kind === 'transient'

@@ -65,6 +65,19 @@ describe('pool command verification and health', () => {
   const member = receipt.member;
   const pass = { text: 'passed', tools: 'passed' } as const;
 
+  it('keeps a Ready receipt on provider cancellation of a single CLI test', async () => {
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receipt] } });
+    const before = loadPreferences().freePool;
+    const testModel = vi.fn(async () => ({ ok: false, poolFailure: { kind: 'canceled' } }));
+    vi.doMock('../src/test-model.js', () => ({ testModel, checkContextWindow: vi.fn() }));
+    try {
+      expect(await runPoolCommand(['test', member.providerId, member.modelId])).toBe(1);
+      expect(testModel).toHaveBeenCalledOnce();
+      expect(console.error).not.toHaveBeenCalled();
+      expect(loadPreferences().freePool).toEqual(before);
+    } finally { vi.doUnmock('../src/test-model.js'); }
+  });
+
   it.each(['base', 'first effort', 'last effort', 'health lookup'])(
     'keeps prior results and stops the interrupted check during %s', async phase => {
       const first = { ...member, providerId: 'first' };

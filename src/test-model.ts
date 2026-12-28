@@ -212,6 +212,7 @@ export async function testModel(
     let toolsPassed: boolean | undefined;
     for await (const part of stream) {
       if (part.type === 'error') throw part.error;
+      if (part.type === 'abort') throw new DOMException('Provider canceled the test', 'AbortError');
       if (part.type === 'text-delta') text += part.text;
       if (part.type === 'tool-call') toolsPassed = toolsPassed !== false && isValidProbeCall(part);
       if (part.type === 'finish') {
@@ -233,6 +234,11 @@ export async function testModel(
     rememberChatResult(providerId, modelId, true);
     return { ok: true, latencyMs, notChat: false, toolsPassed: toolsPassed === true };
   } catch (error) {
+    // Do not retry a canceled request even if its message mentions tools.
+    const classified = abortSignal.aborted ? undefined : poolFailure(error);
+    if (classified?.kind === 'canceled') {
+      return { ok: false, error: 'The test was canceled.', transient: true, poolFailure: classified };
+    }
     const errTxt = errorText(error);
     // Some OpenAI-compatible servers (e.g. vLLM / NIM) reject tool_choice="required" while still supporting tools in auto mode.
     if (!opts?.withoutTools && !opts?.autoToolChoice && !abortSignal.aborted
@@ -251,7 +257,6 @@ export async function testModel(
     // Never return raw upstream errors: they can contain keys, headers or request bodies.
     const status = upstreamHttpStatus(error, '');
     const text = errorText(error);
-    const classified = abortSignal.aborted ? undefined : poolFailure(error);
     const message = abortSignal.aborted ? 'No response within 30 seconds, or the test was cancelled.'
       : classified?.kind === 'disabled' && classified.note
         ? `Model unavailable: ${classified.note}.`

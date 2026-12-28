@@ -1102,6 +1102,10 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
   try {
     const { testModel } = await import('../test-model.js');
     const result = await testModel(body.providerId.trim(), body.modelId.trim(), controller.signal);
+    if (!result.ok && result.poolFailure?.kind === 'canceled') {
+      if (!res.destroyed) sendJson(res, 200, result);
+      return;
+    }
     if (!result.ok && !controller.signal.aborted) {
       invalidateUiPoolMember(body.providerId.trim(), body.modelId.trim());
       if (result.poolFailure) {

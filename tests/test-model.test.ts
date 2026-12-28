@@ -37,6 +37,17 @@ describe('context probe early stop', () => {
  });
 });
 describe('model reachability test', () => {
+ it.each([
+  { type: 'abort' },
+  { type: 'error', error: new DOMException('tool_choice was canceled', 'AbortError') },
+ ])('distinguishes a provider cancellation from a failed check ($type)', async event => {
+  const signal = new AbortController().signal;
+  mocks.stream.mockImplementation(() => parts({ type: 'text-delta', text: 'partial' }, event));
+  expect.soft(await probePoolModel({} as never, signal)).toMatchObject({ poolFailure: { kind: 'canceled' } });
+  expect.soft(await testModel('groq-2', 'test', signal)).toMatchObject({ ok: false, poolFailure: { kind: 'canceled' } });
+  expect(mocks.stream).toHaveBeenCalledTimes(2);
+  expect(signal.aborted).toBe(false);
+ });
  it.each(['error', 'other', 'content-filter'])('rejects partial text with an unconfirmed %s finish', async finishReason => {
   mocks.stream.mockReturnValue(parts({ type: 'text-delta', text: 'partial' }, { type: 'finish', finishReason }));
   expect((await testModel('groq-2', 'test')).ok).toBe(false);

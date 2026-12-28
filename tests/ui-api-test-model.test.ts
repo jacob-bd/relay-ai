@@ -3,7 +3,9 @@ import { EventEmitter } from 'node:events';
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
 const test = vi.hoisted(() => vi.fn());
 const pool = vi.hoisted(() => ({ verify: vi.fn(), invalidate: vi.fn() }));
-vi.mock('../src/ui/pool-api.js', () => ({ handlePoolApi: vi.fn(), verifyUiPoolMember: pool.verify, invalidateUiPoolMember: pool.invalidate }));
+const record = vi.hoisted(() => vi.fn());
+vi.mock('../src/registry/crud.js', async load => ({ ...await load<object>(), recordModelTestResult: record }));
+vi.mock('../src/ui/pool-api.js', () => ({ handlePoolApi: vi.fn(), verifyUiPoolMember: pool.verify, invalidateUiPoolMember: pool.invalidate, recordUiPoolTestFailure: vi.fn() }));
 vi.mock('../src/test-model.js', () => ({ testModel: test }));
 import { handleUiApiRequest } from '../src/ui/api.js';
 beforeEach(() => { pool.verify.mockReset(); pool.invalidate.mockReset(); test.mockReset(); test.mockResolvedValue({ ok:true,latencyMs:25 }); });
@@ -41,6 +43,13 @@ it('invalidates old pool readiness when the normal Test fails', async () => {
  await call({ providerId:'free',modelId:'m' });
  expect(pool.invalidate).toHaveBeenCalledWith('free','m');
  expect(pool.verify).not.toHaveBeenCalled();
+});
+it('keeps pool readiness and the test log when only the provider cancels', async () => {
+ record.mockClear();
+ test.mockResolvedValueOnce({ ok:false, poolFailure:{kind:'canceled'} });
+ expect((await call({providerId:'free',modelId:'m'})).body.ok).toBe(false);
+ expect(pool.invalidate).not.toHaveBeenCalled();
+ expect(record).not.toHaveBeenCalled();
 });
 it.each([false, true])('ignores a Test result after the client disconnects (ok=%s)', async ok => {
  const events = new EventEmitter();

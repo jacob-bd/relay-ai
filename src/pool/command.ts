@@ -165,7 +165,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
       }
       console.log('Test: 1 request, up to 1024 output tokens, no retries.');
       const result = await testModel(first, second, signal);
-      if (!result.ok) {
+      if (!result.ok && result.poolFailure?.kind !== 'canceled') {
         invalidateUiPoolMember(first, second);
         if (result.poolFailure) await recordUiPoolTestFailure(first, second, result.poolFailure);
       }
