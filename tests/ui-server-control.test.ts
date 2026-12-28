@@ -17,6 +17,10 @@ const { catalog, handle, key, load, listen, password, close } = vi.hoisted(() =>
 });
 
 vi.mock('../src/server/router.js', () => ({ startServer: listen }));
+vi.mock('node:os', async original => ({
+  ...await original<object>(),
+  networkInterfaces: () => { throw new Error('interface enumeration unavailable'); },
+}));
 vi.mock('../src/server/index.js', () => ({
   loadServerCatalog: load,
   resolveServerUpstreamApiKey: key,
@@ -73,6 +77,19 @@ describe('UI gateway lifecycle', () => {
     expect((await gateway.getServerStatus()).running).toBe(false);
     expect((await gateway.startGatewayServer(request)).ok).toBe(true);
     expect((await gateway.stopGatewayServer()).stopped).toBe(true);
+  });
+
+  it('keeps network mode usable and stoppable when address discovery fails', async () => {
+    vi.stubEnv('RELAY_AI_ADVERTISE_HOSTS', '');
+    try {
+      const started = await gateway.startGatewayServer({ ...request, listenMode: 'network', password: 'fake' });
+      expect(started).toMatchObject({ ok: true, status: { running: true, networkUrls: [] } });
+      expect(await gateway.getServerStatus()).toMatchObject({ running: true, networkUrls: [] });
+      expect((await gateway.stopGatewayServer()).stopped).toBe(true);
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('can stop and restart before the first catalog loads without binding the stale catalog', async () => {

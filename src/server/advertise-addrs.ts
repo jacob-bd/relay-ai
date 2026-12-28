@@ -5,7 +5,9 @@
 import { networkInterfaces } from 'node:os';
 
 export function getLocalIps(): Array<{ name: string; address: string }> {
-  const ifaces = networkInterfaces();
+  let ifaces: ReturnType<typeof networkInterfaces>;
+  try { ifaces = networkInterfaces(); }
+  catch { return []; } // Address hints are optional. Status and Stop must still work.
   const result: Array<{ name: string; address: string }> = [];
   for (const [name, iface] of Object.entries(ifaces)) {
     for (const addr of iface ?? []) {
