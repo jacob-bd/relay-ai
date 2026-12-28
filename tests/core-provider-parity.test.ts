@@ -226,13 +226,13 @@ describe('Core provider request parity', () => {
         { headers: { 'content-type': 'text/event-stream' } }) : Response.json(response));
       const reply = await generateText({
         model: await createRelayModel(route), prompt: 'hello', maxRetries: 0,
-        ...(override ? { providerOptions: { openai: { store: true, include: ['message.output_text.logprobs'] } } } : {}),
+        ...(override ? { providerOptions: { openai: { store: true, include: ['file_search_call.results'] } } } : {}),
       });
       expect(reply.text).toBe('OK');
       expect(requests).toHaveLength(1);
       expect(requests[0].body.stream === true).toBe(oauth);
       expect(requests[0].body.store).toBe(override);
-      expect(requests[0].body.include).toEqual(override ? ['message.output_text.logprobs'] : ['reasoning.encrypted_content']);
+      expect(requests[0].body.include).toEqual(override ? ['file_search_call.results'] : ['reasoning.encrypted_content']);
     });
 
   it.each([undefined, false])('applies Google thought summaries with explicit includeThoughts=%s', async includeThoughts => {

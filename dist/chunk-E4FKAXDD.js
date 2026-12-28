@@ -28,7 +28,7 @@ import {
   streamActivity,
   streamFinishError,
   writePrivateFileAtomically
-} from "./chunk-AENJVAOF.js";
+} from "./chunk-6Q7XEG3O.js";
 import {
   getTemplateById
 } from "./chunk-75RZD75S.js";
@@ -736,7 +736,7 @@ function openSdkStream(options) {
   const attempt = new AbortController();
   const abortSignal = options.abortSignal ? AbortSignal.any([options.abortSignal, attempt.signal]) : attempt.signal;
   const result = streamText({ onError: () => {
-  }, ...options, ...keepDeclaredTools(options), abortSignal });
+  }, ...options, ...passToolChoice(options), abortSignal });
   guardEagerStreamPromises(result);
   return { result, stream: cancelOnReturn(repairToolCalls(result.stream), attempt) };
 }
@@ -789,9 +789,25 @@ function repairGeneratedCalls(model) {
     }
   });
 }
-function keepDeclaredTools({ model, toolChoice }) {
+function dropsToolsForNone(model) {
   const provider = model?.provider;
-  return toolChoice === "none" && typeof provider === "string" && /anthropic|bedrock/i.test(provider) ? { toolChoice: void 0 } : {};
+  return typeof provider === "string" && /anthropic|bedrock/i.test(provider);
+}
+function passToolChoice({ model, toolChoice }) {
+  if (!toolChoice || toolChoice === "auto" || typeof model !== "object" || !model) return { model };
+  if (toolChoice === "none" && dropsToolsForNone(model)) return { model, toolChoice: void 0 };
+  const choice = typeof toolChoice === "string" ? { type: toolChoice } : toolChoice;
+  return {
+    toolChoice: void 0,
+    model: new Proxy(model, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target);
+        if (typeof value !== "function") return value;
+        if (key !== "doGenerate" && key !== "doStream") return value.bind(target);
+        return (options) => value.call(target, options.tools?.length ? { ...options, toolChoice: choice } : options);
+      }
+    })
+  };
 }
 function cancelOnReturn(stream, attempt) {
   return {
@@ -837,14 +853,17 @@ function* generatedParts(result) {
   for (const tc of result.toolCalls ?? []) yield { ...tc, type: "tool-call" };
 }
 async function generateTextStreamingIfRequired(args, forceStream = false) {
-  if (!forceStream && !isStreamOnlyModel(args.model)) return generateText({ ...args, ...keepDeclaredTools(args), model: repairGeneratedCalls(args.model) });
+  if (!forceStream && !isStreamOnlyModel(args.model)) {
+    const passed = passToolChoice(args);
+    return generateText({ ...args, ...passed, model: repairGeneratedCalls(passed.model) });
+  }
   const attempt = new AbortController();
   const abortSignal = args.abortSignal ? AbortSignal.any([args.abortSignal, attempt.signal]) : attempt.signal;
   let firstStreamError;
   const hosted = /* @__PURE__ */ new Set();
   const result = streamText({
     ...args,
-    ...keepDeclaredTools(args),
+    ...passToolChoice(args),
     abortSignal,
     onChunk: ({ chunk }) => {
       if (chunk.type === "tool-input-start" && chunk.providerExecuted) hosted.add(chunk.id);
@@ -2197,6 +2216,7 @@ async function createLanguageModelSingle(spec) {
     };
     model = createOpenAICompatible({
       ...options,
+      ...isDeepSeekReasoningModel(modelId) || /^https:\/\/api\.deepseek\.com(?:\/|$)/.test(baseURL ?? "") ? { transformRequestBody: withDeepSeekReasoningField } : {},
       fetch: activityFetch("fetch" in options ? options.fetch : void 0, { chatCompletions: true })
     })(modelId);
   } else if (npm === "@openrouter/ai-sdk-provider") {
@@ -2763,6 +2783,13 @@ var DEEPSEEK_V4_REASONING_ID = /^(?:[a-z0-9-]+\/)?deepseek-v4(?:\.\d+)?-(?:flash
 function isDeepSeekReasoningModel(modelId) {
   const lower = modelId.toLowerCase();
   return DEEPSEEK_V4_REASONING_ID.test(lower) || lower === "deepseek-reasoner" || lower === "deepseek-chat";
+}
+function withDeepSeekReasoningField(body) {
+  if (!Array.isArray(body.messages)) return body;
+  return {
+    ...body,
+    messages: body.messages.map((message) => message.role === "assistant" && message.tool_calls?.length && message.reasoning_content == null ? { ...message, reasoning_content: "" } : message)
+  };
 }
 var KIMI_REASONING_ID = /^(?:[a-z0-9-]+\/)?kimi-/;
 function isKimiReasoningModel(modelId) {
@@ -3683,4 +3710,4 @@ export {
   upstreamHttpStatus,
   anthropicErrorType
 };
-//# sourceMappingURL=chunk-CJIPV2ZP.js.map
+//# sourceMappingURL=chunk-E4FKAXDD.js.map

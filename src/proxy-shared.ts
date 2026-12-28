@@ -69,7 +69,7 @@ export function isTruncated(reason?: string): boolean {
 export function streamFinishError(reason?: string, rawReason?: string): string | undefined {
   if (reason === 'error') return 'Upstream stream failed';
   // Only undefined means the provider never finished. Some servers finish with "".
-  if (reason === 'other' && rawReason == null) return 'Upstream stream ended without a provider finish';
+  if ((reason === 'other' || reason === 'interrupted') && rawReason == null) return 'Upstream stream ended without a provider finish';
   return undefined;
 }
 

@@ -4,6 +4,7 @@ import { serializeToolResultContent } from '../proxy-shared.js';
 import { normalizeToolSchemaForNpm } from '../tool-schema.js';
 
 export interface CloudCodePart {
+  thoughtSignature?: string;
   text?: string;
   thought?: boolean;
   inlineData?: {
@@ -60,11 +61,16 @@ export interface SdkRequest {
 
 export interface TranslateRequestOptions {
   npm?: string;
+  /** Reasoning behind the latest tool-calling replies, oldest first; '' where there was none. */
   fallbackAssistantReasoning?: string[];
   maxTools?: number;
   /** Request-scoped transport headers (for example OpenCode Go conversation identity). */
   requestHeaders?: Record<string, string>;
 }
+
+// Antigravity fills in this base64 form of Google's documented placeholder when a call had no signature.
+const SKIP_SIGNATURE = 'skip_thought_signature_validator';
+const ENCODED_SKIP_SIGNATURE = Buffer.from(SKIP_SIGNATURE).toString('base64');
 
 export const UNSUPPORTED_VOICE_MESSAGE =
   'Voice transcription isn’t supported by Relay AI yet. Please type your message. Your coding session remains active.';
@@ -307,7 +313,6 @@ export function translateRequest(
   const systemInstructions: string[] = [];
   const sdkMessages: ModelMessage[] = [];
   const nameToIdList = new Map<string, string[]>();
-  const fallbackAssistantReasoning = [...(options.fallbackAssistantReasoning ?? [])];
 
   const request = ccReq.request || {};
 
@@ -322,6 +327,10 @@ export function translateRequest(
 
   // 2. Process contents messages
   const contents = request.contents || [];
+  // Only the latest replies are remembered, so line them up from the end of the conversation.
+  const remembered = options.fallbackAssistantReasoning ?? [];
+  let replyIndex = remembered.length
+    - contents.filter(msg => msg.role === 'model' && msg.parts.some(part => part.functionCall)).length;
   for (const msg of contents) {
     const role = msg.role;
 
@@ -352,9 +361,9 @@ export function translateRequest(
     const contentParts: any[] = [];
     const toolResults: any[] = [];
 
-    if (role === 'model' && hasFunctionCall && !hasAssistantReasoning) {
-      const fallback = fallbackAssistantReasoning.shift();
-      if (fallback?.trim()) {
+    if (role === 'model' && hasFunctionCall) {
+      const fallback = remembered[replyIndex++];
+      if (fallback?.trim() && !hasAssistantReasoning) {
         contentParts.push({ type: 'reasoning', text: fallback });
       }
     }
@@ -383,11 +392,14 @@ export function translateRequest(
         const name = part.functionCall.name;
         if (!nameToIdList.has(name)) nameToIdList.set(name, []);
         nameToIdList.get(name)!.push(id);
+        const signature = part.thoughtSignature === ENCODED_SKIP_SIGNATURE ? SKIP_SIGNATURE : part.thoughtSignature;
         contentParts.push({
           type: 'tool-call',
           toolCallId: id,
           toolName: name,
           input: part.functionCall.args || {},
+          ...(signature && options.npm === '@ai-sdk/google'
+            ? { providerOptions: { google: { thoughtSignature: signature } } } : {}),
         });
       } else if (part.functionResponse) {
         const name = part.functionResponse.name;

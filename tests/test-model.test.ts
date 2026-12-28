@@ -1,3 +1,4 @@
+import { passedToolChoice } from './helpers/passed-tool-choice.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ create: vi.fn(), stream: vi.fn() }));
 vi.mock('../src/core/model.js', () => ({ createRelayModel: mocks.create, createRegistryModel: mocks.create }));
@@ -157,7 +158,7 @@ describe('model reachability test', () => {
   mocks.stream.mockReturnValue(parts({ type: 'tool-call', toolName: 'relay_pool_probe', input: { value: 'ok' } }, { type: 'finish', finishReason: 'tool-calls' }));
   expect(await testModel('groq-2', 'test')).toMatchObject({ ok: true, toolsPassed: true });
   expect(mocks.stream).toHaveBeenCalledTimes(1);
-  expect(mocks.stream).toHaveBeenCalledWith(expect.objectContaining({ toolChoice: 'required' }));
+  expect(passedToolChoice(mocks.stream.mock.calls[0]![0])).toEqual({ type: 'required' });
  });
  it('falls back to auto tool choice if a server rejects tool_choice=required', async () => {
   mocks.stream

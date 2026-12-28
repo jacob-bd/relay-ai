@@ -1,3 +1,4 @@
+import { passedToolChoice } from './helpers/passed-tool-choice.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -141,7 +142,9 @@ describe('Antigravity free pool through the shared coordinator', () => {
     }));
     expect(res.status).toBe(200);
     expect(await res.text()).not.toContain('"functionCall"');
-    expect(vi.mocked(streamText).mock.calls.at(-1)?.[0]).toMatchObject({ toolChoice: 'none', tools: { write: {} } });
+    const sent = vi.mocked(streamText).mock.calls.at(-1)![0];
+    expect(sent.tools).toMatchObject({ write: {} });
+    expect(passedToolChoice(sent)).toEqual({ type: 'none' });
   });
   it('does not recover a JSON tool offered only to the failed member', async () => {
     const handle = await gateway([member('prov-a', 'm-a'), member('prov-b', 'm-b')]);
@@ -248,12 +251,12 @@ describe('Antigravity free pool through the shared coordinator', () => {
   it('passes a forced tool choice to the member', async () => {
     const a = member('prov-a', 'm-a');
     let seen: unknown;
-    scripts.set('m-a', args => { seen = args.toolChoice; return answers('ok')(args); });
+    scripts.set('m-a', args => { seen = passedToolChoice(args); return answers('ok')(args); });
     await (await post(await gateway([a]), STREAM, ask({
       tools: [{ functionDeclarations: [{ name: 'read', description: 'r', parameters: { type: 'object', properties: {} } }] }],
       toolConfig: { functionCallingConfig: { mode: 'ANY' } },
     }))).text();
-    expect(seen).toBe('required');
+    expect(seen).toEqual({ type: 'required' });
   });
 
   it('refuses a member whose receipt is not billing safe', async () => {

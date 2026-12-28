@@ -17,6 +17,7 @@
 - **Turning tools off is respected.** When a client disables tools for a request, Relay passes that on to providers that support it and drops any tool calls the model makes anyway.
 - **Antigravity treats JSON after text as text.** A JSON example that follows an explanation is shown instead of being run as a tool call.
 - **Unknown prices are not treated as free.** A model whose input or output price is missing no longer counts as free on that basis.
+- **Current AI provider libraries.** New installs already received these versions. Relay is now built and tested with them, so a dropped connection is still reported as an error and a reply is kept when a model calls a tool that was turned off.
 - **Updated model catalog.** Refreshed the bundled models.dev data for pricing, context windows and reasoning levels.
 
 ### Fixed
@@ -26,6 +27,7 @@
 - **Sign-ins are more reliable.** Expired logins refresh and retry in more places, and a refresh no longer overwrites a newer sign-in.
 - **Settings and provider edits are safer.** Simultaneous changes no longer overwrite each other, and Free Pool tests keep newer results.
 - **Claude Desktop recovery no longer gets stuck.** `relay-ai claude-app --restore` and the next launch recover after a crash and keep a copy of any file they could not verify. An unreadable settings file is left alone instead of being overwritten. Closing a session also works after Claude Desktop encrypts Relay's temporary profile.
+- **Gemini and DeepSeek tool use in Antigravity.** Gemini models such as 2.5 Flash no longer fail after their first tool call. DeepSeek no longer fails when it uses a tool without reasoning first, or in long sessions.
 - **Accounts sharing a model name stay separate.** The API server no longer sends one account's request through another.
 - **Long sessions use less memory.** Old conversation state is released.
 - **Codex phone and desktop handoff.** Removed Relay’s 48-hour minimum for idle conversations, which could block the other device. Codex now uses its own idle delay or your existing setting. No launch options are needed.

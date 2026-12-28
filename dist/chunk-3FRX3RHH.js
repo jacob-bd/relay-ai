@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 import {
   translateRequest
-} from "./chunk-2L2V5N27.js";
+} from "./chunk-LPQRY266.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
 import {
   createLanguageModel,
   openSdkStream
-} from "./chunk-CJIPV2ZP.js";
+} from "./chunk-E4FKAXDD.js";
 import {
   contextWindowError,
   getProviderModels,
@@ -21,7 +21,7 @@ import {
   supportsManualModels,
   vertexAnthropicSetupError,
   vertexModelDisplayName
-} from "./chunk-AENJVAOF.js";
+} from "./chunk-6Q7XEG3O.js";
 
 // src/registry/validate-manual-model.ts
 import { randomUUID } from "crypto";
@@ -161,4 +161,4 @@ export {
   addManualModel,
   removeManualModel
 };
-//# sourceMappingURL=chunk-3TE4YQW2.js.map
+//# sourceMappingURL=chunk-3FRX3RHH.js.map

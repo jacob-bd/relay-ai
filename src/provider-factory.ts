@@ -489,6 +489,8 @@ async function createLanguageModelSingle(spec: ProviderModelSpec): Promise<Langu
     };
     model = createOpenAICompatible({
       ...options,
+      ...(isDeepSeekReasoningModel(modelId) || /^https:\/\/api\.deepseek\.com(?:\/|$)/.test(baseURL ?? '')
+        ? { transformRequestBody: withDeepSeekReasoningField } : {}),
       fetch: activityFetch('fetch' in options ? options.fetch : undefined, { chatCompletions: true }),
     })(modelId);
   } else if (npm === '@openrouter/ai-sdk-provider') {
@@ -1384,6 +1386,17 @@ function isDeepSeekReasoningModel(modelId: string): boolean {
   return DEEPSEEK_V4_REASONING_ID.test(lower)
     || lower === 'deepseek-reasoner'
     || lower === 'deepseek-chat';
+}
+
+/** DeepSeek refuses a tool-calling reply without `reasoning_content`, even when the model did not reason. */
+function withDeepSeekReasoningField(body: Record<string, any>): Record<string, any> {
+  if (!Array.isArray(body.messages)) return body;
+  return {
+    ...body,
+    messages: body.messages.map((message: Record<string, any>) => (
+      message.role === 'assistant' && message.tool_calls?.length && message.reasoning_content == null
+        ? { ...message, reasoning_content: '' } : message)),
+  };
 }
 
 /** Optional `vendor/` prefix, same tolerance as `GLM_53_REASONING_ID`. */

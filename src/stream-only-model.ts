@@ -41,7 +41,7 @@ export function openSdkStream(options: Parameters<typeof streamText>[0]) {
   const abortSignal = options.abortSignal ? AbortSignal.any([options.abortSignal, attempt.signal]) : attempt.signal;
   // Adapters handle error events. The SDK default also dumps the raw
   // provider error (including response data) to the terminal.
-  const result = streamText({ onError: () => {}, ...options, ...keepDeclaredTools(options), abortSignal });
+  const result = streamText({ onError: () => {}, ...options, ...passToolChoice(options), abortSignal });
   guardEagerStreamPromises(result);
   return { result, stream: cancelOnReturn(repairToolCalls(result.stream), attempt) };
 }
@@ -106,9 +106,28 @@ function repairGeneratedCalls<T>(model: T): T {
 
 /** Claude and Bedrock SDKs drop the tool list for 'none', and Bedrock then drops earlier tool
  * results too. Send the list without a choice. The adapters already discard unwanted calls. */
-function keepDeclaredTools({ model, toolChoice }: { model?: unknown; toolChoice?: unknown }): { toolChoice?: undefined } {
+function dropsToolsForNone(model: unknown): boolean {
   const provider = (model as { provider?: unknown } | undefined)?.provider;
-  return toolChoice === 'none' && typeof provider === 'string' && /anthropic|bedrock/i.test(provider) ? { toolChoice: undefined } : {};
+  return typeof provider === 'string' && /anthropic|bedrock/i.test(provider);
+}
+
+/** Give the tool choice to the provider but not to the SDK, which since 7.1 fails the whole reply
+ * when the model ignores it. The adapters drop unwanted calls and keep the text. */
+function passToolChoice<M>({ model, toolChoice }: { model: M; toolChoice?: unknown }): { model: M; toolChoice?: undefined } {
+  if (!toolChoice || toolChoice === 'auto' || typeof model !== 'object' || !model) return { model };
+  if (toolChoice === 'none' && dropsToolsForNone(model)) return { model, toolChoice: undefined };
+  const choice = typeof toolChoice === 'string' ? { type: toolChoice } : toolChoice;
+  return {
+    toolChoice: undefined,
+    model: new Proxy(model, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target);
+        if (typeof value !== 'function') return value;
+        if (key !== 'doGenerate' && key !== 'doStream') return value.bind(target);
+        return (options: { tools?: unknown[] }) => value.call(target, options.tools?.length ? { ...options, toolChoice: choice } : options);
+      },
+    }),
+  };
 }
 
 function cancelOnReturn<T>(stream: AsyncIterable<T>, attempt: AbortController): AsyncIterable<T> {
@@ -177,7 +196,10 @@ export function* generatedParts(result: GeneratedText): Generator<ReplyPart> {
  * collected into the same fields. Other models are unchanged.
  */
 export async function generateTextStreamingIfRequired(args: GenerateTextArgs, forceStream = false): Promise<GeneratedText> {
-  if (!forceStream && !isStreamOnlyModel(args.model)) return generateText({ ...args, ...keepDeclaredTools(args), model: repairGeneratedCalls(args.model) });
+  if (!forceStream && !isStreamOnlyModel(args.model)) {
+    const passed = passToolChoice(args);
+    return generateText({ ...args, ...passed, model: repairGeneratedCalls(passed.model) });
+  }
 
   const attempt = new AbortController();
   const abortSignal = args.abortSignal ? AbortSignal.any([args.abortSignal, attempt.signal]) : attempt.signal;
@@ -185,7 +207,7 @@ export async function generateTextStreamingIfRequired(args: GenerateTextArgs, fo
   const hosted = new Set<string>();
   const result = streamText({
     ...(args as Parameters<typeof streamText>[0]),
-    ...keepDeclaredTools(args),
+    ...passToolChoice(args),
     abortSignal,
     onChunk: ({ chunk }) => {
       if (chunk.type === 'tool-input-start' && chunk.providerExecuted) hosted.add(chunk.id);

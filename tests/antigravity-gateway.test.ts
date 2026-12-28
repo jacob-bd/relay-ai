@@ -1,3 +1,4 @@
+import { passedToolChoice } from './helpers/passed-tool-choice.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { generateText, streamText } from 'ai';
 import { createLanguageModel } from '../src/provider-factory.js';
@@ -1108,7 +1109,9 @@ describe('cloud-code-gateway', () => {
       toolConfig: { functionCallingConfig: { mode: 'NONE' } },
     });
     expect(candidates[0].content.parts).toEqual([{ text }]);
-    expect(vi.mocked(streamText).mock.calls.at(-1)?.[0]).toMatchObject({ toolChoice: 'none', tools: { read: {} } });
+    const sent = vi.mocked(streamText).mock.calls.at(-1)![0];
+    expect(sent.tools).toMatchObject({ read: {} });
+    expect(passedToolChoice(sent)).toEqual({ type: 'none' });
   });
   it.each(['empty', 'throw'])('keeps HTTP error status for a pre-stream %s failure', async mode => {
     vi.mocked(streamText).mockReturnValueOnce({ stream: (async function* () {

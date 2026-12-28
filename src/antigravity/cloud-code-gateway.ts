@@ -357,8 +357,10 @@ export async function startCloudCodeGateway(
           };
           const requestOptions = optionsFor(route);
           const rememberReasoning = (reasoning: string, answeredBy?: AntigravityRoute) => {
-            if (!conversationKey || !shouldEchoReasoningForRoute(answeredBy ?? route)) return;
-            rememberReasoningEcho(reasoningEchoesByConversation, conversationKey, reasoning);
+            if (!conversationKey) return;
+            // Keep an empty entry for the others, so each reply still lines up with its own reasoning.
+            rememberReasoningEcho(reasoningEchoesByConversation, conversationKey,
+              shouldEchoReasoningForRoute(answeredBy ?? route) ? reasoning : '');
           };
 
           if (isStream) {
@@ -562,10 +564,8 @@ function reasoningEchoOptionsForRoute(
 }
 
 function rememberReasoningEcho(cache: RecentSessions<string[]>, key: string, reasoning: string): void {
-  const normalized = reasoning.trim();
-  if (!normalized) return;
   const existing = cache.get(key) ?? [];
-  existing.push(normalized);
+  existing.push(reasoning.trim());
   cache.set(key, existing.slice(-MAX_REASONING_ECHOES_PER_CONVERSATION));
 }
 
@@ -1019,7 +1019,7 @@ function unaryCloudResponse(
       part.functionCall = cloudFunctionCall(part.functionCall);
     } else if (part.thought) reasoning += part.text;
   }
-  if (reasoning && hasCall) options.onReasoningWithToolCall?.(reasoning);
+  if (hasCall) options.onReasoningWithToolCall?.(reasoning);
   if (!parts.length) parts.push({ text: '' });
   const promptTokenCount = usage?.inputTokens ?? 0;
   const candidatesTokenCount = usage?.outputTokens ?? 0;
@@ -1125,10 +1125,10 @@ async function writeCloudCodeStream(
     textBuffer = '';
     sentProse = true;
   };
-  const onCall = (call: GeminiCall) => {
+  const onCall = (call: GeminiCall, thoughtSignature?: string) => {
     hasCall = true;
     log('[gateway] tool-call: ' + call.name);
-    emit({ functionCall: cloudFunctionCall(call) });
+    emit({ functionCall: cloudFunctionCall(call), thoughtSignature });
   };
   const onText = (text: string) => {
     if (options.trace) log('[gateway] text-delta: ' + JSON.stringify(text.slice(0, 500)));
@@ -1143,7 +1143,7 @@ async function writeCloudCodeStream(
   let finish: CloudFinish;
   try {
     finish = await readCloudStream(stream, part => {
-      if ('functionCall' in part) onCall(part.functionCall);
+      if ('functionCall' in part) onCall(part.functionCall, part.thoughtSignature);
       else if (part.thought) {
         if (textBuffer) flushJson();
         reasoning += part.text;
@@ -1175,7 +1175,7 @@ async function writeCloudCodeStream(
   emit({ finishReason: reason, usage: {
     promptTokens: usage?.inputTokens ?? 0, completionTokens: usage?.outputTokens ?? 0,
   } });
-  if (hasCall && reasoning.trim()) options.onReasoningWithToolCall?.(reasoning);
+  if (hasCall) options.onReasoningWithToolCall?.(reasoning);
   res.end();
   return true;
 }

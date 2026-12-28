@@ -1,11 +1,14 @@
-import { isProviderTool, isToolInput, wrapToolInput, type FullStreamPart } from '../proxy-shared.js';
+import { grabRoundTripSignature, isProviderTool, isToolInput, wrapToolInput, type FullStreamPart } from '../proxy-shared.js';
 
 export type GeminiCall = { name: string; args: Record<string, unknown> };
+/** Gemini rejects the next turn unless the client returns this signature beside the call. */
+type GeminiCallPart = { functionCall: GeminiCall; thoughtSignature?: string };
 
 export interface CloudCodeChunkOptions {
   text?: string;
   thought?: string;
   functionCall?: GeminiCall;
+  thoughtSignature?: string;
   modelVersion: string;
   responseId: string;
   finishReason?: 'STOP' | 'MAX_TOKENS' | 'OTHER' | string;
@@ -51,13 +54,17 @@ export function mapFinishReason(reason: string): string {
   return 'OTHER';
 }
 
-type ToolPart = Pick<FullStreamPart, 'id' | 'toolCallId' | 'toolName' | 'input' | 'invalid' | 'delta' | 'providerExecuted'>;
-export type GeminiPart = { text: string; thought?: true } | { functionCall: GeminiCall };
+type ToolPart = Pick<FullStreamPart, 'id' | 'toolCallId' | 'toolName' | 'input' | 'invalid' | 'delta' | 'providerExecuted' | 'providerMetadata'>;
+export type GeminiPart = { text: string; thought?: true } | GeminiCallPart;
+
+function googleSignature(part: ToolPart): string | undefined {
+  return part.providerMetadata?.google ? grabRoundTripSignature(part as FullStreamPart) : undefined;
+}
 
 /** Both Gemini surfaces receive SDK v7 input fragments by id and completed
  * calls by toolCallId. Publish a batch only after a successful finish. */
 export class GeminiToolCalls {
-  private readonly inputs = new Map<string, { name?: string; json: string }>();
+  private readonly inputs = new Map<string, { name?: string; json: string; signature?: string }>();
   private readonly hosted = new Set<string>();
   private readonly seen = new Set<string>();
   private readonly calls: GeminiCall[] = [];
@@ -101,7 +108,8 @@ export class GeminiToolCalls {
     if (existing) {
       if (existing.name && part.toolName && existing.name !== part.toolName) this.invalid = 'Conflicting tool names';
       existing.name ??= part.toolName;
-    } else this.inputs.set(id, { name: part.toolName, json: '' });
+      existing.signature ??= googleSignature(part);
+    } else this.inputs.set(id, { name: part.toolName, json: '', signature: googleSignature(part) });
   }
 
   append(part: ToolPart) {
@@ -137,7 +145,8 @@ export class GeminiToolCalls {
     const call = { name, args: wrapToolInput(args) };
     if (!isToolInput(args)) this.cutOff.add(call);
     this.calls.push(call);
-    if (this.send) this.pending.push({ functionCall: call });
+    const thoughtSignature = googleSignature(part) ?? buffer?.signature;
+    if (this.send) this.pending.push({ functionCall: call, ...(thoughtSignature ? { thoughtSignature } : {}) });
   }
 
   finish(reason: string) {
@@ -168,7 +177,10 @@ export function formatCloudCodeChunk(opts: CloudCodeChunkOptions): Record<string
     parts.push({ text: opts.text });
   }
   if (opts.functionCall) {
-    parts.push({ functionCall: opts.functionCall });
+    parts.push({
+      functionCall: opts.functionCall,
+      ...(opts.thoughtSignature ? { thoughtSignature: opts.thoughtSignature } : {}),
+    });
   }
   if (parts.length === 0 && !opts.finishReason) {
     parts.push({ text: '' });

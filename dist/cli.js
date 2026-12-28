@@ -78,10 +78,10 @@ import {
   upstreamModelId,
   waitForCodexAppQuit,
   windowsMainExecutableCandidates
-} from "./chunk-IZDALKPP.js";
+} from "./chunk-T7URUG5U.js";
 import {
   warnDisabledPoolMembers
-} from "./chunk-SMW6PZMT.js";
+} from "./chunk-M2FHD2LI.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
@@ -89,8 +89,8 @@ import "./chunk-K3VLZXMD.js";
 import {
   addManualModel,
   removeManualModel
-} from "./chunk-3TE4YQW2.js";
-import "./chunk-2L2V5N27.js";
+} from "./chunk-3FRX3RHH.js";
+import "./chunk-LPQRY266.js";
 import {
   TRUST_SYSTEM_CERTS_NOTICE,
   UNTRUSTED_CERTIFICATE_CODE,
@@ -117,7 +117,7 @@ import {
   toggleProviderEnabled,
   updateCustomEndpointProvider,
   zenRegistryStub
-} from "./chunk-INWYOMCR.js";
+} from "./chunk-GJ4T5MGH.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -174,7 +174,7 @@ import {
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-2DKOU7BM.js";
+} from "./chunk-RLSMEGEG.js";
 import {
   PoolHealthStore,
   buildAntigravityRoutes,
@@ -216,7 +216,7 @@ import {
   routableModelsForTarget,
   syntheticTemplate,
   toOAuthRegistryId
-} from "./chunk-OZF6DCON.js";
+} from "./chunk-KSYCY6ZU.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -253,7 +253,7 @@ import {
   thinkingProviderOptions,
   upstreamHttpStatus,
   withAnthropicThinkingDisplay
-} from "./chunk-CJIPV2ZP.js";
+} from "./chunk-E4FKAXDD.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -288,6 +288,7 @@ import {
   getModelDisplayNameOverride,
   getProviderModels,
   getProxyDebugLogPath,
+  grabRoundTripSignature,
   isClinePassOAuth,
   isFreeStatus,
   isModelsDevCacheStale,
@@ -349,7 +350,7 @@ import {
   vertexModelDisplayName,
   wrapToolInput,
   writeSecureLogLine
-} from "./chunk-AENJVAOF.js";
+} from "./chunk-6Q7XEG3O.js";
 import {
   filterTemplates,
   getTemplateById,
@@ -3544,7 +3545,7 @@ async function runModelContextMenu(providerId, model) {
     if (choice === "test") {
       const spinner10 = p8.spinner();
       spinner10.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-BO3UN5AS.js");
+      const { testModel } = await import("./test-model-DIBCQAVI.js");
       const result = await testModel(providerId, current.id);
       spinner10.stop("");
       if (!result.ok) {
@@ -8405,6 +8406,8 @@ import http from "http";
 // src/antigravity/request-adapter.ts
 import { randomUUID as randomUUID2 } from "crypto";
 import { tool, jsonSchema } from "ai";
+var SKIP_SIGNATURE = "skip_thought_signature_validator";
+var ENCODED_SKIP_SIGNATURE = Buffer.from(SKIP_SIGNATURE).toString("base64");
 var UNSUPPORTED_VOICE_MESSAGE = "Voice transcription isn\u2019t supported by Relay AI yet. Please type your message. Your coding session remains active.";
 var OMITTED_VOICE_TEXT = "[Voice recording omitted because transcription is not supported by Relay AI.]";
 function isSupportedImage(part) {
@@ -8589,7 +8592,6 @@ function translateRequest(ccReq, options = {}) {
   const systemInstructions = [];
   const sdkMessages = [];
   const nameToIdList = /* @__PURE__ */ new Map();
-  const fallbackAssistantReasoning = [...options.fallbackAssistantReasoning ?? []];
   const request2 = ccReq.request || {};
   if (request2.systemInstruction?.parts) {
     for (const part of request2.systemInstruction.parts) {
@@ -8599,6 +8601,8 @@ function translateRequest(ccReq, options = {}) {
     }
   }
   const contents = request2.contents || [];
+  const remembered = options.fallbackAssistantReasoning ?? [];
+  let replyIndex = remembered.length - contents.filter((msg) => msg.role === "model" && msg.parts.some((part) => part.functionCall)).length;
   for (const msg of contents) {
     const role2 = msg.role;
     if (role2 === "system") {
@@ -8623,9 +8627,9 @@ function translateRequest(ccReq, options = {}) {
     }
     const contentParts = [];
     const toolResults = [];
-    if (role2 === "model" && hasFunctionCall && !hasAssistantReasoning) {
-      const fallback = fallbackAssistantReasoning.shift();
-      if (fallback?.trim()) {
+    if (role2 === "model" && hasFunctionCall) {
+      const fallback = remembered[replyIndex++];
+      if (fallback?.trim() && !hasAssistantReasoning) {
         contentParts.push({ type: "reasoning", text: fallback });
       }
     }
@@ -8653,11 +8657,13 @@ function translateRequest(ccReq, options = {}) {
         const name = part.functionCall.name;
         if (!nameToIdList.has(name)) nameToIdList.set(name, []);
         nameToIdList.get(name).push(id);
+        const signature = part.thoughtSignature === ENCODED_SKIP_SIGNATURE ? SKIP_SIGNATURE : part.thoughtSignature;
         contentParts.push({
           type: "tool-call",
           toolCallId: id,
           toolName: name,
-          input: part.functionCall.args || {}
+          input: part.functionCall.args || {},
+          ...signature && options.npm === "@ai-sdk/google" ? { providerOptions: { google: { thoughtSignature: signature } } } : {}
         });
       } else if (part.functionResponse) {
         const name = part.functionResponse.name;
@@ -8728,6 +8734,9 @@ function mapFinishReason(reason) {
   if (reason === "content-filter") return "SAFETY";
   return "OTHER";
 }
+function googleSignature(part) {
+  return part.providerMetadata?.google ? grabRoundTripSignature(part) : void 0;
+}
 var GeminiToolCalls = class {
   constructor(send, allowed) {
     this.send = send;
@@ -8773,7 +8782,8 @@ var GeminiToolCalls = class {
     if (existing) {
       if (existing.name && part.toolName && existing.name !== part.toolName) this.invalid = "Conflicting tool names";
       existing.name ??= part.toolName;
-    } else this.inputs.set(id, { name: part.toolName, json: "" });
+      existing.signature ??= googleSignature(part);
+    } else this.inputs.set(id, { name: part.toolName, json: "", signature: googleSignature(part) });
   }
   append(part) {
     if (this.off) return;
@@ -8811,7 +8821,8 @@ var GeminiToolCalls = class {
     const call = { name, args: wrapToolInput(args) };
     if (!isToolInput(args)) this.cutOff.add(call);
     this.calls.push(call);
-    if (this.send) this.pending.push({ functionCall: call });
+    const thoughtSignature = googleSignature(part) ?? buffer?.signature;
+    if (this.send) this.pending.push({ functionCall: call, ...thoughtSignature ? { thoughtSignature } : {} });
   }
   finish(reason) {
     if (reason === "MAX_TOKENS" || reason === "SAFETY") {
@@ -8834,7 +8845,10 @@ function formatCloudCodeChunk(opts) {
     parts.push({ text: opts.text });
   }
   if (opts.functionCall) {
-    parts.push({ functionCall: opts.functionCall });
+    parts.push({
+      functionCall: opts.functionCall,
+      ...opts.thoughtSignature ? { thoughtSignature: opts.thoughtSignature } : {}
+    });
   }
   if (parts.length === 0 && !opts.finishReason) {
     parts.push({ text: "" });
@@ -10070,8 +10084,12 @@ async function startCloudCodeGateway(routes, opts = {}) {
           };
           const requestOptions = optionsFor(route);
           const rememberReasoning = (reasoning, answeredBy) => {
-            if (!conversationKey2 || !shouldEchoReasoningForRoute(answeredBy ?? route)) return;
-            rememberReasoningEcho(reasoningEchoesByConversation, conversationKey2, reasoning);
+            if (!conversationKey2) return;
+            rememberReasoningEcho(
+              reasoningEchoesByConversation,
+              conversationKey2,
+              shouldEchoReasoningForRoute(answeredBy ?? route) ? reasoning : ""
+            );
           };
           if (isStream) {
             handleStreamingRequest(res, route, baseProviderOptions, parsed, log14, {
@@ -10258,10 +10276,8 @@ function reasoningEchoOptionsForRoute(route, conversationKey2, cache2) {
   return existing?.length ? { fallbackAssistantReasoning: existing } : {};
 }
 function rememberReasoningEcho(cache2, key, reasoning) {
-  const normalized = reasoning.trim();
-  if (!normalized) return;
   const existing = cache2.get(key) ?? [];
-  existing.push(normalized);
+  existing.push(reasoning.trim());
   cache2.set(key, existing.slice(-MAX_REASONING_ECHOES_PER_CONVERSATION));
 }
 async function handleCloudCodeForwardRequest(res, route, parsed, lowerUrl, log14) {
@@ -10633,7 +10649,7 @@ function unaryCloudResponse(route, options, parts, { reason, usage }) {
       part.functionCall = cloudFunctionCall(part.functionCall);
     } else if (part.thought) reasoning += part.text;
   }
-  if (reasoning && hasCall) options.onReasoningWithToolCall?.(reasoning);
+  if (hasCall) options.onReasoningWithToolCall?.(reasoning);
   if (!parts.length) parts.push({ text: "" });
   const promptTokenCount = usage?.inputTokens ?? 0;
   const candidatesTokenCount = usage?.outputTokens ?? 0;
@@ -10723,10 +10739,10 @@ async function writeCloudCodeStream(stream, res, route, ctx) {
     textBuffer = "";
     sentProse = true;
   };
-  const onCall = (call) => {
+  const onCall = (call, thoughtSignature) => {
     hasCall = true;
     log14("[gateway] tool-call: " + call.name);
-    emit({ functionCall: cloudFunctionCall(call) });
+    emit({ functionCall: cloudFunctionCall(call), thoughtSignature });
   };
   const onText = (text7) => {
     if (options.trace) log14("[gateway] text-delta: " + JSON.stringify(text7.slice(0, 500)));
@@ -10740,7 +10756,7 @@ async function writeCloudCodeStream(stream, res, route, ctx) {
   let finish;
   try {
     finish = await readCloudStream(stream, (part) => {
-      if ("functionCall" in part) onCall(part.functionCall);
+      if ("functionCall" in part) onCall(part.functionCall, part.thoughtSignature);
       else if (part.thought) {
         if (textBuffer) flushJson();
         reasoning += part.text;
@@ -10770,7 +10786,7 @@ async function writeCloudCodeStream(stream, res, route, ctx) {
     promptTokens: usage?.inputTokens ?? 0,
     completionTokens: usage?.outputTokens ?? 0
   } });
-  if (hasCall && reasoning.trim()) options.onReasoningWithToolCall?.(reasoning);
+  if (hasCall) options.onReasoningWithToolCall?.(reasoning);
   res.end();
   return true;
 }
@@ -18423,7 +18439,7 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-OFQFOOES.js");
+      const { stopUiServer } = await import("./ui-command-4LYOJN7C.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
@@ -18436,11 +18452,11 @@ Options:
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-OFQFOOES.js");
+    const { runUiCommand } = await import("./ui-command-4LYOJN7C.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-AYA4N6NI.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-3KFEOJNZ.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;
