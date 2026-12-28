@@ -193,7 +193,8 @@ it.each(['Chat API', 'Codex'])('%s completes a finished Chat SSE turn when the p
     choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
     usage: { prompt_tokens: 23, completion_tokens: 17, total_tokens: 40 },
   };
-  res.write('data: ' + JSON.stringify(finish) + '\r\n\r\ndata: [DONE]\r\n\r\n');
+  const marker = name === 'Chat API' ? 'id: 42\r\ndata: [DONE]\r\nretry: 3000' : 'data: [DONE]';
+  res.write('data: ' + JSON.stringify(finish) + '\r\n\r\n' + marker + '\r\n\r\n');
   const keepalive = setInterval(() => res.write(': keepalive\n\n'), 25);
   try {
     await closed;

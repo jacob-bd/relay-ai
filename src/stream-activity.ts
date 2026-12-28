@@ -4,10 +4,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 export const streamActivity = new AsyncLocalStorage<() => void>();
 
 // OpenAI-compatible SDK streams discard [DONE] and wait for EOF to emit finish.
-// Look only for a standalone data event. A full line plus optional initial BOM
-// fits in 15 bytes. Saturating at 16 rules out longer lines without storing them.
+// Only one data field is allowed. The longest meaningful line, "event: message"
+// plus an optional initial BOM, fits in 17 bytes. No payload buffering.
 function chatDoneScanner() {
-  const line = Buffer.allocUnsafe(16);
+  const line = Buffer.allocUnsafe(18);
   let size = 0;
   let first = true;
   let cr = false;
@@ -26,9 +26,15 @@ function chatDoneScanner() {
       if (size === start) {
         if (event === 'done') return true;
         event = 'empty';
-      } else if (line[start] !== 58) { // Ignore SSE comments.
-        const data = size - start <= 12 ? line.toString('latin1', start, size) : '';
-        event = event === 'empty' && (data === 'data: [DONE]' || data === 'data:[DONE]') ? 'done' : 'other';
+      } else if (line[start] !== 58 && event !== 'other') { // Ignore SSE comments.
+        // id and retry affect reconnection only. Check their field names even
+        // when their values exceed the retained prefix. Skip large JSON lines.
+        const field = size === line.length && line[start] === 100 ? '' : line.toString('latin1', start, size);
+        if (field === 'data: [DONE]' || field === 'data:[DONE]') {
+          event = event === 'empty' ? 'done' : 'other';
+        } else if (!/^(?:id|retry)(?::|$)|^event: ?(?:message)?$/.test(field)) {
+          event = 'other';
+        }
       }
       size = 0;
     }

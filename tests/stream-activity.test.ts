@@ -48,7 +48,12 @@ describe('Chat Completions SSE terminal marker', () => {
     return { reader, cancel };
   }
 
-  it.each(['data:[DONE]\r\n\r\n', ': ping\ndata: [DONE]\n\n', '\ufeffdata: [DONE]\r: ping\r\r'])(
+  it.each([
+    'data:[DONE]\r\n\r\n', ': ping\ndata: [DONE]\n\n', '\ufeffdata: [DONE]\r: ping\r\r',
+    'id: 01234567890123456789\ndata: [DONE]\n\n', 'data: [DONE]\nretry: 3000\n\n',
+    'event: message\ndata: [DONE]\n\n',
+    '\ufeffid: 12345678901234567890\r\nretry:1000\r\ndata:[DONE]\r\n\r\n',
+  ])(
     'releases a stalled reader after a complete split event %j', async text => {
       const { reader, cancel } = await mockSse(text);
       try {
@@ -64,6 +69,8 @@ describe('Chat Completions SSE terminal marker', () => {
     const messages = [
       'data: [DONE]\r\ndata: {}\r\n\r\n', 'data: foo\n' + end, 'event: other\n' + end,
       'data:  [DONE]\n\n', 'data: [DONE] \n\n', 'data: {"content":"data: [DONE]"}\n\n',
+      'id: 42\ndata: [DONE]\nevent: other\n\n', 'data: [DONE]\nretry: 3000\ndata:\n\n',
+      'idle: x\n' + end, 'retryx: 1234\n' + end, 'id: 42\n\n',
     ];
     const pending = await Promise.all([
       ...messages.map(message => mockSse(message)), mockSse(end, { chat: false }),
