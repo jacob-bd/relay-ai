@@ -457,7 +457,13 @@ export function findCodexProxyRoute(
   const providerSeparator = bareRequestedModel.indexOf('__');
   if (providerSeparator > 0) {
     const requestedProvider = bareRequestedModel.slice(0, providerSeparator);
-    const requestedIds = codexRouteLookupIds(bareRequestedModel.slice(providerSeparator + 2));
+    const requestedId = bareRequestedModel.slice(providerSeparator + 2);
+    // An organization is part of a model id. Try both catalog conventions
+    // before legacy lookups that drop everything up to the first slash.
+    const exact = routes.find(route => route.providerId === requestedProvider
+      && (route.modelId === bareRequestedModel || route.modelId === requestedId));
+    if (exact) return exact;
+    const requestedIds = codexRouteLookupIds(requestedId);
     const providerRoute = routes.find(route => {
       if (route.providerId !== requestedProvider) return false;
       const routeIds = codexRouteLookupIds(route.modelId);
@@ -532,18 +538,24 @@ export function modelCacheKey(modelId: string, sessionId?: string): string {
   return sessionId ? `${modelId}\u0000session:${sessionId}` : modelId;
 }
 
+// Each proxy owns a fixed route array. Two accounts may expose the same
+// model id, so a multi-route cache uses the route slot, never the alias.
+function cacheRouteId(routes: CodexProxyRoute[], route: CodexProxyRoute): string {
+  return routes.length === 1 ? route.modelId : String(routes.indexOf(route));
+}
+
 export async function resolveModel(
   routes: CodexProxyRoute[],
   models: Map<string, LanguageModel>,
-  requestedModel: string,
+  requestedModel: string | CodexProxyRoute,
   options: {
     sessionId?: string;
     create?: (route: CodexProxyRoute, sessionId: string) => Promise<LanguageModel>;
   } = {},
 ): Promise<{ route: CodexProxyRoute; languageModel: LanguageModel } | undefined> {
-  const route = findCodexProxyRoute(routes, requestedModel);
+  const route = typeof requestedModel === 'string' ? findCodexProxyRoute(routes, requestedModel) : requestedModel;
   if (!route) return undefined;
-  const key = modelCacheKey(route.modelId, options.sessionId);
+  const key = modelCacheKey(cacheRouteId(routes, route), options.sessionId);
   let languageModel = models.get(key);
   if (!languageModel) {
     if (!options.sessionId || !options.create) return undefined;
@@ -880,6 +892,8 @@ export async function startCodexProxy(
   const nativePayloadRelay = mixedNative ? createNativePayloadRelay({}) : undefined;
   silenceSdkWarnings();
 
+  // Keep cache identity and refreshed credentials local to this launch.
+  routes = routes.map(route => ({ ...route }));
   const models = new Map<string, LanguageModel>();
   const createModel = (route: CodexProxyRoute, sessionId?: string) => createLanguageModel({
     npm: route.npm,
@@ -898,7 +912,7 @@ export async function startCodexProxy(
   });
   // Launch-time models serve requests that carry no conversation id. Session
   // models are created on demand so OpenAI prompt-cache keys follow the thread.
-  for (const route of routes) models.set(route.modelId, await createModel(route));
+  for (const route of routes) models.set(cacheRouteId(routes, route), await createModel(route));
 
   return new Promise((resolve, reject) => {
     const log = debug
@@ -1196,16 +1210,16 @@ export async function startCodexProxy(
         const signal = responseAbortSignal(res);
         const sessionId = extractConversationId(req.headers, body);
         if (debug) log(`HTTP session identity: model=${modelId} session=${sessionId ? 'yes' : 'none'}`);
-        const resolveRoute = (requested: string) => resolveModel(
+        const resolveRoute = (requested: string | CodexProxyRoute) => resolveModel(
           routes,
           models,
           requested,
           { ...(sessionId ? { sessionId } : {}), create: createModel },
         );
-        let resolved = await resolveRoute(subagentRoute ? subagentRoute.modelId : modelId);
+        let resolved = await resolveRoute(subagentRoute ?? modelId);
         if (!resolved) {
           const fallbackRoute = routes[0];
-          const fallback = fallbackRoute ? await resolveRoute(fallbackRoute.modelId) : undefined;
+          const fallback = fallbackRoute ? await resolveRoute(fallbackRoute) : undefined;
           if (fallback) {
             if (debug) {
               log(`resolveModel fallback: requested="${modelId}" → ${fallbackRoute.modelId}`);
@@ -1983,16 +1997,16 @@ export async function startCodexProxy(
           externalActive = true;
           const sessionId = extractConversationId(req.headers, body);
           if (debug) log(`WS session identity: model=${modelId} session=${sessionId ? 'yes' : 'none'}`);
-          const resolveRoute = (requested: string) => resolveModel(
+          const resolveRoute = (requested: string | CodexProxyRoute) => resolveModel(
             routes,
             models,
             requested,
             { ...(sessionId ? { sessionId } : {}), create: createModel },
           );
-          let resolved = await resolveRoute(subagentRoute ? subagentRoute.modelId : modelId);
+          let resolved = await resolveRoute(subagentRoute ?? modelId);
           if (!resolved) {
             const fb = routes[0];
-            const fallback = fb ? await resolveRoute(fb.modelId) : undefined;
+            const fallback = fb ? await resolveRoute(fb) : undefined;
             if (fb && fallback) {
               if (debug) log(`WS resolveModel fallback: requested="${modelId}" → ${fb.modelId}`);
               resolved = fallback;

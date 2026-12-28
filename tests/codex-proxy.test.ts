@@ -295,6 +295,18 @@ describe('startCodexProxy', () => {
     )?.providerId).toBe('second');
   });
 
+  it('prefers the exact provider-qualified model before dropping an organization prefix', async () => {
+    const { findCodexProxyRoute } = await import('../src/codex-proxy.js');
+    const routes = ['m', 'org/m'].map(upstreamModelId => ({
+      modelId: 'custom__' + upstreamModelId, providerId: 'custom', npm: '@ai-sdk/openai-compatible',
+      upstreamModelId, apiKey: 'fake',
+    }));
+    expect(findCodexProxyRoute(routes, 'custom__org/m')).toBe(routes[1]);
+    expect(findCodexProxyRoute(routes, 'relay-ai-launch-codex-app/custom__org/m')).toBe(routes[1]);
+    const plain = routes.map(route => ({ ...route, modelId: route.upstreamModelId }));
+    expect(findCodexProxyRoute(plain, 'custom__org/m')).toBe(plain[1]);
+  });
+
   it('allows POST /v1/responses without auth when requireAuth is false', async ({ onTestFinished }) => {
     const gateway = await startFakeAnthropicGateway({ failures: ['rate'] });
     onTestFinished(() => gateway.close());
