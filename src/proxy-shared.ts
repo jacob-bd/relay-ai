@@ -11,6 +11,7 @@ export type FullStreamPart = {
   getToolUseId?: () => string;
   input?: unknown;
   invalid?: boolean;
+  providerExecuted?: boolean;
   finishReason?: string;
   rawFinishReason?: string;
   totalUsage?: {
@@ -34,6 +35,13 @@ export type FullStreamPart = {
 // would turn it into a dictionary of character offsets.
 export function isToolInput(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+// OpenAI can mark the input start and leave its deltas unmarked. xAI may
+// not mark anything until the completed call. Keep this set per response.
+export function isProviderTool(ids: Set<string>, id: string, part: { providerExecuted?: boolean }): boolean {
+  if (part.providerExecuted && id) ids.add(id);
+  return !!part.providerExecuted || ids.has(id);
 }
 
 /** AI SDK emits 'other' without a raw reason when a stream ends before the provider's finish. */

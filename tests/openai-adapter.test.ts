@@ -185,6 +185,70 @@ describe('streamOpenAiResponse finish_reason mapping', () => {
 // (generateText collects toolCalls regardless of how the provider delivered them) and fine
 // through the Anthropic path (which has the fallback).
 describe('streamOpenAiResponse consolidated tool-call handling', () => {
+  const call = { type: 'tool-call', toolCallId: 'c', toolName: 'write', input: { path: 'file' } };
+  async function reply(...parts: object[]) {
+    vi.doMock('ai', () => ({
+      streamText: () => ({ stream: (async function* () { yield* parts; })() }), generateText: vi.fn(),
+    }));
+    const { streamOpenAiResponse } = await import('../src/openai-adapter.js');
+    const chunks: string[] = [];
+    await streamOpenAiResponse({} as never, { messages: [] }, 'model', chunk => chunks.push(chunk));
+    expect(chunks.filter(chunk => chunk.includes('[DONE]'))).toHaveLength(1);
+    return chunks.join('');
+  }
+
+  it.each([
+    ['abort', [{ type: 'abort' }]],
+    ['error', [{ type: 'error', error: 'reset' }]],
+    ['EOF', []],
+    ['malformed sibling', [{ ...call, toolCallId: 'b', invalid: true, input: '{"bad":' }, { type: 'finish', finishReason: 'tool-calls' }]],
+    ['cut-off fragments', [{ type: 'tool-input-start', id: 'b', toolName: 'write' }, { type: 'tool-input-delta', id: 'b', delta: '{"bad":' },
+      { type: 'finish', finishReason: 'tool-calls' }]],
+  ] as const)('keeps the entire tool batch out of a reply after %s', async (_case, parts) => {
+    const wire = await reply(call, ...parts);
+    expect(wire).not.toContain('"tool_calls":');
+    expect(wire).toContain('upstream error');
+    expect(wire).toContain('"finish_reason":"stop"');
+  });
+
+  it.each(['length', 'content-filter'])('does not send calls on %s but keeps the finish and usage', async finishReason => {
+    const wire = await reply(call, { type: 'finish', finishReason, totalUsage: { inputTokens: 3 } });
+    expect(wire).not.toContain('"tool_calls":');
+    expect(wire).toContain('"finish_reason":"' + finishReason.replace('-', '_') + '"');
+    expect(wire).toContain('"prompt_tokens":3');
+  });
+
+  it('uses the completed arguments when an input start has only a partial delta', async () => {
+    const wire = await reply({ type: 'tool-input-start', id: 'c', toolName: call.toolName },
+      { type: 'tool-input-delta', id: 'c', delta: '{"p' }, call, { type: 'finish', finishReason: 'tool-calls' });
+    expect(wire).toContain(JSON.stringify(JSON.stringify(call.input)));
+  });
+
+  it('keeps legacy fragment-only calls and parallel indices', async () => {
+    const wire = await reply({ type: 'tool-call-streaming-start', toolCallId: 'a', toolName: 'read' },
+      { type: 'tool-call-delta', toolCallId: 'a', argsTextDelta: '{}' }, call, { type: 'finish', finishReason: 'tool-calls' });
+    expect(wire).toContain('"index":0,"id":"a"');
+    expect(wire).toContain('"index":1,"id":"c"');
+  });
+
+  it.each(['length', 'content-filter', 'error'])('withholds unary calls after %s', async finishReason => {
+    vi.doMock('ai', () => ({
+      generateText: async () => ({ text: 'partial', toolCalls: [call], finishReason, usage: {} }), streamText: vi.fn(),
+    }));
+    const { generateOpenAiResponse } = await import('../src/openai-adapter.js');
+    const result = await generateOpenAiResponse({} as never, { messages: [] }, 'model');
+    expect(result.choices[0]!.message.tool_calls).toBeUndefined();
+    expect(result.choices[0]!.message.content).toBe('partial');
+  });
+
+  it('rejects an invalid unary tool call', async () => {
+    vi.doMock('ai', () => ({
+      generateText: async () => ({ toolCalls: [{ ...call, invalid: true }], finishReason: 'tool-calls', usage: {} }), streamText: vi.fn(),
+    }));
+    const { generateOpenAiResponse } = await import('../src/openai-adapter.js');
+    await expect(generateOpenAiResponse({} as never, { messages: [] }, 'model')).rejects.toThrow(/tool/i);
+  });
+
   it('emits a tool_calls chunk for a consolidated tool-call part with no prior input-start/delta', async () => {
     vi.doMock('ai', () => ({
       generateText: vi.fn(),
