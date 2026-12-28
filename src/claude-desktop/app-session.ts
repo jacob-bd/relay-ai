@@ -1,20 +1,27 @@
 import {
+  constants,
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
+  applyDeploymentMode3p,
   getClaudeDesktopHome,
   getMetaJsonPath,
   getConfigLibraryPath,
+  readDeploymentMode,
   readMetaJson,
   restoreDeploymentMode,
+  writeMetaJson,
+  writeRelayAiConfig,
   type DeploymentMode,
 } from './app-config.js';
 
@@ -62,15 +69,54 @@ export function readSessionLock(): ClaudeSessionLock | null {
   return state.status === 'valid' ? state.lock : null;
 }
 
+// An exclusive hard link publishes a complete file without replacing another
+// launch's lock or backup, even if the other launch won after our first check.
+function publishExclusive(path: string, prepare: (temp: string) => void): void {
+  const temp = `${path}.tmp.${randomUUID()}`;
+  try {
+    prepare(temp);
+    linkSync(temp, path);
+  } finally {
+    try { rmSync(temp, { force: true }); } catch { /* best effort */ }
+  }
+}
+
 export function writeSessionLock(lock: ClaudeSessionLock): void {
   const path = getSessionLockPath();
-  const tempPath = `${path}.tmp.${process.pid}`;
-  mkdirSync(dirname(path), { recursive: true });
   try {
-    writeFileSync(tempPath, `${JSON.stringify(lock, null, 2)}\n`, 'utf8');
-    renameSync(tempPath, path);
-  } finally {
-    try { rmSync(tempPath, { force: true }); } catch { /* ignore */ }
+    mkdirSync(dirname(path), { recursive: true });
+    publishExclusive(path, temp => {
+      writeFileSync(temp, `${JSON.stringify(lock, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error('Another claude-app session acquired the lock. Stop it before launching again.');
+    }
+    throw new Error('Cannot write the Claude Desktop session lock.');
+  }
+}
+
+/** Claim the session before changing any Desktop files, including the backup. */
+export function startSession(proxyPort: number, startedAt: string): ClaudeSessionLock {
+  const previous = readDeploymentMode();
+  readMetaJson(); // Validate before creating any recovery state.
+  if (readMetaJson(`${getMetaJsonPath()}.bak`)) {
+    throw new Error('A Claude Desktop backup already exists. Run relay-ai claude-app --restore first.');
+  }
+  const uuid = randomUUID();
+  const lock = {
+    pid: process.pid, startedAt, uuid, proxyPort,
+    ...(previous !== '3p' ? { previousDeploymentMode: previous } : {}),
+  };
+  writeSessionLock(lock);
+  try {
+    backupMetaJson();
+    writeRelayAiConfig(proxyPort, uuid);
+    applyDeploymentMode3p();
+    return lock;
+  } catch (error) {
+    cleanupSession(uuid);
+    throw error;
   }
 }
 
@@ -87,49 +133,78 @@ export function isProcessAlive(pid: number): boolean {
 export function backupMetaJson(): void {
   const metaPath = getMetaJsonPath();
   const backupPath = `${metaPath}.bak`;
-  if (existsSync(metaPath) && !existsSync(backupPath)) {
-    copyFileSync(metaPath, backupPath);
+  if (readMetaJson() && !existsSync(backupPath)) {
+    try {
+      publishExclusive(backupPath, temp => copyFileSync(metaPath, temp, constants.COPYFILE_EXCL));
+    } catch {
+      throw new Error('Cannot back up Claude Desktop _meta.json.');
+    }
   }
 }
 
-export function restoreMetaJson(): void {
+export function restoreMetaJson(uuid?: string): void {
   const metaPath = getMetaJsonPath();
   const backupPath = `${metaPath}.bak`;
-  if (existsSync(backupPath)) {
-    copyFileSync(backupPath, metaPath);
-    unlinkSync(backupPath);
+  const backup = readMetaJson(backupPath);
+  const current = readMetaJson();
+  // A second recoverer can finish and start a new session during these reads.
+  if (readSessionLock()?.uuid !== uuid) throw new Error('Claude Desktop session changed.');
+  if (!uuid || !current) {
+    // Legacy --restore can have only a backup after a missing or corrupt lock.
+    if (backup) renameSync(backupPath, metaPath);
+    return;
   }
+
+  // Keep edits made by Desktop. If Relay was the only change, restore the
+  // exact backup (or remove the profile list created on a first launch).
+  if (current.appliedId === uuid || current.entries.some(entry => entry.id === uuid)) {
+    if (current.appliedId === uuid) current.appliedId = backup?.appliedId ?? '';
+    current.entries = current.entries.filter(entry => entry.id !== uuid);
+    if (backup && isDeepStrictEqual(current, backup)) {
+      renameSync(backupPath, metaPath);
+      return;
+    }
+    if (!backup && isDeepStrictEqual(current, { appliedId: '', entries: [] })) rmSync(metaPath);
+    else writeMetaJson(current);
+  }
+  if (backup && readSessionLock()?.uuid === uuid) rmSync(backupPath);
 }
 
-/** No-op unless this session actually forced `deploymentMode: "3p"`. */
-function restoreDeploymentModeFromLock(lock: ClaudeSessionLock | null): void {
-  if (!lock || !('previousDeploymentMode' in lock)) return;
-  restoreDeploymentMode(lock.previousDeploymentMode ?? null);
+// Restore independent files even if one fails. Keep the recovery record
+// for a retry, and never delete a gateway that may still be referenced.
+function restoreOwnedSession(lock: ClaudeSessionLock): boolean {
+  const stillOwned = () => readSessionLock()?.uuid === lock.uuid;
+  if (!stillOwned()) return false;
+  const metaRestored = safeCleanupStep('restore _meta.json', () => restoreMetaJson(lock.uuid));
+  if (!stillOwned()) return false;
+  const modeRestored = safeCleanupStep('restore deploymentMode', () => {
+    if ('previousDeploymentMode' in lock) restoreDeploymentMode(lock.previousDeploymentMode ?? null);
+  });
+  const removed = metaRestored && safeCleanupStep('remove gateway', () => removeRelayAiConfig(lock.uuid));
+  return removed && modeRestored && stillOwned() && removeSessionLock();
 }
 
-/**
- * Run one cleanup step without letting its failure block the others (e.g. a
- * full disk mid-`Ctrl+C`: `_meta.json` restore throwing must not also skip
- * the `deploymentMode` restore and the lock removal that follow it). Logs
- * instead of swallowing, so a genuine failure is still visible.
- */
-function safeCleanupStep(label: string, fn: () => void): void {
+function removeSessionLock(): boolean {
+  return safeCleanupStep('remove lock', () => rmSync(getSessionLockPath(), { force: true }));
+}
+
+function safeCleanupStep(label: string, fn: () => void): boolean {
   try {
     fn();
-  } catch (err) {
-    console.error(`[claude-app] ${label} failed: ${err instanceof Error ? err.message : String(err)}`);
+    return true;
+  } catch {
+    console.error(`[claude-app] ${label} failed. Check the Desktop files and retry relay-ai claude-app --restore.`);
+    return false;
   }
 }
 
 export function removeRelayAiConfig(uuid: string): void {
-  const configPath = join(getConfigLibraryPath(), `${uuid}.json`);
-  if (existsSync(configPath)) {
-    try { rmSync(configPath, { force: true }); } catch { /* ignore */ }
-  }
+  if (!/^[a-z0-9-]+$/i.test(uuid)) throw new Error('Invalid Claude Desktop session id.');
+  rmSync(join(getConfigLibraryPath(), `${uuid}.json`), { force: true });
 }
 
 // An unreadable lock can never belong to a live session: writeSessionLock
-// writes atomically (temp file + rename), so the real lock path is either a
+// publishes a completed file atomically, so the real lock path is either a
 // complete, valid write or leftover corruption/garbage with no confirmable
 // owner. Treat it like a stale (dead-pid) lock — reclaimable, not live.
 export function hasStaleSession(): boolean {
@@ -161,13 +236,6 @@ export type RecoverSessionResult = {
 
 export function recoverSession(): RecoverSessionResult {
   const state = inspectSessionLock();
-  if (state.status === 'unreadable') {
-    // No pid to check liveness against, but the atomic write guarantees this
-    // isn't a live session's lock (see hasStaleSession) — safe to self-heal.
-    safeCleanupStep('restore _meta.json', restoreMetaJson);
-    try { rmSync(getSessionLockPath(), { force: true }); } catch { /* ignore */ }
-    return { recovered: true, message: 'Cleared a corrupt claude-app session lock and restored shared config.' };
-  }
   const lock = state.status === 'valid' ? state.lock : null;
   if (lockHeldByAnotherLiveProcess(lock)) {
     return {
@@ -177,14 +245,15 @@ export function recoverSession(): RecoverSessionResult {
       message: `Another relay-ai claude-app session is running (pid ${lock!.pid}). Ctrl+C it first, then run --restore.`,
     };
   }
-  if (lock) {
-    safeCleanupStep('restore _meta.json', restoreMetaJson);
-    safeCleanupStep('restore deploymentMode', () => restoreDeploymentModeFromLock(lock));
-    removeRelayAiConfig(lock.uuid);
-    try { rmSync(getSessionLockPath(), { force: true }); } catch { /* ignore */ }
-  } else {
-    // Just in case there is no lock but the backup exists
-    safeCleanupStep('restore _meta.json', restoreMetaJson);
+  let recovered = lock ? restoreOwnedSession(lock) : safeCleanupStep('restore _meta.json', restoreMetaJson);
+  if (recovered && state.status === 'unreadable') {
+    recovered = inspectSessionLock().status === 'unreadable' && removeSessionLock();
+  }
+  if (!recovered) {
+    return { recovered: false, blocked: true, message: 'Could not restore Claude Desktop. Check the files and retry --restore.' };
+  }
+  if (state.status === 'unreadable') {
+    return { recovered: true, message: 'Cleared a corrupt claude-app session lock and restored shared config.' };
   }
   return { recovered: true, message: 'Restored Claude Desktop relay-ai config.' };
 }
@@ -209,21 +278,17 @@ export function waitForShutdown(): Promise<'sigint' | 'sigterm'> {
 }
 
 export function cleanupSession(uuid: string): void {
-  const state = inspectSessionLock();
-  const lock = state.status === 'valid' ? state.lock : null;
-  const sharedStateIsOwnedElsewhere = lockHeldByAnotherLiveProcess(lock);
-  if (!sharedStateIsOwnedElsewhere) {
-    safeCleanupStep('restore _meta.json', restoreMetaJson);
-    safeCleanupStep('restore deploymentMode', () => restoreDeploymentModeFromLock(lock));
-    try { rmSync(getSessionLockPath(), { force: true }); } catch { /* ignore */ }
+  const lock = readSessionLock();
+  if (lock?.uuid === uuid) {
+    if (lock.pid === process.pid) restoreOwnedSession(lock);
+    return;
   }
-  const meta = readMetaJson();
-  const configIsReferenced = meta === null
-    ? existsSync(getMetaJsonPath())
-    : meta.appliedId === uuid || meta.entries.some(entry => entry.id === uuid);
-  if (!sharedStateIsOwnedElsewhere || !configIsReferenced) {
+  // A later launch may have taken over while this process was exiting.
+  safeCleanupStep('remove unreferenced gateway', () => {
+    const meta = readMetaJson();
+    if (meta?.appliedId === uuid || meta?.entries.some(entry => entry.id === uuid)) return;
     removeRelayAiConfig(uuid);
-  }
+  });
 }
 
 export function setupExitCleanup(uuid: string): void {

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { formatGatewayAnthropicModels, type ServerModelInfo } from '../src/server/models.js';
 import { poolEndpointRevision, type PoolCapabilityReceipt } from '../src/pool/capabilities.js';
 import type { LocalProvider, LocalProviderModel, UserPreferences } from '../src/types.js';
@@ -9,6 +11,7 @@ const state = vi.hoisted(() => ({
   preferences: { favoriteModels: [] } as UserPreferences,
   startServerOptions: null as any,
   close: vi.fn(async () => {}),
+  failWrite: '',
 }));
 
 vi.mock('@clack/prompts', () => ({
@@ -17,33 +20,43 @@ vi.mock('@clack/prompts', () => ({
     stop: vi.fn(),
   })),
   log: {
+    info: vi.fn(),
     error: vi.fn(),
     warn: vi.fn(),
   },
   confirm: vi.fn(async () => false),
   isCancel: vi.fn(() => false),
 }));
-vi.mock('../src/claude-desktop/app-session.js', () => ({
-  readSessionLock: vi.fn(),
-  recoverSession: vi.fn(() => ({ recovered: true, message: 'Restored Claude Desktop relay-ai config.' })),
-  hasStaleSession: vi.fn(() => false),
-  writeSessionLock: vi.fn(),
-  setupExitCleanup: vi.fn(),
-  cleanupSession: vi.fn(),
-  backupMetaJson: vi.fn(),
-  isConcurrentLiveSession: vi.fn(() => false),
-  waitForShutdown: vi.fn(),
-}));
+// Exercise the real session and config code in an isolated Desktop home.
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...fs,
+    renameSync: (source: string, target: string) => {
+      if (target === state.failWrite) throw new Error('failed to publish');
+      fs.renameSync(source, target);
+    },
+    linkSync: (source: string, target: string) => {
+      if (target === state.failWrite) throw new Error('failed to publish');
+      fs.linkSync(source, target);
+    },
+  };
+});
+vi.mock('../src/claude-desktop/app-session.js', async importOriginal => {
+  const session = await importOriginal<typeof import('../src/claude-desktop/app-session.js')>();
+  return {
+    ...session,
+    recoverSession: vi.fn(session.recoverSession),
+    cleanupSession: vi.fn(session.cleanupSession),
+    setupExitCleanup: vi.fn(),
+    waitForShutdown: vi.fn(),
+  };
+});
 vi.mock('../src/claude-desktop/app-launch.js', () => ({
   launchOrRestartClaudeApp: vi.fn(),
   claudeAppSupported: vi.fn(),
   isClaudeAppRunning: vi.fn(() => false),
   quitClaudeAppGracefully: vi.fn(),
-}));
-vi.mock('../src/claude-desktop/app-config.js', () => ({
-  writeRelayAiConfig: vi.fn(() => 'test-session-uuid'),
-  getClaudeDesktopHome: vi.fn(() => '/tmp/relay-ai-test-claude-home'),
-  applyDeploymentMode3p: vi.fn(() => undefined),
 }));
 vi.mock('../src/registry/load.js', () => ({
   loadRegistryProviders: vi.fn(async () => state.providers),
@@ -73,8 +86,10 @@ vi.mock('../src/server/router.js', () => ({
 }));
 
 import { confirm } from '@clack/prompts';
-import { isClaudeAppRunning, quitClaudeAppGracefully } from '../src/claude-desktop/app-launch.js';
-import { cleanupSession, recoverSession, waitForShutdown } from '../src/claude-desktop/app-session.js';
+import { startServer } from '../src/server/router.js';
+import { getClaudeDesktopConfigJsonPath, getConfigLibraryPath, getMetaJsonPath } from '../src/claude-desktop/app-config.js';
+import { isClaudeAppRunning, launchOrRestartClaudeApp, quitClaudeAppGracefully } from '../src/claude-desktop/app-launch.js';
+import { cleanupSession, getSessionLockPath, readSessionLock, recoverSession, waitForShutdown } from '../src/claude-desktop/app-session.js';
 import { modelToServerModelInfo, runClaudeAppCommand } from '../src/claude-app.js';
 
 const helperModel: LocalProviderModel = {
@@ -223,10 +238,14 @@ describe('Linux Claude Desktop launcher', () => {
 });
 
 describe('runClaudeAppCommand', () => {
+  let home: string;
   let logSpy: ReturnType<typeof vi.spyOn>;
   const originalIsTTY = process.stdin.isTTY;
 
   beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'relay-claude-app-'));
+    for (const key of ['HOME', 'LOCALAPPDATA', 'XDG_CONFIG_HOME']) vi.stubEnv(key, home);
+    state.failWrite = '';
     logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     state.providers = [];
     state.preferences = { favoriteModels: [] };
@@ -236,6 +255,8 @@ describe('runClaudeAppCommand', () => {
   });
 
   afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    vi.unstubAllEnvs();
     logSpy.mockRestore();
     vi.clearAllMocks();
     Object.defineProperty(process.stdin, 'isTTY', { value: originalIsTTY, configurable: true });
@@ -275,6 +296,73 @@ describe('runClaudeAppCommand', () => {
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('session lock is unreadable'));
   });
 
+  it.each(['proxy', 'lock', 'backup', 'metadata', 'deployment'])(
+    'rolls back only its changes on a failed %s setup', async step => {
+      const desktop = getClaudeDesktopConfigJsonPath();
+      const meta = getMetaJsonPath();
+      const original = '{"appliedId":"user","entries":[{"id":"user","name":"Home"}]}';
+      mkdirSync(getConfigLibraryPath(), { recursive: true });
+      writeFileSync(meta, original);
+      writeFileSync(desktop, '{"deploymentMode":"1p","preferences":{"theme":"dark"}}');
+      state.providers = [appProvider('local', [appModel('m')])];
+      if (step === 'proxy') vi.mocked(startServer).mockRejectedValueOnce(new Error('proxy setup failed'));
+      if (step === 'lock') state.failWrite = getSessionLockPath();
+      if (step === 'backup') state.failWrite = `${meta}.bak`;
+      if (step === 'metadata') state.failWrite = meta;
+      if (step === 'deployment') state.failWrite = desktop;
+
+      const code = await runClaudeAppCommand([], { launchProvider: 'local', launchModel: 'm' });
+      expect(code).toBe(1);
+      expect(launchOrRestartClaudeApp).not.toHaveBeenCalled();
+      expect(state.close).toHaveBeenCalledTimes(step === 'proxy' ? 0 : 1);
+      expect(readFileSync(meta, 'utf8')).toBe(original);
+      expect(JSON.parse(readFileSync(desktop, 'utf8'))).toEqual({ deploymentMode: '1p', preferences: { theme: 'dark' } });
+      expect(readdirSync(getConfigLibraryPath())).toEqual(['_meta.json']);
+      expect(existsSync(getSessionLockPath())).toBe(false);
+    },
+  );
+
+  it('does not consume a pre-existing backup during launch', async () => {
+    mkdirSync(getConfigLibraryPath(), { recursive: true });
+    const saved = '{"appliedId":"old","entries":[]}';
+    const current = '{"appliedId":"new","entries":[]}';
+    writeFileSync(getMetaJsonPath(), current);
+    writeFileSync(`${getMetaJsonPath()}.bak`, saved);
+    state.providers = [appProvider('local', [appModel('m')])];
+
+    expect(await runClaudeAppCommand([], { launchProvider: 'local', launchModel: 'm' })).toBe(1);
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(current);
+    expect(readFileSync(`${getMetaJsonPath()}.bak`, 'utf8')).toBe(saved);
+    expect(existsSync(getSessionLockPath())).toBe(false);
+  });
+
+  it.each(['desktop', 'metadata'])('does not publish anything for malformed %s JSON', async kind => {
+    const path = kind === 'desktop' ? getClaudeDesktopConfigJsonPath() : getMetaJsonPath();
+    mkdirSync(getConfigLibraryPath(), { recursive: true });
+    writeFileSync(path, 'invalid-fixture{');
+    state.providers = [appProvider('local', [appModel('m')])];
+
+    expect(await runClaudeAppCommand([], { launchProvider: 'local', launchModel: 'm' })).toBe(1);
+    expect(launchOrRestartClaudeApp).not.toHaveBeenCalled();
+    expect(readFileSync(path, 'utf8')).toBe('invalid-fixture{');
+    expect(readdirSync(getConfigLibraryPath())).toEqual(kind === 'desktop' ? [] : ['_meta.json']);
+    expect(existsSync(getSessionLockPath())).toBe(false);
+  });
+
+  it('records the unpinned mode and cleans up a first launch without original metadata', async () => {
+    state.providers = [appProvider('local', [appModel('m')])];
+    vi.mocked(waitForShutdown).mockImplementationOnce(async () => {
+      const lock = readSessionLock();
+      expect(lock).toMatchObject({ pid: process.pid, previousDeploymentMode: null, proxyPort: 17646 });
+      expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8')).appliedId).toBe(lock?.uuid);
+      return 'sigterm';
+    });
+    expect(await runClaudeAppCommand([], { launchProvider: 'local', launchModel: 'm' })).toBe(0);
+    expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8'))).toEqual({});
+    expect(readdirSync(getConfigLibraryPath())).toEqual([]);
+    expect(existsSync(getSessionLockPath())).toBe(false);
+  });
+
   it.each(['sigterm', 'sigint'] as const)('only asks to close a running app on Ctrl+C (%s)', async signal => {
     state.providers = [appProvider('local', [appModel('m')])];
     vi.mocked(waitForShutdown).mockResolvedValueOnce(signal);
@@ -297,7 +385,12 @@ describe('runClaudeAppCommand', () => {
 
   it.each(['stop', 'failure', 'close error'])('restores the session and awaits its proxy on %s', async mode => {
     state.providers = [appProvider('local', [appModel('m')])];
-    if (mode !== 'stop') vi.mocked(waitForShutdown).mockRejectedValueOnce(new Error('session failed'));
+    let sessionId: string | undefined;
+    vi.mocked(waitForShutdown).mockImplementationOnce(async () => {
+      sessionId = readSessionLock()?.uuid;
+      if (mode !== 'stop') throw new Error('session failed');
+      return 'sigterm';
+    });
     let closed = false;
     state.close.mockImplementationOnce(async () => {
       await new Promise<void>(resolve => setImmediate(resolve));
@@ -306,7 +399,9 @@ describe('runClaudeAppCommand', () => {
     });
     const code = await runClaudeAppCommand([], { launchProvider: 'local', launchModel: 'm' });
     expect(code).toBe(mode === 'stop' ? 0 : 1);
-    expect(cleanupSession).toHaveBeenCalledExactlyOnceWith('test-session-uuid');
+    expect(sessionId).toBeTruthy();
+    expect(cleanupSession).toHaveBeenCalledExactlyOnceWith(sessionId);
+    expect(readSessionLock()).toBeNull();
     expect(state.close).toHaveBeenCalledOnce();
     expect(closed).toBe(true);
   });

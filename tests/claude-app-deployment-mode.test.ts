@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -62,6 +62,34 @@ describe('claude-app deploymentMode', () => {
       mcpServers: {},
       preferences: { sidebarMode: 'epitaxy' },
     });
+  });
+
+  it.each(['secret-fixture{', '[]', 'null', 'false', '{"deploymentMode":"unknown"}'])(
+    'leaves invalid Desktop settings untouched during apply and restore (%s)', raw => {
+      const path = getClaudeDesktopConfigJsonPath();
+      writeFileSync(path, raw);
+      for (const action of [applyDeploymentMode3p, () => restoreDeploymentMode('1p')]) {
+        expect(action).toThrow(/^Cannot read Claude Desktop claude_desktop_config\.json\.$/);
+        expect(readFileSync(path, 'utf8')).toBe(raw);
+      }
+    },
+  );
+
+  it('refuses an unreadable settings file without exposing the path', () => {
+    const path = getClaudeDesktopConfigJsonPath();
+    mkdirSync(path);
+    expect(() => applyDeploymentMode3p()).toThrow(/^Cannot read Claude Desktop claude_desktop_config\.json\.$/);
+    expect(statSync(path).isDirectory()).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('preserves Desktop settings permissions across apply and restore', () => {
+    const path = getClaudeDesktopConfigJsonPath();
+    writeFileSync(path, '{"deploymentMode":"1p"}');
+    chmodSync(path, 0o640);
+    applyDeploymentMode3p();
+    expect(statSync(path).mode & 0o777).toBe(0o640);
+    restoreDeploymentMode('1p');
+    expect(statSync(path).mode & 0o777).toBe(0o640);
   });
 
   it('reports no change when the app is already in 3p', () => {

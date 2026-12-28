@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -12,7 +12,12 @@ import {
   recoverSession,
   writeSessionLock,
 } from '../src/claude-desktop/app-session.js';
-import { getConfigLibraryPath, getMetaJsonPath } from '../src/claude-desktop/app-config.js';
+import { getClaudeDesktopConfigJsonPath, getConfigLibraryPath, getMetaJsonPath, writeRelayAiConfig } from '../src/claude-desktop/app-config.js';
+
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, renameSync: vi.fn(fs.renameSync), readFileSync: vi.fn(fs.readFileSync) };
+});
 
 // Two concurrent `claude-app` launches share one Claude-3p home: one
 // _meta.json, one .relay-ai.lock, one .bak. If a second launch takes over
@@ -40,6 +45,8 @@ describe('claude-app session ownership', () => {
   });
 
   afterEach(() => {
+    vi.mocked(renameSync).mockReset();
+    vi.mocked(readFileSync).mockReset();
     rmSync(home, { recursive: true, force: true });
     if (prevLocalAppData === undefined) delete process.env.LOCALAPPDATA;
     else process.env.LOCALAPPDATA = prevLocalAppData;
@@ -47,6 +54,144 @@ describe('claude-app session ownership', () => {
     else process.env.HOME = prevHome;
     if (prevXdgConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = prevXdgConfigHome;
+  });
+
+  it.each([
+    'secret-fixture{', 'null', '[]', '{}', '{"appliedId":"","entries":{}}',
+    '{"appliedId":"","entries":[null]}', '{"appliedId":2,"entries":[]}',
+  ])('rejects invalid metadata before writing a gateway file (%s)', raw => {
+    writeFileSync(getMetaJsonPath(), raw);
+    expect(() => writeRelayAiConfig(11111)).toThrow(/^Cannot read Claude Desktop _meta\.json\.$/);
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(raw);
+    expect(readdirSync(getConfigLibraryPath())).toEqual(['_meta.json']);
+  });
+
+  it.skipIf(process.platform === 'win32')('preserves metadata permissions and unrelated profile fields', () => {
+    const profile = { id: 'user', name: 'Home', label: 'custom' };
+    writeFileSync(getMetaJsonPath(), JSON.stringify({ appliedId: 'user', entries: [profile], custom: true }));
+    chmodSync(getMetaJsonPath(), 0o600);
+    const uuid = writeRelayAiConfig(11111);
+    expect(statSync(getMetaJsonPath()).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8'))).toEqual({
+      appliedId: uuid, entries: [profile, { id: uuid, name: 'Relay AI Gateway' }], custom: true,
+    });
+  });
+
+  it('leaves the original file and no gateway or temporary file when metadata publication fails', () => {
+    const original = '{"appliedId":"","entries":[]}';
+    writeFileSync(getMetaJsonPath(), original);
+    const rename = vi.mocked(renameSync).getMockImplementation()!;
+    vi.mocked(renameSync).mockImplementation((source, target) => {
+      if (target === getMetaJsonPath()) throw new Error('simulated write error with private data');
+      rename(source, target);
+    });
+    expect(() => writeRelayAiConfig(11111)).toThrow(/^Cannot write Claude Desktop _meta\.json\.$/);
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(original);
+    expect(readdirSync(getConfigLibraryPath())).toEqual(['_meta.json']);
+  });
+
+  it('leaves another live session alone when its metadata cannot be parsed', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const gateway = join(getConfigLibraryPath(), 'our-uuid.json');
+    writeFileSync(gateway, '{}');
+    writeFileSync(getMetaJsonPath(), '{"appliedId":"other-uuid","entries":false}');
+    writeSessionLock({ pid: process.ppid, startedAt: 'now', uuid: 'other-uuid', proxyPort: 22222 });
+    try {
+      expect(() => cleanupSession('our-uuid')).not.toThrow();
+      expect(existsSync(gateway)).toBe(true);
+      expect(readSessionLock()?.uuid).toBe('other-uuid');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('cannot finish stale recovery over a newer launch that won the race', () => {
+    // Another process recovered the dead lock and relaunched just after our first read.
+    const original = '{"appliedId":"","entries":[]}';
+    writeFileSync(getMetaJsonPath(), original);
+    backupMetaJson();
+    const uuid = writeRelayAiConfig(11111);
+    writeSessionLock({ pid: process.ppid, startedAt: 'now', uuid, proxyPort: 11111 });
+    writeFileSync(getClaudeDesktopConfigJsonPath(), '{"deploymentMode":"3p"}');
+    vi.mocked(readFileSync).mockReturnValueOnce(JSON.stringify({
+      pid: 0, startedAt: 'then', uuid: 'old-uuid', proxyPort: 22222, previousDeploymentMode: '1p',
+    }));
+
+    expect(recoverSession()).toMatchObject({ recovered: false, blocked: true });
+    expect(readSessionLock()?.uuid).toBe(uuid);
+    expect(readFileSync(`${getMetaJsonPath()}.bak`, 'utf8')).toBe(original);
+    expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8')).appliedId).toBe(uuid);
+    expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).deploymentMode).toBe('3p');
+  });
+
+  it('never overwrites a lock published during launch', () => {
+    const winner = { pid: process.ppid, startedAt: 'now', uuid: 'new-uuid', proxyPort: 22222 };
+    writeSessionLock(winner);
+    expect(() => writeSessionLock({ ...winner, uuid: 'our-uuid', pid: process.pid })).toThrow();
+    expect(readSessionLock()).toEqual(winner);
+  });
+
+  it('does not let delayed cleanup consume a newer session from the same process', () => {
+    const original = '{"appliedId":"","entries":[]}';
+    writeFileSync(getMetaJsonPath(), original);
+    backupMetaJson();
+    const uuid = writeRelayAiConfig(11111);
+    writeSessionLock({ pid: process.pid, startedAt: 'now', uuid, proxyPort: 11111 });
+    cleanupSession('old-uuid');
+    expect(readSessionLock()?.uuid).toBe(uuid);
+    expect(readFileSync(`${getMetaJsonPath()}.bak`, 'utf8')).toBe(original);
+    expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8')).appliedId).toBe(uuid);
+  });
+
+  it('--restore cleans up a session created without original metadata', () => {
+    const uuid = writeRelayAiConfig(11111);
+    writeSessionLock({ pid: process.pid, startedAt: 'now', uuid, proxyPort: 11111 });
+    expect(recoverSession().recovered).toBe(true);
+    expect(readdirSync(getConfigLibraryPath())).toEqual([]);
+    expect(readSessionLock()).toBeNull();
+  });
+
+  it.each([true, false])('keeps profiles and settings added during the session (backup = %s)', hasBackup => {
+    if (hasBackup) {
+      writeFileSync(getMetaJsonPath(), '{"appliedId":"","entries":[]}');
+      backupMetaJson();
+    }
+    const uuid = writeRelayAiConfig(11111);
+    writeSessionLock({ pid: process.pid, startedAt: 'now', uuid, proxyPort: 11111 });
+    const user = { id: 'user', name: 'Home' };
+    const updated = { appliedId: 'user', entries: [user], label: 'keep' };
+    writeFileSync(getMetaJsonPath(), JSON.stringify({
+      ...updated, entries: [user, { id: uuid, name: 'Relay AI Gateway' }],
+    }));
+    cleanupSession(uuid);
+    expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8'))).toEqual(updated);
+    expect(readdirSync(getConfigLibraryPath())).toEqual(['_meta.json']);
+  });
+
+  it('keeps recovery data when metadata is unreadable and restores deployment mode independently', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const original = '{"appliedId":"","entries":[]}';
+    writeFileSync(getMetaJsonPath(), original);
+    backupMetaJson();
+    const uuid = writeRelayAiConfig(11111);
+    writeFileSync(getClaudeDesktopConfigJsonPath(), '{"deploymentMode":"3p"}');
+    writeSessionLock({ pid: process.pid, startedAt: 'now', uuid, proxyPort: 11111, previousDeploymentMode: '1p' });
+    const active = readFileSync(getMetaJsonPath(), 'utf8');
+    writeFileSync(getMetaJsonPath(), 'invalid-fixture{');
+    try {
+      expect(recoverSession()).toMatchObject({ recovered: false, blocked: true });
+      expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe('invalid-fixture{');
+      expect(readFileSync(`${getMetaJsonPath()}.bak`, 'utf8')).toBe(original);
+      expect(existsSync(join(getConfigLibraryPath(), `${uuid}.json`))).toBe(true);
+      expect(readSessionLock()?.uuid).toBe(uuid);
+      expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).deploymentMode).toBe('1p');
+      writeFileSync(getMetaJsonPath(), active);
+      expect(recoverSession().recovered).toBe(true);
+      expect(readdirSync(getConfigLibraryPath())).toEqual(['_meta.json']);
+      expect(readSessionLock()).toBeNull();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('allows the owning process to clean up its own session', () => {
