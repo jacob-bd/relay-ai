@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ClaudeHistoryEmbargo, serveClaudePool } from '../src/pool/claude-runtime.js';
+import { ClaudeHistoryEmbargo, ClaudePoolRuntime, serveClaudePool } from '../src/pool/claude-runtime.js';
 import type { DispatchRoute } from '../src/pool/dispatch.js';
 import type { PoolEvent, PoolLimits } from '../src/pool/attempt.js';
 
@@ -24,6 +24,22 @@ function request(stream = true) {
 }
 
 describe('Claude pool runtime', () => {
+  it.each([false, true])('honors explicit tool_choice none after dispatch (stream=%s)', async stream => {
+    const opened: string[] = [];
+    const runtime = new ClaudePoolRuntime({ ...pool, receipts: [] }, async () => [route([
+      ok[0], ok[1], { type: 'tool-call', toolName: 'Read', toolCallId: 'call', input: { path: 'private' } },
+      { type: 'finish', finishReason: 'tool-calls' },
+    ], opened)], limits);
+    const output: string[] = [];
+    const result = await runtime.serve({ model: 'claude-pool', tool_choice: { type: 'none' }, stream },
+      chunk => output.push(chunk), new AbortController().signal);
+    expect(result.ok).toBe(true);
+    expect(opened).toEqual(['account-a']);
+    const wire = stream ? output.join('') : JSON.stringify(result);
+    expect(wire).toContain('RELAY_OK');
+    expect(wire).not.toMatch(/private|tool_use/);
+    expect(wire).toContain('end_turn');
+  });
   it.each([true, false])('allows an SSE error example in the answer (stream=%s)', async stream => {
     const text = 'The SSE header is event: error';
     const output: string[] = [];

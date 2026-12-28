@@ -222,6 +222,8 @@ export interface CodexNamespaceInfo {
 export interface CodexToolContext {
   namespaceByFlatName: Map<string, CodexNamespaceInfo>;
   customToolNames: Set<string>;
+  /** Keep the client's opt-out even on regular routes that cannot forward tool_choice. */
+  toolsDisabled?: boolean;
   /** Fallback markup must obey the same tool list and limits as the SDK. */
   allowsDsml?: (name: string) => boolean;
 }
@@ -779,6 +781,7 @@ export function translateResponsesRequest(
   );
   const tools = translateResponsesTools([...effectiveTools, ...deferredTools], { ...options, npm });
   const choice = translateResponsesToolChoice(body.tool_choice);
+  if (choice === 'none') toolContext.toolsDisabled = true;
   toolContext.allowsDsml = name => !!tools && Object.hasOwn(tools, name)
     && choice !== 'none' && (typeof choice !== 'object' || choice.toolName === name);
   // The Cloud Code backend uses an Anthropic SDK hop. Its unknown-model default
@@ -1223,7 +1226,7 @@ export async function writeResponsesStream(
   };
   const appendText = (delta: string) => {
     textFull += delta;
-    if (options?.disableDsml) return emitText(delta);
+    if (options?.disableDsml || options?.toolContext?.toolsDisabled) return emitText(delta);
     if (markupAt !== -1) return;
     // A delimiter may arrive alone, before the marker. Keep only trailing
     // whitespace pending and restore it verbatim for ordinary prose.
@@ -1332,8 +1335,13 @@ export async function writeResponsesStream(
     });
   };
 
+  let suppressedTool = false;
   for await (const part of fullStream) {
     recentPartCounts.set(part.type, (recentPartCounts.get(part.type) ?? 0) + 1);
+    if (options?.toolContext?.toolsDisabled && part.type.startsWith('tool-')) {
+      suppressedTool = true;
+      continue;
+    }
     switch (part.type) {
       case 'reasoning-start':
         closeReasoningBlock();
@@ -1591,7 +1599,7 @@ export async function writeResponsesStream(
   }
 
   if (outputItems.length === 0 && !incompleteReason) {
-    outputItems.push(emptyMessage(hosted.size > 0));
+    outputItems.push(emptyMessage(suppressedTool || hosted.size > 0));
   }
 
   onDone?.({
@@ -1697,7 +1705,8 @@ export async function streamResponsesResponse(
       await writeResponsesStream(watchedStream, modelId, write, onDone, onProgress, {
         clientSignal: params.abortSignal,
         onForceStop: reason => abort.abort(new Error(reason)),
-        toolContext,
+        toolContext: sdkParams.toolChoice === 'none'
+          ? { ...(toolContext ?? createCodexToolContext()), toolsDisabled: true } : toolContext,
         disableDsml: !sdkParams.tools || sdkParams.toolChoice === 'none',
         logLabel: options?.logLabel,
         responseId: options?.responseId,
@@ -1742,7 +1751,7 @@ export async function generateResponsesResponse(
       });
       continue;
     }
-    if (incompleteReason || part.providerExecuted) continue;
+    if (incompleteReason || part.providerExecuted || toolContext?.toolsDisabled || sdkParams.toolChoice === 'none') continue;
     const tc = part;
     if (tc.invalid || !tc.toolCallId?.trim() || seen.has(tc.toolCallId) || !tc.toolName?.trim() || !isToolInput(tc.input)) {
       throw new Error('Invalid tool call');

@@ -1,6 +1,6 @@
 import { tool, jsonSchema } from 'ai';
 import type { LanguageModel, ModelMessage } from 'ai';
-import { isToolInput, parseToolArguments, isProviderTool, streamFinishError, type FullStreamPart } from './proxy-shared.js';
+import { isToolInput, parseToolArguments, isProviderTool, streamFinishError, withoutToolCalls, type FullStreamPart } from './proxy-shared.js';
 import type { SdkCallParams } from './sdk-adapter.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
 import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
@@ -108,14 +108,14 @@ export function translateOpenAiRequest(
   }
 
   let sdkToolChoice: SdkCallParams['toolChoice'];
-  if (body.tool_choice === 'auto' || body.tool_choice === 'required') {
+  if (body.tool_choice === 'auto' || body.tool_choice === 'required' || body.tool_choice === 'none') {
     sdkToolChoice = body.tool_choice;
   } else if (typeof body.tool_choice === 'object' && body.tool_choice?.type === 'function') {
     sdkToolChoice = { type: 'tool', toolName: body.tool_choice.function.name };
   }
 
   let tools: SdkCallParams['tools'];
-  if (body.tools?.length) {
+  if (sdkToolChoice !== 'none' && body.tools?.length) {
     tools = {} as any;
     for (const t of body.tools) {
       if (t.type === 'function' && t.function.name) {
@@ -249,7 +249,9 @@ export async function generateOpenAiResponse(
   if (hasReasoning) message.reasoning_content = reasoning;
 
   let reason = toOpenAiFinishReason(result.finishReason);
-  if (result.toolCalls?.length && ['stop', 'tool-calls'].includes(result.finishReason)) {
+  if (params.toolChoice === 'none') {
+    if (reason === 'tool_calls') reason = 'stop';
+  } else if (result.toolCalls?.length && ['stop', 'tool-calls'].includes(result.finishReason)) {
     const seen = new Set<string>();
     const calls: ChatTool[] = result.toolCalls.filter((tc: ChatTool) => !tc.providerExecuted);
     if (calls.length) message.tool_calls = calls.map(tc => formatChatTool(tc, seen));
@@ -306,7 +308,7 @@ export async function streamOpenAiResponse(
     onChunk('data: [DONE]\n\n');
   };
 
-  for await (const part of stream) {
+  for await (const part of params.toolChoice === 'none' ? withoutToolCalls(stream) : stream) {
     const p = part as any;
     seenPartTypes.add(p.type);
     switch (p.type) {

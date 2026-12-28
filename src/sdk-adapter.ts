@@ -12,6 +12,7 @@ import {
   grabRoundTripSignature,
   streamFinishError,
   isProviderTool,
+  withoutToolCalls,
   isToolInput,
 } from './proxy-shared.js';
 import {
@@ -94,7 +95,7 @@ export interface AnthropicRequest {
   system?: string | Array<string | { text?: string }>;
   messages: AnthropicMsg[];
   tools?: AnthropicTool[];
-  tool_choice?: { type: 'auto' | 'any' | 'tool'; name?: string };
+  tool_choice?: { type: 'auto' | 'any' | 'tool' | 'none'; name?: string };
   max_tokens?: number;
   temperature?: number;
   stream?: boolean;
@@ -132,7 +133,7 @@ export interface SdkCallParams {
   instructions?: string;
   messages: ModelMessage[];
   tools?: Record<string, ReturnType<typeof tool>>;
-  toolChoice?: 'auto' | 'required' | { type: 'tool'; toolName: string };
+  toolChoice?: 'auto' | 'required' | 'none' | { type: 'tool'; toolName: string };
   maxOutputTokens?: number;
   temperature?: number;
   providerOptions?: Record<string, Record<string, unknown>>;
@@ -319,7 +320,7 @@ export function translateTools(anthropicTools?: AnthropicTool[], npm?: string): 
 
 export function translateToolChoice(tc: AnthropicRequest['tool_choice']): SdkCallParams['toolChoice'] {
   if (!tc) return undefined;
-  if (tc.type === 'auto') return 'auto';
+  if (tc.type === 'auto' || tc.type === 'none') return tc.type;
   if (tc.type === 'any') return 'required';
   if (tc.type === 'tool' && tc.name) return { type: 'tool', toolName: tc.name };
   return undefined;
@@ -342,7 +343,7 @@ export function translateRequest(
 
   // resolveUpstreamTools uses the shared proxy types; the adapter keeps its own
   // minimal request shapes, so cast at this boundary.
-  let upstreamTools = resolveUpstreamTools(
+  let upstreamTools = body.tool_choice?.type === 'none' ? [] : resolveUpstreamTools(
     body.tools as unknown as AnthropicToolDefinition[] | undefined,
     messages as unknown as AnthropicRequestMessage[],
   ) as unknown as AnthropicTool[];
@@ -616,7 +617,7 @@ export async function streamAnthropicResponse(
   const { stream } = openSdkStream({ model, ...providerParams } as Parameters<typeof openSdkStream>[0]);
 
   await writeAnthropicStream(
-    stream as AsyncIterable<FullStreamPart>,
+    (params.toolChoice === 'none' ? withoutToolCalls(stream) : stream) as AsyncIterable<FullStreamPart>,
     modelId,
     write,
     log,
@@ -642,14 +643,15 @@ export async function generateAnthropicResponse(
   let hosted = false;
   for (const part of generatedParts(result)) {
     if (part.type === 'text' && part.text) content.push({ type: 'text', text: part.text });
-    if (part.type !== 'tool-call' || truncated(finishReason)) continue;
+    if (part.type !== 'tool-call' || truncated(finishReason) || params.toolChoice === 'none') continue;
     if (part.providerExecuted) { hosted = true; continue; }
     content.push(deferredToolUse(part as FullStreamPart, seen, subagentRouting, options?.log));
   }
   return {
     id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: modelId,
     content: content.map(part => typeof part === 'function' ? part() : part),
-    stop_reason: seen.size || (!hosted && finishReason === 'tool-calls') ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
+    stop_reason: seen.size || (params.toolChoice !== 'none' && !hosted && finishReason === 'tool-calls')
+      ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
     usage: toAnthropicUsage(usage),
   };
 }

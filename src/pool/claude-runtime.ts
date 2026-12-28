@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { MessageStream } from '@anthropic-ai/sdk/lib/MessageStream';
 import { writeAnthropicStream } from '../sdk-adapter.js';
+import { withoutToolCalls } from '../proxy-shared.js';
 import type { FreePoolPreferences } from '../types.js';
 import type { PoolLimits } from './attempt.js';
 import { DEFAULT_POOL_LIMITS } from './codex-runtime.js';
@@ -19,6 +20,7 @@ export interface ClaudePoolRequest {
   stream: boolean;
   signal: AbortSignal;
   estimatedInputTokens?: number;
+  toolsDisabled?: boolean;
   effort?: string;
   maxOutputBytes?: number;
 }
@@ -216,7 +218,7 @@ async function serveClaudePoolRequest(
       options.trace?.(`pool failed: ${member.providerId}/${member.modelId} (${reason}) after ${((Date.now() - attemptStarted) / 1000).toFixed(1)}s${detail ? ': ' + detail : ''}`);
     },
   });
-  const parts = trackClaudePoolSignatures(dispatched, () => attemptedId);
+  const parts = trackClaudePoolSignatures(request.toolsDisabled ? withoutToolCalls(dispatched) : dispatched, () => attemptedId);
   let committed = false;
   try {
     if (!request.stream) {
@@ -336,6 +338,7 @@ export class ClaudePoolRuntime {
       request: {
         modelId: String(body.model ?? CLAUDE_POOL_MODEL_ID),
         stream: body.stream === true,
+        toolsDisabled: (body.tool_choice as { type?: string } | undefined)?.type === 'none',
         signal,
         effort,
       },

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
-import { generateAnthropicResponse, streamAnthropicResponse, translateTools } from '../src/sdk-adapter.js';
-import { generateResponsesResponse, streamResponsesResponse } from '../src/codex-responses-adapter.js';
-import { generateOpenAiResponse, streamOpenAiResponse } from '../src/openai-adapter.js';
+import { generateAnthropicResponse, streamAnthropicResponse, translateRequest, translateTools } from '../src/sdk-adapter.js';
+import { generateResponsesResponse, streamResponsesResponse, translateResponsesRequest } from '../src/codex-responses-adapter.js';
+import { generateOpenAiResponse, streamOpenAiResponse, translateOpenAiRequest } from '../src/openai-adapter.js';
 import { markStreamOnlyModel } from '../src/stream-only-model.js';
 
 const params = {
@@ -44,12 +44,53 @@ describe.each([
   ['Codex', generateResponsesResponse, streamResponsesResponse],
   ['Chat Completions', generateOpenAiResponse, streamOpenAiResponse],
 ] as const)('%s SDK tool ownership', (name, generate, stream) => {
+  it.each(['stream', 'collected', 'direct'])('honors explicit tool_choice none even when the provider sends calls (%s)', async mode => {
+    const npm = '@ai-sdk/openai-compatible';
+    const tool = { name: 'client_read', parameters: { type: 'object' } };
+    const request = { model: 'mock', messages: params.messages };
+    const translated = name === 'Claude'
+      ? translateRequest({ ...request, tools: [{ name: tool.name, input_schema: tool.parameters }], tool_choice: { type: 'none' } }, npm)
+      : name === 'Codex'
+        ? translateResponsesRequest({ model: 'mock', input: 'test', tools: [{ type: 'function', ...tool }], tool_choice: 'none' }, npm) as ReturnType<typeof translateRequest>
+        : translateOpenAiRequest({ ...request, tools: [{ type: 'function', function: tool }], tool_choice: 'none' });
+    if (name === 'Codex') expect('toolChoice' in translated).toBe(false);
+    else {
+      expect.soft(translated.toolChoice).toBe('none');
+      expect.soft(translated.tools).toBeUndefined();
+    }
+    const model = mixedTools(false);
+    const chunks: string[] = [];
+    if (mode === 'stream') await stream(model, translated, 'mock', chunk => chunks.push(chunk));
+    else chunks.push(JSON.stringify(await generate(mode === 'collected' ? markStreamOnlyModel(model) : model, translated, 'mock')));
+    const wire = chunks.join('');
+    expect(wire).toContain('found');
+    expect(wire).not.toMatch(/client_read|hosted_lookup|tool_use|tool_calls|function_call|upstream error|response.failed/);
+    expect(wire).toContain(name === 'Claude' ? 'end_turn' : name === 'Codex' ? 'completed' : '"stop"');
+  });
   function check(wire: string) {
     expect(wire).not.toContain('hosted');
     expect(wire).not.toContain('internal');
     expect(wire).toContain('found');
     expect(wire).toContain('client_read');
   }
+  it('does not request a tool result on a bare tool-calls finish when tools are disabled', async () => {
+    const chunks: LanguageModelV4StreamPart[] = [
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'done' }, { type: 'text-end', id: 't' },
+      { type: 'finish', finishReason, usage },
+    ];
+    const model = new MockLanguageModelV4({
+      doGenerate: { content: [{ type: 'text', text: 'done' }], finishReason, usage, warnings: [] },
+      doStream: { stream: simulateReadableStream({ chunks, initialDelayInMs: null, chunkDelayInMs: null }) },
+    });
+    const request = { messages: params.messages, toolChoice: 'none' as const };
+    const events: string[] = [];
+    await stream(model, request, 'mock', chunk => events.push(chunk));
+    for (const wire of [events.join(''), JSON.stringify(await generate(model, request, 'mock'))]) {
+      expect(wire).toContain('done');
+      expect(wire).not.toMatch(/tool_use|tool_calls|function_call/);
+    }
+  });
   it.each([false, true])('never delegates a provider tool to the client (marked at start %s)', async marked => {
     const chunks: string[] = [];
     await stream(mixedTools(marked), params, 'mock', chunk => chunks.push(chunk));
@@ -119,19 +160,23 @@ describe.each([false, true])('collected SDK content (forced stream %s)', forced 
   });
 });
 
-it.each(['direct', 'collected', 'stream'])('avoids invented compaction text when only a hosted tool ran (%s)', async mode => {
-  const chunks: LanguageModelV4StreamPart[] = [
-    { type: 'stream-start', warnings: [] }, hosted, { type: 'finish', finishReason, usage },
-  ];
-  const model = new MockLanguageModelV4({
-    doGenerate: { content: [hosted], finishReason, usage, warnings: [] },
-    doStream: { stream: simulateReadableStream({ chunks, initialDelayInMs: null, chunkDelayInMs: null }) },
+describe.each(['hosted', 'disabled'])('Codex %s tool with no prose', kind => {
+  it.each(['direct', 'collected', 'stream'])('avoids invented compaction text (%s)', async mode => {
+    const call = kind === 'hosted' ? hosted : client;
+    const request = kind === 'hosted' ? params : { ...params, toolChoice: 'none' as const };
+    const chunks: LanguageModelV4StreamPart[] = [
+      { type: 'stream-start', warnings: [] }, call, { type: 'finish', finishReason, usage },
+    ];
+    const model = new MockLanguageModelV4({
+      doGenerate: { content: [call], finishReason, usage, warnings: [] },
+      doStream: { stream: simulateReadableStream({ chunks, initialDelayInMs: null, chunkDelayInMs: null }) },
+    });
+    let wire = '';
+    if (mode === 'stream') await streamResponsesResponse(model, request, 'm', chunk => { wire += chunk; });
+    else wire = JSON.stringify(await generateResponsesResponse(mode === 'collected' ? markStreamOnlyModel(model) : model, request, 'm'));
+    expect(wire).toContain('"status":"completed"');
+    expect(wire).not.toMatch(/hosted|internal|function_call|too large to summarize/);
   });
-  let wire = '';
-  if (mode === 'stream') await streamResponsesResponse(model, params, 'm', chunk => { wire += chunk; });
-  else wire = JSON.stringify(await generateResponsesResponse(mode === 'collected' ? markStreamOnlyModel(model) : model, params, 'm'));
-  expect(wire).toContain('"status":"completed"');
-  expect(wire).not.toMatch(/hosted|internal|function_call|too large to summarize/);
 });
 
 describe('provider ownership marked only on the input start', () => {

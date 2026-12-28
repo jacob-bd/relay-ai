@@ -44,6 +44,14 @@ export function isProviderTool(ids: Set<string>, id: string, part: { providerExe
   return !!part.providerExecuted || ids.has(id);
 }
 
+/** Only on an explicit opt-out. Missing tool declarations alone do not imply one. */
+export async function* withoutToolCalls<T extends { type: string; finishReason?: unknown }>(stream: AsyncIterable<T>) {
+  for await (const part of stream) {
+    if (part.type.startsWith('tool-')) continue;
+    yield part.type === 'finish' && part.finishReason === 'tool-calls' ? { ...part, finishReason: 'stop' as const } : part;
+  }
+}
+
 /** AI SDK emits 'other' without a raw reason when a stream ends before the provider's finish. */
 export function streamFinishError(reason?: string, rawReason?: string): string | undefined {
   if (reason === 'error') return 'Upstream stream failed';
