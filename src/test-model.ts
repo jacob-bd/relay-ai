@@ -180,7 +180,7 @@ export async function testModel(
   if (!provider?.enabled || !getProviderModels(provider).some(m => m.id === modelId)) {
     return { ok: false, error: 'Model is no longer available. Refresh this provider.' };
   }
-  const current = modelTestGuard({ providerId, modelId }, provider);
+  const current = modelTestGuard({ providerId, modelId }, [provider]);
   const started = Date.now();
   const timeout = AbortSignal.timeout(30_000);
   const abortSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;

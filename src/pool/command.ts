@@ -4,12 +4,14 @@ import {
   clearDisabledPoolMember,
   clearPoolMemberHealth,
   disabledPoolMembers,
+  memberEndpointRevision,
   recordTestPoolFailure,
   warnDisabledPoolMembers,
 } from './disabled.js';
 import { poolView, verifyUiPoolMember, invalidateUiPoolMember, recordUiPoolTestFailure } from '../ui/pool-api.js';
 import { setModelHidden, setContextWindowOverride } from '../registry/crud.js';
 import { modelTestGuard } from '../registry/test-state.js';
+import { loadRegistry } from '../registry/io.js';
 import pc from 'picocolors';
 import { loadPreferences, savePreferences } from '../config.js';
 import { fetchProviderCatalog, resolveLocalProviderApiKey } from '../provider-catalog.js';
@@ -80,14 +82,21 @@ export function validPoolReceipts(receipts: readonly PoolCapabilityReceipt[]) {
   return { receipts: valid, discarded };
 }
 
-type ReceiptChange = { member: FavoriteModel; receipt?: PoolCapabilityReceipt };
+type ReceiptChange = {
+  member: FavoriteModel;
+  revision?: string;
+  sameTest: ReturnType<typeof modelTestGuard>;
+  receipt?: PoolCapabilityReceipt;
+};
 
 function saveVerificationChanges(initial: FreePoolPreferences, changes: ReceiptChange[]): void {
   if (!changes.length) return;
   // A later probe or health write may have yielded to another editor. Read and save without awaiting.
   const current = loadPreferences().freePool;
   if (!current) return;
-  const accepted = changes.filter(({ member }) => memberUnchanged(member, initial, current));
+  const latest = loadRegistry(undefined, { persist: false }).providers;
+  const accepted = changes.filter(({ member, revision, sameTest }) =>
+    memberUnchanged(member, initial, current) && sameTest(revision, latest));
   if (!accepted.length) return;
   const receipts = current.receipts.filter(item => !accepted.some(({ member }) => sameMember(item.member, member)));
   for (const { receipt } of accepted) if (receipt) receipts.push(receipt);
@@ -315,6 +324,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
         else throw new Error(poolHelpText);
       }
       if (pool.members.length === 0) throw new Error('Add pool members before verifying.');
+      const initialProviders = loadRegistry(undefined, { persist: false }).providers;
       const providers = await fetchProviderCatalog();
       const controller = new AbortController();
       const onSignal = () => controller.abort();
@@ -353,7 +363,15 @@ export async function runPoolCommand(args: string[]): Promise<number> {
           const foundProvider = providers.find(item => item.id === member.providerId);
           const foundModel = foundProvider?.models.find(item => item.id === member.modelId);
           const startedAt = Date.now();
-          const current = () => !controller.signal.aborted && memberUnchanged(member, pool, loadPreferences().freePool);
+          const revision = memberEndpointRevision(providers, member);
+          const sameTest = modelTestGuard(member, initialProviders);
+          const current = () => !controller.signal.aborted && sameTest(revision)
+            && memberUnchanged(member, pool, loadPreferences().freePool);
+          if (!current()) {
+            failed++;
+            console.log(pc.yellow('skipped ') + '  ' + member.providerId + ' / ' + member.modelId + '  pool member changed');
+            continue;
+          }
           const result = await verifyPoolMember(member, providers, controller.signal, {
             resolveKey: resolveLocalProviderApiKey,
             createModel: (provider, model, apiKey) => createLanguageModel({
@@ -398,7 +416,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
                 console.log(pc.yellow('skipped ') + '  ' + member.providerId + ' / ' + member.modelId + '  health changed or unavailable');
                 continue;
               }
-              changes.push({ member, receipt: result.receipt });
+              changes.push({ member, revision, sameTest, receipt: result.receipt });
             }
             verifiedCount++;
             console.log(pc.green('verified') + '  ' + member.providerId + ' / ' + member.modelId);
@@ -416,7 +434,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
               disabledNote = recorded.note ?? failure.note;
             }
             // Keep existing Ready receipts intact when --all hits a transient 429/5xx/timeout.
-            if (failure?.kind !== 'canceled' && (!wasReady || !isTransient)) changes.push({ member });
+            if (failure?.kind !== 'canceled' && (!wasReady || !isTransient)) changes.push({ member, revision, sameTest });
             if (markedDisabled) {
               disabledCount++;
               failed++;

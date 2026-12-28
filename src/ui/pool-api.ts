@@ -174,7 +174,18 @@ export async function verifyUiPoolMember(
     const member = { providerId, modelId };
     // Paid or hidden models are outside the free pool entirely: no pool work at all.
     if (!provider || !model || poolMembershipProblem(provider, model)) return undefined;
-    if (poolRoutingProblem(provider, model)) return { ok: false, status: 'skipped', reason: 'unverified-context-window' };
+    const contextProblem = poolRoutingProblem(provider, model);
+    // An ordinary Test has already run. A busy verifier or an estimated
+    // context window must not keep a now-disproved tool capability alive.
+    if (options.evidence?.tools === 'failed') {
+      signal.throwIfAborted();
+      if (!memberUnchanged(member, initial, loadPreferences().freePool) || !sameTest(revision(provider, model))) {
+        return { ok: false, status: 'skipped', reason: 'pool-member-changed' };
+      }
+      invalidateUiPoolMember(providerId, modelId);
+      return { ok: false, status: 'skipped', reason: contextProblem ? 'unverified-context-window' : 'probe-failed' };
+    }
+    if (contextProblem) return { ok: false, status: 'skipped', reason: 'unverified-context-window' };
     const key = memberKey(member);
     if (verifying.has(key)) return { ok: false, status: 'skipped', reason: 'verification-in-progress' };
     verifying.add(key);
@@ -518,10 +529,12 @@ export async function handlePoolApi(req: IncomingMessage, res: ServerResponse): 
           if (index < 0) throw new Error('Add the model to the pool first');
           const disconnected = responseAbortSignal(res);
           if (disconnected.aborted) return;
+          const sameTest = modelTestGuard(member);
           const provider = (await loadCatalog()).find(item => item.id === member.providerId);
           if (res.destroyed || disconnected.aborted) return;
           const model = provider?.models.find(item => item.id === member.modelId);
           if (!provider || !model) throw new Error('Model is unavailable or hidden');
+          if (!sameTest(revision(provider, model))) throw new Error('Pool member changed during verification');
           const reasoning = body.reasoning === true;
           const signal = AbortSignal.any([disconnected, AbortSignal.timeout(reasoning ? 100_000 : 20_000)]);
           const result = await verifyUiPoolMember(member.providerId, member.modelId, signal, { reasoning, initial: pool, providers: catalog });

@@ -6,16 +6,22 @@ import { loadPreferences, savePreferences } from '../src/config.js';
 import { runPoolCommand } from '../src/pool/command.js';
 import { disabledPoolMembers, memberEndpointRevision } from '../src/pool/disabled.js';
 import { PoolHealthStore, poolEndpointScope } from '../src/pool/health.js';
+import { fetchProviderCatalog } from '../src/provider-catalog.js';
 import { recordModelTestResult } from '../src/registry/crud.js';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { materializeRegistry } from '../src/registry/materialize.js';
 import { handleUiApiRequest } from '../src/ui/api.js';
+import { verifyUiPoolMember } from '../src/ui/pool-api.js';
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
 
 const test = vi.hoisted(() => vi.fn());
+const probe = vi.hoisted(() => vi.fn());
+vi.mock('../src/pool/probe.js', async original => ({
+  ...await original<object>(), probePoolModel: probe, probePoolEffort: async () => false,
+}));
 vi.mock('../src/test-model.js', () => ({ testModel: test, checkContextWindow: vi.fn() }));
 vi.mock('../src/provider-catalog.js', async original => ({
-  ...await original<object>(), fetchProviderCatalog: async () => catalog(), resolveLocalProviderApiKey: async () => 'fake',
+  ...await original<object>(), fetchProviderCatalog: vi.fn(async () => catalog()), resolveLocalProviderApiKey: async () => 'fake',
 }));
 vi.mock('../src/provider-factory.js', async original => ({ ...await original<object>(), createLanguageModel: async () => ({}) }));
 
@@ -37,6 +43,7 @@ beforeEach(() => {
       modelFormat: 'openai', contextWindow: 128000, contextWindowSource: 'provider', cost: { input: 0, output: 0 } }] },
   }] });
   test.mockReset();
+  probe.mockReset();
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -143,3 +150,86 @@ it.each([['ui', true], ['ui', false], ['cli', true], ['cli', false]] as const)(
     expect(loadRegistry().providers[0].modelTestResults?.[member.modelId]).toBeUndefined();
   },
 );
+
+const verified = { text: 'passed', tools: 'passed' } as const;
+
+it.each(['probe', 'later', 'health'] as const)('bulk verification respects a newer no-tools Test during %s', async phase => {
+  const second = { ...member, modelId: 'second' };
+  const registry = loadRegistry();
+  const models = registry.providers[0].modelsCache!.models;
+  models.push({ ...models[0], id: second.modelId, upstreamModelId: second.modelId });
+  saveRegistry(registry);
+  savePreferences({ freePool: { ...pool, members: [member, second] } });
+  const invalidate = () => recordModelTestResult(member.providerId, member.modelId, { ...pass, toolsPassed: false });
+  if (phase === 'health') {
+    const clear = PoolHealthStore.prototype.clear;
+    vi.spyOn(PoolHealthStore.prototype, 'clear').mockImplementationOnce(async function (this: PoolHealthStore, ...args) {
+      invalidate();
+      return clear.apply(this, args);
+    });
+  }
+  probe.mockImplementationOnce(async () => {
+    if (phase === 'probe') invalidate();
+    return verified;
+  }).mockImplementationOnce(async () => {
+    if (phase === 'later') invalidate();
+    return verified;
+  });
+  await runPoolCommand(['verify']);
+  expect(probe).toHaveBeenCalledTimes(2);
+  expect(loadPreferences().freePool?.receipts.map(r => r.member)).toEqual([second]);
+});
+
+it.each([true, false])('invalidates a Ready receipt on a no-tools Test during a check (added=%s)', async added => {
+  if (added) savePreferences({ freePool: pool });
+  test.mockResolvedValueOnce(pass);
+  expect((await uiTest()).pool?.ok).toBe(true);
+  expect(loadPreferences().freePool?.receipts).toHaveLength(1);
+  test.mockResolvedValueOnce({ ...pass, toolsPassed: false });
+  probe.mockImplementationOnce(async () => {
+    await uiTest();
+    return verified;
+  });
+  await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal);
+  expect(probe).toHaveBeenCalledOnce();
+  expect(loadRegistry().providers[0].modelTestResults?.[member.modelId]?.toolsPassed).toBe(false);
+  expect(loadPreferences().freePool?.receipts).toEqual([]);
+});
+
+it.each([true, false])('respects a no-tools Test after reverting to an estimate (aborted=%s)', async aborted => {
+  test.mockResolvedValueOnce(pass);
+  expect((await uiTest()).pool?.ok).toBe(true);
+  const controller = new AbortController();
+  vi.mocked(fetchProviderCatalog).mockImplementationOnce(async () => {
+    if (aborted) controller.abort();
+    const providers = catalog();
+    providers[0].models[0].contextWindowEstimated = true;
+    return providers;
+  });
+  await verifyUiPoolMember(member.providerId, member.modelId, controller.signal, {
+    evidence: { text: 'passed', tools: 'failed' },
+  });
+  expect(loadPreferences().freePool?.receipts).toHaveLength(aborted ? 1 : 0);
+  expect(probe).not.toHaveBeenCalled();
+});
+
+it.each(['cli', 'ui'] as const)('does not contact a provider disabled during %s catalog load', async surface => {
+  savePreferences({ freePool: pool });
+  vi.mocked(fetchProviderCatalog).mockImplementationOnce(async () => {
+    const stale = catalog();
+    const registry = loadRegistry();
+    registry.providers[0].enabled = false;
+    saveRegistry(registry);
+    return stale;
+  });
+  probe.mockResolvedValueOnce(verified);
+  if (surface === 'cli') await runPoolCommand(['verify']);
+  else {
+    const { res, result } = createMockResponse();
+    handleUiApiRequest(createMockRequest('POST', '/api/pool', JSON.stringify({ ...member, action: 'verify' })), res);
+    await vi.waitFor(() => expect(result.data).not.toBe(''));
+  }
+  expect(loadRegistry().providers[0].enabled).toBe(false);
+  expect(probe).not.toHaveBeenCalled();
+  expect(loadPreferences().freePool?.receipts).toEqual([]);
+});
