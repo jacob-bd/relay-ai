@@ -489,7 +489,7 @@ async function createLanguageModelSingle(spec: ProviderModelSpec): Promise<Langu
     };
     model = createOpenAICompatible({
       ...options,
-      fetch: activityFetch('fetch' in options ? options.fetch : undefined),
+      fetch: activityFetch('fetch' in options ? options.fetch : undefined, { chatCompletions: true }),
     })(modelId);
   } else if (npm === '@openrouter/ai-sdk-provider') {
     const { createOpenRouter } = await import('@openrouter/ai-sdk-provider');

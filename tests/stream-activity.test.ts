@@ -30,3 +30,49 @@ describe('upstream byte activity', () => {
     await expect(failed.text()).rejects.toThrow('connection lost');
   });
 });
+
+describe('Chat Completions SSE terminal marker', () => {
+  async function mockSse(text: string, options: { end?: boolean; status?: number; mime?: string; chat?: boolean } = {}) {
+    const cancel = vi.fn();
+    const upstream = async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of Buffer.from(text)) controller.enqueue(Uint8Array.of(byte));
+        if (options.end) controller.close();
+      },
+      cancel,
+    }), { status: options.status, headers: { 'content-type': options.mime ?? 'text/event-stream; charset=utf-8' } });
+    const fetch = activityFetch(upstream, { chatCompletions: options.chat ?? true });
+    const response = await streamActivity.run(vi.fn(), () => fetch('http://127.0.0.1/unused'));
+    const reader = response.body!.getReader();
+    for (const byte of Buffer.from(text)) expect((await reader.read()).value?.[0]).toBe(byte);
+    return { reader, cancel };
+  }
+
+  it.each(['data:[DONE]\r\n\r\n', ': ping\ndata: [DONE]\n\n', '\ufeffdata: [DONE]\r: ping\r\r'])(
+    'releases a stalled reader after a complete split event %j', async text => {
+      const { reader, cancel } = await mockSse(text);
+      try {
+        await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce(), { timeout: 750 });
+        expect((await reader.read()).done).toBe(true);
+      } finally { await reader.cancel(); }
+    });
+
+  it('leaves healthy connections reusable and never treats payload data or another protocol as a marker', async () => {
+    const end = 'data: [DONE]\n\n';
+    const healthy = await mockSse(end, { end: true });
+    expect((await healthy.reader.read()).done).toBe(true);
+    const messages = [
+      'data: [DONE]\r\ndata: {}\r\n\r\n', 'data: foo\n' + end, 'event: other\n' + end,
+      'data:  [DONE]\n\n', 'data: [DONE] \n\n', 'data: {"content":"data: [DONE]"}\n\n',
+    ];
+    const pending = await Promise.all([
+      ...messages.map(message => mockSse(message)), mockSse(end, { chat: false }),
+      mockSse(end, { status: 400 }), mockSse(end, { mime: 'application/json' }),
+    ]);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 290));
+      expect(healthy.cancel).not.toHaveBeenCalled();
+      for (const { cancel } of pending) expect(cancel).not.toHaveBeenCalled();
+    } finally { await Promise.all(pending.map(({ reader }) => reader.cancel())); }
+  });
+});

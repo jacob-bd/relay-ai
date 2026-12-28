@@ -141,6 +141,41 @@ it.each(['Chat API', 'Messages API'])('%s reports a provider reset after the fir
   expect(tail).toMatch(/event: error|relay-ai upstream error/);
 });
 
+it.each(['Chat API', 'Codex'])('%s completes a finished Chat SSE turn when the provider keeps the socket open', async name => {
+  const { url, body, headers } = targets.get(name)!;
+  const request = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
+  const client = fetch(url, {
+    method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ ...body, stream: true }),
+  });
+  const [, res] = await request as [unknown, ServerResponse];
+  await readFirstMarker(res, client);
+  const closed = once(res, 'close', { signal: AbortSignal.timeout(1200) });
+  const reader = (await client).body!.getReader();
+  const finish = {
+    id: 'x', model, created: 1, object: 'chat.completion.chunk',
+    choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 23, completion_tokens: 17, total_tokens: 40 },
+  };
+  res.write('data: ' + JSON.stringify(finish) + '\r\n\r\ndata: [DONE]\r\n\r\n');
+  const keepalive = setInterval(() => res.write(': keepalive\n\n'), 25);
+  try {
+    await closed;
+    let tail = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      tail += Buffer.from(value).toString();
+    }
+    expect(tail).toContain(name === 'Codex' ? 'response.completed' : '[DONE]');
+    expect(tail).toContain(name === 'Codex' ? '"output_tokens":17' : '"completion_tokens":17');
+  } finally {
+    clearInterval(keepalive);
+    if (!res.destroyed) res.destroy();
+    await reader.cancel().catch(() => {});
+  }
+});
+
 it('allows simultaneous API stop requests', async () => {
   const owned: Handle[] = [];
   const gateway = (await startTargets(owned, new Map()))['Chat API'];
