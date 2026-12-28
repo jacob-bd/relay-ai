@@ -111,6 +111,32 @@ describe('preferences publication', () => {
     expect(fs.readlinkSync(getConfigPath())).toBe('config.json');
   });
 
+  it.skipIf(process.platform === 'win32').each(['prefs.json/', 'prefs.json/.', 'missing.json/'])(
+    'does not turn a directory-only symlink target into a file write (%s)', link => {
+      fs.mkdirSync(getAppHome());
+      const target = join(home, 'prefs.json');
+      fs.writeFileSync(target, '{"keep":true}');
+      fs.symlinkSync('../nested', getConfigPath());
+      fs.symlinkSync(link, join(home, 'nested'));
+      expect.soft(() => savePreferences({ lastModel: 'partial' })).toThrow();
+      expect(fs.readlinkSync(getConfigPath())).toBe('../nested');
+      expect(fs.readlinkSync(join(home, 'nested'))).toBe(link);
+      expect(fs.readFileSync(target, 'utf8')).toBe('{"keep":true}');
+      expect(fs.existsSync(join(home, 'missing.json'))).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('does not overwrite a file through a chain the OS cannot follow', () => {
+    fs.mkdirSync(getAppHome());
+    const target = join(home, 'link100');
+    fs.writeFileSync(target, '{"keep":true}');
+    fs.symlinkSync('../link0', getConfigPath());
+    for (let i = 0; i < 100; i++) fs.symlinkSync('link' + (i + 1), join(home, 'link' + i));
+    expect(() => fs.readFileSync(getConfigPath())).toThrow();
+    expect(() => savePreferences({ lastModel: 'partial' })).toThrow();
+    expect(fs.readFileSync(target, 'utf8')).toBe('{"keep":true}');
+  });
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('respects a read-only preferences file', () => {
     savePreferences({ lastModel: 'previous' });
     fs.chmodSync(getConfigPath(), 0o400);

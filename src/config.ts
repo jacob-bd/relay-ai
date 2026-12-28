@@ -110,13 +110,18 @@ function writeConfigFile(data: Buffer): void {
     if (seen.has(path)) throw new Error('Circular preferences symlink');
     seen.add(path);
     const link = readlinkSync(path);
+    // basename/join would turn a directory-only path like "file/" or
+    // "file/." into a writable file that the original link cannot read.
+    if (link.endsWith(sep) || link.endsWith('/') || ['.', '..'].includes(basename(link))) {
+      throw new Error('Preferences must be a regular file');
+    }
     const target = isAbsolute(link) ? link : `${dirname(path)}${sep}${link}`;
     path = join(realpathSync.native(dirname(target)), basename(target));
     file = lstatSync(path, { throwIfNoEntry: false });
   }
   if (file) {
     if (!file.isFile()) throw new Error('Preferences must be a regular file');
-    accessSync(path, constants.W_OK);
+    accessSync(getConfigPath(), constants.W_OK);
   }
   writePrivateFileAtomically(path, data);
 }
