@@ -110,7 +110,7 @@ const poolModel: ServerModelInfo = {
   contextWindow: 120_000,
 };
 
-async function startGateway() {
+async function startGateway(models: ServerModelInfo[] = [poolModel]) {
   const dummy = new ClaudePoolRuntime(
     { enabled: true, members: [], effort: 'auto', receipts: [] },
     async () => [],
@@ -120,7 +120,7 @@ async function startGateway() {
     port: 0,
     apiKey: 'server-key',
     serverPassword: null,
-    catalog: createGatewayModelCatalog([poolModel]),
+    catalog: createGatewayModelCatalog(models),
     backends: { zen: { baseUrl: 'http://127.0.0.1:1' }, go: { baseUrl: 'http://127.0.0.1:1' } },
     pool: { runtime: dummy, displayName: 'Relay Free Pool', modelId: 'relay-free-pool' },
   });
@@ -153,6 +153,28 @@ describe('Relay Free Pool as a gateway model', () => {
     const prepared = prepareServerPool(providers);
     expect(prepared?.model).toMatchObject({ id: 'relay-free-pool', name: 'Relay Free Pool', contextWindow: 115200, modelFormat: 'unsupported' });
     expect(prepared?.options.modelId).toBe('relay-free-pool');
+  });
+
+  it.each([
+    [true, 'custom-remote'], [false, 'custom-remote'], [true, 'relay-free-pool'], [false, 'relay-free-pool'],
+  ] as const)('keeps the bare pool separate from its namesake (pool first %s, provider %s)', async (poolFirst, providerId) => {
+    const pooled = await upstream();
+    const direct = await upstream();
+    setup(pooled.url);
+    const literal: ServerModelInfo = {
+      ...poolModel, providerId, sourceBackend: providerId, modelFormat: 'openai',
+      apiKey: 'fake', completionsUrl: direct.url + '/chat/completions',
+    };
+    const models = poolFirst ? [poolModel, literal] : [literal, poolModel];
+    const handle = await startGateway(models);
+    const { data } = await (await fetch(handle.url + '/openai/v1/models')).json() as { data: { id: string }[] };
+    for (const model of [...data.map(entry => entry.id), poolModel.id]) {
+      const response = await chat(handle, { model, stream: true, messages: [{ role: 'user', content: 'hi' }] });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('POOL_OPENAI_OK');
+    }
+    expect(direct.hits.map(hit => hit.model)).toEqual([poolModel.id]);
+    expect(pooled.hits.map(hit => hit.model)).toEqual(['m', 'm']);
   });
 
   it('lists the pool on the OpenAI discovery endpoint', async () => {

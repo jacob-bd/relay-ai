@@ -6,6 +6,7 @@ import {
   formatOpenAIModels,
   buildServerSubagentModelRouting,
   gatewayDisplayName,
+  isPoolCatalogEntry,
   supportsDirectOpenAIChatCompletions,
   type GatewayModelOptions,
   type ModelCatalog,
@@ -178,7 +179,7 @@ async function routeRequest(
       // The masked-discovery display name appends the provider label; the pool is
       // a product name, so keep it exactly as configured.
       if (options.pool) {
-        const poolIndex = models.findIndex(model => model.id === poolCatalogId(options));
+        const poolIndex = models.findIndex(model => model.id === poolCatalogId(options) && isPoolCatalogEntry(model));
         if (poolIndex >= 0) payload.data[poolIndex]!.display_name = options.pool.displayName;
       }
       sendJson(res, 200, payload);
@@ -229,7 +230,7 @@ async function handleAnthropicMessages(
     return;
   }
 
-  if (options.pool && model.id === poolCatalogId(options)) {
+  if (options.pool && model.id === poolCatalogId(options) && isPoolCatalogEntry(model)) {
     // Resolve through the catalog first: Claude Desktop may send the masked,
     // scoped, or bare id. Only the resolved synthetic entry reaches the pool,
     // and a pool failure never falls through to a provider route.
@@ -574,7 +575,7 @@ async function handleOpenAIChatCompletions(
   const model = lookupModel(res, options.catalog, body.model);
   if (!model) return;
 
-  if (options.pool && model.id === poolCatalogId(options)) {
+  if (options.pool && model.id === poolCatalogId(options) && isPoolCatalogEntry(model)) {
     // Relay Free Pool on the Chat Completions wire. The Core pool model already
     // owns per-member failover, cooldowns, tools and conversation pinning.
     await serveOpenAiPool(req, res, options, body, plog);

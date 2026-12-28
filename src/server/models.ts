@@ -141,13 +141,24 @@ export function gatewayAliasId(model: ServerModelInfo): string {
   return aliasModelId(model.id, gatewayProviderId(model));
 }
 
+/** Only the synthetic entries created by the API server and Claude Desktop
+ * have this combination. A provider can also serve a model named after the pool. */
+export function isPoolCatalogEntry(model: ServerModelInfo): boolean {
+  return model.modelFormat === 'unsupported'
+    && (model.providerId === 'relay-pool' || model.providerId === 'relay-free-pool');
+}
+
 /** Build once per catalog snapshot, not once per row on every request. */
 function indexModelIds(models: ServerModelInfo[], opts?: GatewayModelOptions) {
   const first = new Map<string, ServerModelInfo>();
   const collisions = new Set<string>();
   for (const model of models) {
-    if (first.has(model.id)) collisions.add(model.id);
-    else first.set(model.id, model);
+    if (first.has(model.id)) {
+      collisions.add(model.id);
+      // A documented pool id must never fall through to a paid account.
+      if (!isPoolCatalogEntry(model)) continue;
+    }
+    first.set(model.id, model);
   }
   // A literal "provider/model" can already be registered by a different
   // provider. Reserve the OpenAI spellings before deriving gateway aliases.
@@ -165,7 +176,8 @@ function indexModelIds(models: ServerModelInfo[], opts?: GatewayModelOptions) {
       const bare = stripOneMContextSuffix(model.id);
       if (!first.has(bare)) first.set(bare, model);
       const tagged = bare + '[1m]';
-      if (bare.startsWith('claude-') && !first.has(tagged) && gatewayAliasId({ ...model, id: bare }) === bare) {
+      if (first.get(bare) === model && bare.startsWith('claude-') && !first.has(tagged)
+          && gatewayAliasId({ ...model, id: bare }) === bare) {
         first.set(tagged, model);
       }
     }
@@ -196,7 +208,8 @@ export function openAiExposedId(
 }
 
 function isOtherRoute(owner: ServerModelInfo | undefined, model: ServerModelInfo): boolean {
-  return !!owner && owner !== model && (owner.id !== model.id || gatewayProviderId(owner) !== gatewayProviderId(model));
+  return !!owner && owner !== model && (owner.id !== model.id || gatewayProviderId(owner) !== gatewayProviderId(model)
+    || isPoolCatalogEntry(owner) !== isPoolCatalogEntry(model));
 }
 
 export interface GatewayModelIdentity {
