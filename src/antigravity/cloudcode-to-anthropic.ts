@@ -176,6 +176,7 @@ export async function streamCloudCodeToAnthropic(
   model: string,
   signal: AbortSignal,
   log?: LogFn,
+  toolsDisabled = false,
 ): Promise<void> {
   if (!upstreamRes.body) throw new Error('Cloud Code returned an empty stream');
   const state: StreamState = {
@@ -238,7 +239,7 @@ export async function streamCloudCodeToAnthropic(
           index: state.blockIdx,
           delta: { type: 'text_delta', text: part.text },
         });
-      } else if (part.functionCall !== undefined) {
+      } else if (!toolsDisabled && part.functionCall !== undefined) {
         // Tool call — accumulate; emitted at finish
         state.toolCalls.push({
           ...readFunctionCall(part.functionCall),
@@ -310,6 +311,7 @@ export async function collectCloudCodeToAnthropic(
   model: string,
   log?: LogFn,
   signal?: AbortSignal,
+  toolsDisabled = false,
 ): Promise<JsonRecord> {
   if (!upstreamRes.body) throw new Error('Cloud Code returned an empty stream');
   const messageId = `msg_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
@@ -339,7 +341,7 @@ export async function collectCloudCodeToAnthropic(
         const existing = content.find(b => b.type === 'text') as JsonRecord | undefined;
         if (existing) existing.text = (existing.text as string) + part.text;
         else content.push({ type: 'text', text: part.text });
-      } else if (part.functionCall !== undefined) {
+      } else if (!toolsDisabled && part.functionCall !== undefined) {
         const fc = readFunctionCall(part.functionCall);
         const rawToolId = `toolu_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
         content.push({

@@ -505,6 +505,7 @@ export function startProxyCatalog(
           return;
         }
         const envelope = anthropicToCloudCode(anthropicBody, route.realModelId, projectId);
+        const toolsDisabled = anthropicBody.tool_choice?.type === 'none';
         const cloudContents = (envelope.request.contents as Array<{ role?: string; parts?: unknown[] }> | undefined) ?? [];
         const cloudToolResults = cloudContents.reduce((count, msg) => (
           count + ((msg.parts ?? []) as Array<Record<string, unknown>>).filter(p => p.functionResponse).length
@@ -542,9 +543,9 @@ export function startProxyCatalog(
             return;
           }
           if (clientWantsStream) {
-            await streamCloudCodeToAnthropic(res, upstream, route.realModelId, signal, plog);
+            await streamCloudCodeToAnthropic(res, upstream, route.realModelId, signal, plog, toolsDisabled);
           } else {
-            const response = await collectCloudCodeToAnthropic(upstream, route.realModelId, plog, signal);
+            const response = await collectCloudCodeToAnthropic(upstream, route.realModelId, plog, signal, toolsDisabled);
             sendJson(res, 200, response);
           }
         } catch (err) {

@@ -307,7 +307,7 @@ export function anthropicToCloudCode(
     }
   }
 
-  const ccTools = translateTools(body.tools);
+  const ccTools = (body.tool_choice as JsonRecord | undefined)?.type === 'none' ? undefined : translateTools(body.tools);
   const systemInstruction = extractSystem(body.system);
 
   const request: JsonRecord = {

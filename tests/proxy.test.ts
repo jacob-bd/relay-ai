@@ -196,7 +196,7 @@ describe('cloud-code handler 401 retry', () => {
     vi.clearAllMocks();
   });
 
-  async function cloudReply(upstream: Response, stream = true) {
+  async function cloudReply(upstream: Response, stream = true, extra: Record<string, unknown> = {}) {
     const route: ProxyRoute = {
       aliasId: 'claude-cloud', realModelId: 'cloud', displayName: 'Cloud', apiKey: 'test',
       upstreamUrl: 'https://cloud.invalid', modelFormat: 'cloud-code', providerId: 'antigravity',
@@ -206,11 +206,25 @@ describe('cloud-code handler 401 retry', () => {
     const proxy = await startProxyCatalog([route], route.aliasId, false);
     try {
       return await postToProxy(proxy.port, proxy.token, {
-        model: route.aliasId, max_tokens: 100, messages: [{ role: 'user', content: 'hi' }], stream,
+        model: route.aliasId, max_tokens: 100, messages: [{ role: 'user', content: 'hi' }], stream, ...extra,
       });
     } finally { proxy.close(); }
   }
   const incomplete = 'data: {"response":{"candidates":[{"content":{"parts":[{"text":"partial"},{"functionCall":{"name":"write"}}]}}]}}\n\n';
+
+  it.each([true, false])('keeps Claude tool_choice none across the Cloud Code bridge (stream=%s)', async stream => {
+    const end = 'data: {"response":{"candidates":[{"finishReason":"STOP"}]}}\n\n';
+    const reply = await cloudReply(new Response(incomplete + end), stream, {
+      tools: [{ name: 'write', input_schema: { type: 'object' } }], tool_choice: { type: 'none' },
+    });
+    const { request } = JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string);
+    expect.soft(request.tools).toBeUndefined();
+    expect.soft(request.toolConfig?.functionCallingConfig?.mode).not.toBe('VALIDATED');
+    expect(reply.status).toBe(200);
+    expect(reply.body).toContain('partial');
+    expect(reply.body).not.toMatch(/tool_use|input_json_delta/);
+    expect(reply.body).toContain('end_turn');
+  });
 
   it.each(['eof', 'reset', 'error frame', 'malformed frame'])('fails a broken Cloud Code stream once on %s', async failure => {
     const upstream = new ReadableStream({
