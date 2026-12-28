@@ -170,6 +170,46 @@ describe('pool command verification and health', () => {
     expect(loadPreferences().freePool?.receipts).toEqual([]);
   });
 
+  it('does not let a successful verification release another active recovery', async () => {
+    let now = Date.now();
+    const store = new PoolHealthStore({ now: () => now });
+    const route = { id: 'm', scopes: [scope] };
+    await store.record([scope], { kind: 'transient' });
+    now = (await store.cooldownFor(route))! + 1;
+    const recovery = await store.acquire(route);
+    if (!recovery.ok) throw new Error('expected to claim recovery');
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    vi.mocked(probePoolModel).mockResolvedValueOnce(pass);
+    expect(await runPoolCommand(['verify'])).toBe(0);
+    expect(loadPreferences().freePool?.receipts).toHaveLength(1);
+    await expect(store.acquire(route)).resolves.toMatchObject({ ok: false, reason: 'recovery-in-flight' });
+    await recovery.settle(true);
+  });
+
+  it.each(['new verdict', 'same note', 'cancel', 'lock failure'])('rechecks a verification waiting for the health lock (%s)', async change => {
+    let now = Date.now();
+    const store = new PoolHealthStore({ now: () => now });
+    const result = { kind: 'disabled', note: 'retest' } as const;
+    if (change !== 'new verdict') await store.record([scope], result);
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    const listeners = process.listeners('SIGINT');
+    const clear = PoolHealthStore.prototype.clear;
+    vi.spyOn(PoolHealthStore.prototype, 'clear').mockImplementationOnce(async function (this: PoolHealthStore, scopes, options) {
+      if (change === 'lock failure') throw new Error('lock timeout');
+      if (change === 'cancel') process.listeners('SIGINT').find(fn => !listeners.includes(fn))!('SIGINT');
+      else {
+        if (change === 'same note') await clear.call(store, [scope]);
+        now++;
+        await store.record([scope], result);
+      }
+      return clear.call(this, scopes, options);
+    });
+    vi.mocked(probePoolModel).mockResolvedValueOnce(pass);
+    await runPoolCommand(['verify', '--all']);
+    expect.soft(loadPreferences().freePool?.receipts).toEqual([]);
+    expect(await store.disabledFor([scope])).toEqual({ note: 'retest', since: now });
+  });
+
   it('checks for newer evidence again after the last async health write', async () => {
     savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
     vi.mocked(probePoolModel).mockResolvedValueOnce(pass);

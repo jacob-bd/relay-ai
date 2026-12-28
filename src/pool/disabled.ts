@@ -4,7 +4,7 @@ import pc from 'picocolors';
 import type { FavoriteModel, FreePoolPreferences, LocalProvider, PoolCapabilityReceipt } from '../types.js';
 import { poolEndpointRevision } from './capabilities.js';
 import type { PoolFailure } from './errors.js';
-import { PoolHealthStore, poolEndpointScope } from './health.js';
+import { PoolHealthStore, poolEndpointScope, type VerificationGuard } from './health.js';
 
 export function disabledMessage(note: string): string {
   return 'Disabled after an error: ' + note + '. Remove from the pool, or Test it again to re-enable.';
@@ -98,8 +98,12 @@ export async function disabledPoolMembers(
 /** A passing Test is the only thing that re-enables a disabled member. */
 export async function clearDisabledPoolMember(
   member: FavoriteModel, endpointRevision: string, store: PoolHealthStore = new PoolHealthStore(),
-): Promise<void> {
-  try { await store.clear([poolEndpointScope(member.providerId, endpointRevision, member.modelId)]); } catch { /* best effort */ }
+  verification?: VerificationGuard,
+): Promise<boolean> {
+  try {
+    await store.clear([poolEndpointScope(member.providerId, endpointRevision, member.modelId)], { verification });
+    return true;
+  } catch { return false; }
 }
 
 /** Glaring launch-time notice so a disabled member is never silently missing from the pool. */

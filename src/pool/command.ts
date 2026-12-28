@@ -388,12 +388,19 @@ export async function runPoolCommand(args: string[]): Promise<number> {
             // A failed Test can disable even a member with no previous receipt to invalidate.
             const disabled = await disabledPoolMembers(providers, { members: [member] });
             if (controller.signal.aborted) break;
-            verifiedCount++;
             if (isDeepStrictEqual(disabled.get(key), disabledNow.get(key))
               && memberUnchanged(member, pool, loadPreferences().freePool)) {
+              const accepted = await clearDisabledPoolMember(member, result.receipt.endpointRevision, undefined, {
+                disabled: disabledNow.get(key), signal: controller.signal,
+              });
+              if (!accepted) {
+                failed++;
+                console.log(pc.yellow('skipped ') + '  ' + member.providerId + ' / ' + member.modelId + '  health changed or unavailable');
+                continue;
+              }
               changes.push({ member, receipt: result.receipt });
-              await clearDisabledPoolMember(member, result.receipt.endpointRevision);
             }
+            verifiedCount++;
             console.log(pc.green('verified') + '  ' + member.providerId + ' / ' + member.modelId);
           } else {
             const failure = result.poolFailure;

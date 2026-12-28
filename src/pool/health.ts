@@ -139,6 +139,17 @@ interface StoredEntry {
   recovery?: StoredClaim;
 }
 
+export interface VerificationGuard {
+  signal: AbortSignal;
+  disabled?: { note: string; since: number };
+}
+
+function disabledVerdict(entry: StoredEntry | undefined) {
+  return entry?.reason === 'disabled'
+    ? { note: entry.note ?? 'disabled after an error', since: entry.updatedAt }
+    : undefined;
+}
+
 /** A disabled member stays out until a Test clears it; this is the (far) end its entry carries. */
 const DISABLED_FOR_MS = 100 * 365 * 86_400_000;
 const MISSING_NOTE = 'missing';
@@ -466,7 +477,7 @@ export class PoolHealthStore {
    * is provably dead. A live or unreadable owner is refused so a live process's lock
    * is never taken over. Nothing in this module reaps locks on its own.
    */
-  async clear(scopes: readonly string[], options: { forceUnlock?: boolean } = {}): Promise<number> {
+  async clear(scopes: readonly string[], options: { forceUnlock?: boolean; verification?: VerificationGuard } = {}): Promise<number> {
     const unique = [...new Set(scopes.filter(scope => typeof scope === 'string' && scope.trim().length > 0))];
     if (options.forceUnlock) {
       let raw: string | undefined;
@@ -493,6 +504,17 @@ export class PoolHealthStore {
       let removed = 0;
       for (const scope of unique) {
         const key = hashScope(scope);
+        // An explicit retest can spend seconds in flight, then wait behind
+        // the writer of a newer verdict. Compare while holding its lock.
+        if (options.verification) {
+          const { signal, disabled } = options.verification;
+          signal.throwIfAborted();
+          const current = disabledVerdict(state.entries[key]);
+          if (current?.since !== disabled?.since || current?.note !== disabled?.note) {
+            throw new Error('Pool member status changed during verification');
+          }
+          if (state.entries[key]?.recovery) continue;
+        }
         if (state.entries[key]) {
           delete state.entries[key];
           removed += 1;
@@ -507,8 +529,8 @@ export class PoolHealthStore {
   async disabledFor(scopes: readonly string[]): Promise<{ note: string; since: number } | undefined> {
     const state = await this.readState();
     for (const scope of scopes) {
-      const entry = state.entries[hashScope(scope)];
-      if (entry?.reason === 'disabled') return { note: entry.note ?? 'disabled after an error', since: entry.updatedAt };
+      const verdict = disabledVerdict(state.entries[hashScope(scope)]);
+      if (verdict) return verdict;
     }
     return undefined;
   }
