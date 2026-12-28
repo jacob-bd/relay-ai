@@ -645,8 +645,8 @@ export interface RelayBodyContext {
 /** Why a failed attempt is retried once: overflow, image too large, or images unsupported. */
 export type RelayRetryKind = 'context' | 'image' | 'no-image';
 
-/** Route model ids that refused images this session; later turns drop images up front. */
-const textOnlyModels = new Set<string>();
+/** Remember a refusal for this launch's route only, even if another account lists the same model. */
+let textOnlyModels = new WeakSet<CodexProxyRoute>();
 
 export function relayRetryKind(message: string, code?: string): RelayRetryKind | undefined {
   if (code === 'context_length_exceeded' || overflowError(message)) return 'context';
@@ -660,7 +660,7 @@ function retryLogText(kind: RelayRetryKind): string {
 }
 
 export function __resetTextOnlyModelsForTests(): void {
-  textOnlyModels.clear();
+  textOnlyModels = new WeakSet();
 }
 
 /**
@@ -677,8 +677,8 @@ export async function prepareRelayBody(
   let next: Record<string, unknown> = lifted.input === body.input && !Array.isArray(body.tools)
     ? { ...body }
     : { ...body, input: lifted.input, ...(lifted.tools.length || Array.isArray(body.tools) ? { tools: lifted.tools } : {}) };
-  if (ctx.stripImages) textOnlyModels.add(ctx.route.modelId);
-  if (textOnlyModels.has(ctx.route.modelId)) {
+  if (ctx.stripImages) textOnlyModels.add(ctx.route);
+  if (textOnlyModels.has(ctx.route)) {
     const stripped = stripImagesInInput(next.input as ResponsesInputItem[]);
     if (stripped.removed > 0) {
       next = { ...next, input: stripped.input };

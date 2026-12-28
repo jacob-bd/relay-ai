@@ -57,6 +57,31 @@ describe('text-only models: images removed and remembered', () => {
     expect(vi.mocked(generateResponsesResponse).mock.calls).toHaveLength(1);
     expect(((await res.json()) as { error: { message: string } }).error.message).toBe('invalid tool schema (HTTP 400)');
   });
+
+  it('keeps a refusal local to the account and running proxy', async () => {
+    const routes = ['one', 'two'].map(providerId => ({
+      modelId: 'm', npm: '@ai-sdk/openai-compatible', apiKey: 'x', upstreamModelId: 'm', providerId,
+    }));
+    vi.mocked(generateResponsesResponse)
+      .mockRejectedValueOnce(new Error('Hosted_vllmException - zai-org/GLM-5.3 is not a multimodal model'))
+      .mockResolvedValue(okResponse as never);
+    const post = async (providerId: string) => {
+      const reply = await fetch(`http://127.0.0.1:${handle!.port}/v1/responses`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: providerId + '__m', input: imageTurn('read'), stream: false }),
+      });
+      expect(reply.status).toBe(200);
+      await reply.text();
+    };
+    handle = await startCodexProxy(routes, { requireAuth: false });
+    await post('one');
+    await post('two');
+    await handle.close();
+    handle = await startCodexProxy(routes, { requireAuth: false });
+    await post('one');
+    expect(vi.mocked(generateResponsesResponse).mock.calls.map(([, params]) => hasImage(params)))
+      .toEqual([true, false, true, true]);
+  });
 });
 
 describe('image refusal classification', () => {
