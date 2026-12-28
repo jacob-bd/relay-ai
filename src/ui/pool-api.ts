@@ -157,7 +157,10 @@ export async function verifyUiPoolMember(
     if (verifying.has(key)) return { ok: false, status: 'skipped', reason: 'verification-in-progress' };
     verifying.add(key);
     try {
+      signal.throwIfAborted();
       const result = await verifyConfiguredPoolMember(member, providers, signal, options);
+      // Verification may return a skipped result on abort. Only completed tests change readiness.
+      signal.throwIfAborted();
       if (result.status !== 'verified') {
         if (result.poolFailure && (result.poolFailure.kind === 'disabled' || result.poolFailure.kind === 'missing')) {
           try {
@@ -188,6 +191,9 @@ export async function verifyUiPoolMember(
       verifying.delete(key);
     }
   } catch (error) {
+    if (signal.aborted) {
+      return { ok: false, status: 'skipped', reason: signal.reason?.name === 'TimeoutError' ? 'probe-timeout' : 'verification-canceled' };
+    }
     return { ok: false, status: 'skipped', reason: 'pool-verification-failed', diagnostic: poolDiagnostic(error) };
   }
 }
@@ -261,7 +267,10 @@ export async function checkUiPoolMember(
     }
     verifying.add(key);
     try {
+      signal.throwIfAborted();
       const result = await verifyConfiguredPoolMember(member, providers, signal);
+      // A disconnect or the overall check deadline says nothing about this member.
+      signal.throwIfAborted();
       const latencyMs = Date.now() - started;
       if (result.status === 'verified') {
         try {
@@ -373,6 +382,10 @@ export async function checkUiPoolMember(
       verifying.delete(key);
     }
   } catch (error) {
+    if (signal.aborted) {
+      const reason = signal.reason?.name === 'TimeoutError' ? 'Timed out waiting for response' : 'Verification canceled';
+      return { ok: false, status: 'transient', transient: true, reason, latencyMs: Date.now() - started };
+    }
     return {
       ok: false,
       status: 'transient',

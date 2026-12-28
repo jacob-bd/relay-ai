@@ -7,11 +7,15 @@ vi.mock('../src/ui/pool-api.js', () => ({ handlePoolApi: vi.fn(), verifyUiPoolMe
 vi.mock('../src/test-model.js', () => ({ testModel: test }));
 import { handleUiApiRequest } from '../src/ui/api.js';
 beforeEach(() => { pool.verify.mockReset(); pool.invalidate.mockReset(); test.mockReset(); test.mockResolvedValue({ ok:true,latencyMs:25 }); });
-async function call(body: unknown) {
- const response=createMockResponse(); const events=new EventEmitter();
+function startTest(body: unknown, events = new EventEmitter()) {
+ const response=createMockResponse();
  response.res.on=events.on.bind(events) as any;
  response.res.removeListener=events.removeListener.bind(events) as any;
  handleUiApiRequest(createMockRequest('POST','/api/providers/models/test',JSON.stringify(body)),response.res);
+ return response;
+}
+async function call(body: unknown) {
+ const response=startTest(body);
  await vi.waitFor(()=>expect(response.result.data).not.toBe(''));
  return {code:response.result.code,body:JSON.parse(response.result.data)};
 }
@@ -36,5 +40,20 @@ it('invalidates old pool readiness when the normal Test fails', async () => {
  test.mockResolvedValue({ ok:false,error:'quota' });
  await call({ providerId:'free',modelId:'m' });
  expect(pool.invalidate).toHaveBeenCalledWith('free','m');
+ expect(pool.verify).not.toHaveBeenCalled();
+});
+it.each([false, true])('ignores a Test result after the client disconnects (ok=%s)', async ok => {
+ const events = new EventEmitter();
+ test.mockImplementationOnce(async () => {
+  response.res.destroyed = true;
+  events.emit('close');
+  return ok ? { ok, toolsPassed: true } : { ok, transient: true };
+ });
+ const response = startTest({ providerId: 'free', modelId: 'm' }, events);
+ await vi.waitFor(() => {
+  expect(test.mock.calls[0]?.[2].aborted).toBe(true);
+  expect(events.listenerCount('close')).toBe(0);
+ });
+ expect(pool.invalidate).not.toHaveBeenCalled();
  expect(pool.verify).not.toHaveBeenCalled();
 });

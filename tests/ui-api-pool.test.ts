@@ -2,13 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handlePoolApi, invalidateUiPoolMember, verifyUiPoolMember } from '../src/ui/pool-api.js';
+import { checkUiPoolMember, handlePoolApi, invalidateUiPoolMember, verifyUiPoolMember } from '../src/ui/pool-api.js';
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
 import { loadPreferences, savePreferences } from '../src/config.js';
 import { poolEndpointRevision } from '../src/pool/capabilities.js';
+import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 
 const fixture = vi.hoisted(() => ({ providers: [] as any[], verify: vi.fn() }));
-vi.mock('../src/provider-catalog.js', () => ({ fetchProviderCatalog: async () => fixture.providers }));
+vi.mock('../src/provider-catalog.js', () => ({
+  fetchProviderCatalog: async () => fixture.providers,
+  resolveLocalProviderApiKey: async () => 'fake',
+}));
+vi.mock('../src/provider-factory.js', () => ({ createLanguageModel: async () => ({}) }));
 vi.mock('../src/pool/verify.js', async importOriginal => {
   const original = await importOriginal<typeof import('../src/pool/verify.js')>();
   return {
@@ -124,6 +129,49 @@ describe('free pool UI API', () => {
     const result = await call();
     expect(result.body.members[0]).toMatchObject({ status: 'Needs test', targets: [] });
     expect(loadPreferences().freePool?.members).toEqual([member]);
+    expect(loadPreferences().freePool?.receipts).toEqual([]);
+  });
+
+  it.each(['AbortError', 'TimeoutError'])('preserves Ready and the last Test when Retest all is interrupted by %s', async name => {
+    const previousTest = { ok: true, toolsPassed: true, at: '2026-11-01T00:00:00Z' };
+    saveRegistry({ schemaVersion: 1, providers: [{
+      id: member.providerId, templateId: 'custom-openai', enabled: true, name: 'Free Account',
+      api: { npm: baseModel.npm }, authRef: 'fake', addedAt: previousTest.at,
+      modelTestResults: { [member.modelId]: previousTest },
+    }] });
+    savePreferences({ freePool: { enabled: true, members: [member], effort: 'auto', receipts: [receiptFor()] } });
+    const controller = new AbortController();
+    // Run the real verifier and probe with a caller signal that aborts before the SDK opens a stream.
+    const { verifyConfiguredPoolMember } = await vi.importActual<typeof import('../src/pool/verify.js')>('../src/pool/verify.js');
+    fixture.verify.mockImplementationOnce((subject, providers, signal) => {
+      controller.abort(new DOMException('Interrupted', name));
+      return verifyConfiguredPoolMember(subject, providers, signal);
+    });
+    const result = await checkUiPoolMember(member.providerId, member.modelId, controller.signal, { preserveReceiptOnTransient: true });
+    expect.soft(result).toMatchObject({ ok: false, status: 'transient', transient: true });
+    expect.soft((await call()).body.members[0].status).toBe('Ready');
+    expect(loadRegistry().providers[0].modelTestResults?.[member.modelId]).toEqual(previousTest);
+  });
+
+  it.each(['skipped', 'verified'])('ignores a late %s result when Test verification is cancelled', async status => {
+    savePreferences({ freePool: { enabled: true, members: [member], effort: 'auto', receipts: [receiptFor()] } });
+    const before = loadPreferences().freePool;
+    const controller = new AbortController();
+    fixture.verify.mockImplementationOnce(async () => {
+      controller.abort();
+      return status === 'verified' ? { status, receipt: receiptFor({ effortLevels: ['high'] }) }
+        : { status, reason: 'probe-failed', poolFailure: { kind: 'canceled' } };
+    });
+    const result = await verifyUiPoolMember(member.providerId, member.modelId, controller.signal);
+    expect.soft(result).toMatchObject({ ok: false, status: 'skipped' });
+    expect(loadPreferences().freePool).toEqual(before);
+  });
+
+  it('still clears Ready when a completed Retest all probe returns invalid output', async () => {
+    savePreferences({ freePool: { enabled: true, members: [member], effort: 'auto', receipts: [receiptFor()] } });
+    fixture.verify.mockResolvedValueOnce({ status: 'skipped', reason: 'probe-invalid-output' });
+    const result = await checkUiPoolMember(member.providerId, member.modelId, new AbortController().signal, { preserveReceiptOnTransient: true });
+    expect(result.status).toBe('failed');
     expect(loadPreferences().freePool?.receipts).toEqual([]);
   });
 

@@ -1102,9 +1102,9 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
   try {
     const { testModel } = await import('../test-model.js');
     const result = await testModel(body.providerId.trim(), body.modelId.trim(), controller.signal);
-    if (!result.ok) {
+    if (!result.ok && !controller.signal.aborted) {
       invalidateUiPoolMember(body.providerId.trim(), body.modelId.trim());
-      if (result.poolFailure && !controller.signal.aborted) {
+      if (result.poolFailure) {
         await recordUiPoolTestFailure(body.providerId.trim(), body.modelId.trim(), result.poolFailure);
       }
     }
@@ -1145,7 +1145,7 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
             });
       } catch { /* a logging failure must never fail the Test */ }
     }
-    const poolResult = result.ok
+    const poolResult = result.ok && !controller.signal.aborted
       ? await verifyUiPoolMember(body.providerId.trim(), body.modelId.trim(), controller.signal, { evidence: { text: 'passed', tools: result.toolsPassed ? 'passed' : 'failed' } })
       : undefined;
     if (!res.destroyed) sendJson(res, 200, { ...result, ...(context ? { context } : {}), ...(poolResult ? { pool: poolResult } : {}) });
