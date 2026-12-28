@@ -1,18 +1,26 @@
 import { isDeepStrictEqual } from 'node:util';
-import { classifyFreeStatus, isFreeStatus, poolFreeStatus } from '../free-models.js';
+import { poolFreeStatus } from '../free-models.js';
 import { poolEndpointRevision } from '../pool/capabilities.js';
 import type { FavoriteModel } from '../types.js';
 import { recordModelTestResult } from './crud.js';
 import { customEndpointKind } from './custom-endpoint.js';
 import { loadRegistry } from './io.js';
 import { cachedModelToLocal } from './materialize.js';
+import { buildPricingIndex, enrichModelsForProviderPricing, loadPricingCache } from './pricing.js';
 import { providerModelsById } from './provider-models.js';
 import type { CachedModel, ModelTestResult, RegistryProvider } from './types.js';
 
+// Match the launch catalog. A zero saved from a feed may have expired since
+// discovery, even if nobody has modified the registry itself.
+function currentFreeStatus(provider: RegistryProvider, cached: CachedModel) {
+  if (cached.userMarkedFree || cached.localEndpoint) return 'verified_free';
+  const [model] = enrichModelsForProviderPricing([cached], buildPricingIndex(loadPricingCache()), provider.templateId, provider.id);
+  return poolFreeStatus({ model: model!, providerId: provider.id, templateId: provider.templateId });
+}
+
 /** The context probe requests an oversized output. Paid built-ins must never receive it. */
 export function allowsContextProbe(provider: RegistryProvider, model: CachedModel): boolean {
-  return !!customEndpointKind(provider)
-    || isFreeStatus(classifyFreeStatus({ model, providerId: provider.id, templateId: provider.templateId }));
+  return !!customEndpointKind(provider) || currentFreeStatus(provider, model) === 'verified_free';
 }
 
 /** CLI and UI ordinary Tests publish the same verdict before yielding to pool work.
@@ -52,7 +60,7 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
       revision, result: provider.modelTestResults?.[modelId],
       eligibility: {
         template: provider.templateId,
-        free: model && poolFreeStatus({ model, providerId }),
+        free: cached && currentFreeStatus(provider, cached),
         marked: model?.userMarkedFree === true,
         hidden: cached && provider.hiddenModelIds?.includes(cached.id) === true,
       },
@@ -67,6 +75,9 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
     if (before.revision !== after.revision || !isDeepStrictEqual(before.result, after.result)) return false;
     if (scope === 'result') return true;
     if (!isDeepStrictEqual(before.eligibility, after.eligibility)) return false;
+    // A pool catalog (identified by its endpoint revision) may predate both
+    // reads, e.g. for the last member of a bulk check.
+    if (scope === 'pool' && revision && after.revision && after.eligibility.free !== 'verified_free') return false;
     return scope === 'probe' || (before.window === after.window && before.estimated === after.estimated);
   };
   return { canRecord: matches('result'), canProbe: matches('probe'), canVerify: matches('pool') };

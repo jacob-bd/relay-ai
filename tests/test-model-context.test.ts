@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
@@ -61,6 +61,35 @@ describe('Oversized probe eligibility', () => {
   it('does not spend a paid built-in model request for CLI context measurement', async () => {
     expect.soft(await runPoolCommand(['context', 'groq', 'qwen3-14b'])).toBe(1);
     expect.soft(createRelayModel).not.toHaveBeenCalled();
+    expect(streamText).not.toHaveBeenCalled();
+  });
+
+  const price = (value: number) => writeFileSync(join(dir, 'pricing-cache.json'), JSON.stringify({
+    models: [{ model_id: 'qwen3-14b', pricing: [{ platform: 'groq', tier: 'standard',
+      input_per_1m_tokens: value, output_per_1m_tokens: value }] }],
+  }));
+  it.each(['before', 'during', 'missing', 'provider'])('uses current probe pricing (%s)', async stage => {
+    const registry = loadRegistry();
+    Object.assign(registry.providers[0]!.modelsCache!.models[0]!, {
+      costSource: stage === 'provider' ? 'provider' : 'pricing-feed', cost: { input: 0, output: 0 },
+      freeStatus: 'verified_free', isFree: true,
+    });
+    saveRegistry(registry);
+    if (stage !== 'missing') price(stage === 'during' ? 0 : 2);
+    if (stage === 'during') vi.mocked(createRelayModel).mockImplementationOnce(async () => {
+      price(2);
+      return {} as never;
+    });
+    await runPoolCommand(['context', 'groq', 'qwen3-14b']);
+    expect.soft(createRelayModel).toHaveBeenCalledTimes(['during', 'provider'].includes(stage) ? 1 : 0);
+    expect(streamText).toHaveBeenCalledTimes(stage === 'provider' ? 1 : 0);
+  });
+
+  it('does not spend an oversized request against an unverified free allowance', async () => {
+    const registry = loadRegistry();
+    Object.assign(registry.providers[0]!.modelsCache!.models[0]!, { cost: undefined, freeStatus: 'free_provider' });
+    saveRegistry(registry);
+    expect.soft(await runPoolCommand(['context', 'groq', 'qwen3-14b'])).toBe(1);
     expect(streamText).not.toHaveBeenCalled();
   });
 

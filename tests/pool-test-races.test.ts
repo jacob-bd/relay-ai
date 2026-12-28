@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -214,6 +214,33 @@ it.each(['plain', 'google'])('rechecks a later %s member after its free override
 });
 
 for (const surface of ['cli', 'ui']) {
+  it.each(['catalog', 'credentials', 'reply'])('rechecks live pricing during ' + surface + ' %s', async stage => {
+    const registry = loadRegistry();
+    const provider = registry.providers[0];
+    provider.api.url = 'https://mock.invalid/v1';
+    provider.templateId = 'groq';
+    provider.modelsCache!.models[0].costSource = 'pricing-feed';
+    saveRegistry(registry);
+    savePreferences({ freePool: pool });
+    const price = (value: number) => writeFileSync(join(home, 'pricing-cache.json'), JSON.stringify({
+      models: [{ model_id: member.modelId, pricing: [{ platform: 'groq', tier: 'standard',
+        input_per_1m_tokens: value, output_per_1m_tokens: value }] }],
+    }));
+    price(0);
+    vi.mocked(fetchProviderCatalog).mockImplementationOnce(async () => {
+      const baseline = catalog();
+      if (stage === 'catalog') price(1);
+      return baseline;
+    });
+    key.mockImplementationOnce(async () => { if (stage === 'credentials') price(1); return 'fake'; });
+    probe.mockImplementationOnce(async () => { if (stage === 'reply') price(1); return verified; });
+    if (surface === 'cli') await runPoolCommand(['verify']);
+    else await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal);
+    expect.soft(key).toHaveBeenCalledTimes(stage === 'catalog' ? 0 : 1);
+    expect.soft(probe).toHaveBeenCalledTimes(stage === 'reply' ? 1 : 0);
+    expect(loadPreferences().freePool?.receipts).toEqual([]);
+  });
+
   it.each(['hide', 'unmark'])('retires stale ' + surface + ' readiness when a no-tools result overlaps an edit (%s)', async edit => {
     const revoke = configureMarkedFree();
     expect((await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal,

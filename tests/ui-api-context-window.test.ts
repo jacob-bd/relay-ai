@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { handleUiApiRequest } from '../src/ui/api.js';
@@ -39,6 +39,21 @@ describe('UI context-size route', () => {
   });
 
   const row = async () => (await call('GET', '/api/models')).json.providers[0].models[0];
+
+  it('rejects a stale free price before starting a context check', async () => {
+    const registry = loadRegistry();
+    Object.assign(registry.providers[0]!.modelsCache!.models[0]!, {
+      costSource: 'pricing-feed', cost: { input: 0, output: 0 }, freeStatus: 'verified_free',
+    });
+    saveRegistry(registry);
+    writeFileSync(join(tempHome, 'relay-home', 'pricing-cache.json'), JSON.stringify({
+      models: [{ model_id: 'chat-a', pricing: [{ platform: 'deepseek', input_per_1m_tokens: 1, output_per_1m_tokens: 2 }] }],
+    }));
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: 'unexpected' }, { status: 400 }));
+    const result = await call('POST', '/api/providers/models/measure-context', { providerId: 'deepseek', modelId: 'chat-a' });
+    expect.soft(result.code).toBe(400);
+    expect(request).not.toHaveBeenCalled();
+  });
 
   it('measures a free Google model using the upstream id and saves against the raw registry id', async () => {
     const registry = loadRegistry();
