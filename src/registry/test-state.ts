@@ -1,12 +1,19 @@
 import { isDeepStrictEqual } from 'node:util';
-import { poolFreeStatus } from '../free-models.js';
+import { classifyFreeStatus, isFreeStatus, poolFreeStatus } from '../free-models.js';
 import { poolEndpointRevision } from '../pool/capabilities.js';
 import type { FavoriteModel } from '../types.js';
 import { recordModelTestResult } from './crud.js';
+import { customEndpointKind } from './custom-endpoint.js';
 import { loadRegistry } from './io.js';
 import { cachedModelToLocal } from './materialize.js';
 import { getProviderModels } from './provider-models.js';
-import type { ModelTestResult, RegistryProvider } from './types.js';
+import type { CachedModel, ModelTestResult, RegistryProvider } from './types.js';
+
+/** The context probe requests an oversized output. Paid built-ins must never receive it. */
+export function allowsContextProbe(provider: RegistryProvider, model: CachedModel): boolean {
+  return !!customEndpointKind(provider)
+    || isFreeStatus(classifyFreeStatus({ model, providerId: provider.id, templateId: provider.templateId }));
+}
 
 /** CLI and UI ordinary Tests publish the same verdict before yielding to pool work.
  * Persist only the display fields, never the provider response or failure object. */
@@ -45,6 +52,7 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
     return {
       revision, result: provider.modelTestResults?.[modelId],
       eligibility: {
+        template: provider.templateId,
         free: model && poolFreeStatus({ model, providerId }),
         marked: model?.userMarkedFree === true,
         hidden: cached && provider.hiddenModelIds?.includes(cached.id) === true,

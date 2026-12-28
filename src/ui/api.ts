@@ -1,5 +1,5 @@
 import { memberUnchanged, parseFreePool } from '../pool/membership.js';
-import { modelTestGuard, recordCompletedTest } from '../registry/test-state.js';
+import { allowsContextProbe, modelTestGuard, recordCompletedTest } from '../registry/test-state.js';
 import { clearPoolActivity } from '../pool/activity.js';
 import { currentCatalogReceipts, poolCatalogEntry } from '../pool/catalog.js';
 import { handlePoolApi, verifyUiPoolMember, invalidateUiPoolMember, recordUiPoolTestFailure } from './pool-api.js';
@@ -76,7 +76,7 @@ import { writeSecureLogLine } from '../trace-log.js';
 import { providerOptionsFromCatalog } from '../server/index.js';
 import { getServerStatus, startGatewayServer, stopGatewayServer, type ServerStartRequest } from './server-control.js';
 import { hostFromHeader } from '../server/advertise-addrs.js';
-import { classifyFreeStatus, freeStatusLabel, isFreeStatus } from '../free-models.js';
+import { freeStatusLabel } from '../free-models.js';
 import { checkForUpdates } from '../update-check.js';
 import { supportsClaudeTransparentMode } from '../http-proxy/routes.js';
 import { copilotPlanTier } from '../registry/copilot-models.js';
@@ -718,14 +718,18 @@ async function handleMeasureContextWindow(req: IncomingMessage, res: ServerRespo
   }
   // The probe asks for a huge output size, so it only runs where that cannot cost money: custom
   // endpoints (the user's own server) and free models (the Free Pool needs a measured size).
-  if (!customEndpointKind(provider)
-    && !isFreeStatus(classifyFreeStatus({ model: cachedModel, providerId: provider.id, templateId: provider.templateId }))) {
+  if (!allowsContextProbe(provider, cachedModel)) {
     sendJson(res, 400, { ok: false, error: 'Measuring context sizes is only available for custom endpoints and free models.' }); return;
   }
   const controller = new AbortController();
   res.on('close', () => { if (!res.writableEnded) controller.abort(); });
   try {
+    const { canVerify } = modelTestGuard({ providerId: provider.id, modelId: body.modelId }, [provider]);
     const { checkContextWindow } = await import('../test-model.js');
+    if (controller.signal.aborted || !canVerify()) {
+      if (!res.destroyed) sendJson(res, 200, { ok: false, error: 'Model changed during context check.' });
+      return;
+    }
     const context = await checkContextWindow(provider.id, body.modelId, controller.signal);
     if (!res.destroyed) sendJson(res, 200, { ok: true, context });
   } catch {
@@ -1118,8 +1122,7 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
         const provider = loadRegistry().providers.find(p => p.id === member.providerId);
         const cachedModel = provider ? getProviderModels(provider).find(m => m.id === member.modelId) : undefined;
         if (provider && cachedModel) {
-          const probeAllowed = customEndpointKind(provider)
-            || isFreeStatus(classifyFreeStatus({ model: cachedModel, providerId: provider.id, templateId: provider.templateId }));
+          const probeAllowed = allowsContextProbe(provider, cachedModel);
           // Ollama states its sizes on a read-only lookup, so that is safe even for cloud models.
           if (probeAllowed || providerKind(provider.id) === 'ollama') {
             const { checkContextWindow } = await import('../test-model.js');

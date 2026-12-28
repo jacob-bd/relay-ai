@@ -3,10 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
-import { setContextWindowOverride } from '../src/registry/crud.js';
+import { setContextWindowOverride, setModelMarkedFree } from '../src/registry/crud.js';
 import { checkContextWindow, testModel } from '../src/test-model.js';
 import { createRelayModel } from '../src/core/model.js';
 import { streamText } from 'ai';
+import { runPoolCommand } from '../src/pool/command.js';
 
 vi.mock('../src/core/model.js', () => ({ createRelayModel: vi.fn(async () => ({})) }));
 let probeReply: { error?: unknown } = {};
@@ -42,6 +43,53 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); probeReply = {}; });
 
 const vllmError = { message: 'Bad Request', responseBody: '{"error":{"message":"max_tokens=100000000 cannot be greater than max_model_len=max_total_tokens=40960."}}' };
+
+describe('Oversized probe eligibility', () => {
+  beforeEach(() => {
+    const registry = loadRegistry();
+    const provider = registry.providers[0]!;
+    provider.id = provider.templateId = 'groq';
+    provider.modelsCache!.models[0]!.cost = { input: 2, output: 5 };
+    saveRegistry(registry);
+    vi.mocked(createRelayModel).mockClear();
+    vi.mocked(streamText).mockClear();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('does not spend a paid built-in model request for CLI context measurement', async () => {
+    expect.soft(await runPoolCommand(['context', 'groq', 'qwen3-14b'])).toBe(1);
+    expect.soft(createRelayModel).not.toHaveBeenCalled();
+    expect(streamText).not.toHaveBeenCalled();
+  });
+
+  it('still permits manual CLI context changes without a request', async () => {
+    expect(await runPoolCommand(['context', 'groq', 'qwen3-14b', '50000'])).toBe(0);
+    expect(await runPoolCommand(['context', 'groq', 'qwen3-14b', 'reset'])).toBe(0);
+    expect(streamText).not.toHaveBeenCalled();
+  });
+
+  it('honors an explicit free mark and stops at the first response', async () => {
+    setModelMarkedFree('groq', 'qwen3-14b', true);
+    probeReply = { error: vllmError };
+    expect(await runPoolCommand(['context', 'groq', 'qwen3-14b'])).toBe(0);
+    expect(streamText).toHaveBeenCalledOnce();
+    expect(loadRegistry().providers[0]!.contextWindowOverrides?.['qwen3-14b'].contextWindow).toBe(40960);
+  });
+
+  it.each(['Test', 'measure'])('does not start a %s request if free access changes during model creation', async kind => {
+    setModelMarkedFree('groq', 'qwen3-14b', true);
+    vi.mocked(createRelayModel).mockImplementationOnce(async () => {
+      setModelMarkedFree('groq', 'qwen3-14b', false);
+      return {} as never;
+    });
+    if (kind === 'measure') await checkContextWindow('groq', 'qwen3-14b');
+    else expect.soft(await testModel('groq', 'qwen3-14b')).toMatchObject({ ok: false, poolFailure: { kind: 'canceled' } });
+    expect(streamText).not.toHaveBeenCalled();
+    expect(loadRegistry().providers[0]!.contextWindowOverrides).toBeUndefined();
+  });
+});
 
 describe('Measure context size', () => {
   it('keeps a completed refusal when visibility changes, without a tool fallback request', async () => {

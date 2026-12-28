@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { saveRegistry } from '../src/registry/io.js';
+import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import * as env from '../src/env.js';
-import { ollamaContextLimit } from '../src/test-model.js';
+import { checkContextWindow, ollamaContextLimit } from '../src/test-model.js';
 
 describe('Ollama context size lookup', () => {
   let home: string; let previous: string | undefined;
@@ -38,5 +38,18 @@ describe('Ollama context size lookup', () => {
     expect(await ollamaContextLimit('groq', 'm:cloud', AbortSignal.timeout(1000))).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(await ollamaContextLimit('ollama', 'm:cloud', AbortSignal.timeout(1000))).toBeUndefined();
+  });
+
+  it('does not send credentials after the server changes during an Ollama lookup', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.mocked(env.resolveProviderCredential).mockImplementationOnce(async () => {
+      const registry = loadRegistry();
+      registry.providers[0]!.api.url = 'http://127.0.0.1:1234/v1';
+      saveRegistry(registry);
+      return 'mock-key';
+    });
+    await checkContextWindow('ollama', 'm:cloud', AbortSignal.timeout(1000), { lookupOnly: true });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

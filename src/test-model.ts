@@ -6,7 +6,7 @@ import { poolFailure } from './pool/errors.js';
 import { tool, jsonSchema } from 'ai';
 import { createRelayModel } from './core/model.js';
 import { loadRegistry } from './registry/io.js';
-import { modelTestGuard } from './registry/test-state.js';
+import { allowsContextProbe, modelTestGuard } from './registry/test-state.js';
 import { providerKind } from './registry/provider-kind.js';
 import { resolveProviderCredential } from './env.js';
 import { getProviderModels } from './registry/provider-models.js';
@@ -62,7 +62,10 @@ export function isNotChatRefusal(error: unknown): boolean {
  * One request asking for an impossible output length. Many servers refuse it and state their real
  * context size; how the server answers also shows whether the model takes chat requests at all.
  */
-export async function probeModel(providerId: string, modelId: string, signal: AbortSignal): Promise<{ limit?: number; chat?: boolean }> {
+export async function probeModel(
+  providerId: string, modelId: string, signal: AbortSignal,
+  current = modelTestGuard({ providerId, modelId }).canVerify,
+): Promise<{ limit?: number; chat?: boolean }> {
   const inspect = (error: unknown): { limit?: number; chat?: boolean } => {
     const limit = parseContextLimit(errorText(error));
     if (limit !== undefined) return { limit, chat: true };
@@ -71,6 +74,7 @@ export async function probeModel(providerId: string, modelId: string, signal: Ab
   const controller = new AbortController();
   try {
     const model = await createRelayModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` });
+    if (signal.aborted || !current()) return {};
     const { stream } = openSdkStream({ model, prompt: 'Reply with OK.', maxOutputTokens: CONTEXT_PROBE_MAX_TOKENS,
       maxRetries: 0, abortSignal: AbortSignal.any([signal, controller.signal]) });
     for await (const part of stream) {
@@ -120,9 +124,11 @@ function rememberChatResult(providerId: string, modelId: string, chat: boolean |
 export async function ollamaContextLimit(providerId: string, modelId: string, signal: AbortSignal): Promise<number | undefined> {
   try {
     const provider = loadRegistry().providers.find(p => p.id === providerId);
-    if (!provider || providerKind(provider.id) !== 'ollama' || !provider.api.url) return undefined;
+    if (!provider?.enabled || providerKind(provider.id) !== 'ollama' || !provider.api.url || signal.aborted) return undefined;
+    const { canVerify } = modelTestGuard({ providerId, modelId }, [provider]);
     const root = provider.api.url.replace(/\/+$/, '').replace(/\/v1$/, '');
     const key = await resolveProviderCredential(provider.id, provider.authRef).catch(() => '');
+    if (signal.aborted || !canVerify()) return undefined;
     const upstream = getProviderModels(provider).find(m => m.id === modelId)?.upstreamModelId ?? modelId;
     const response = await fetch(`${root}/api/show`, {
       method: 'POST', signal,
@@ -143,17 +149,22 @@ export async function checkContextWindow(
 ): Promise<ContextCheckResult> {
   const timeout = AbortSignal.timeout(20_000);
   const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const current = modelTestGuard({ providerId, modelId }).canVerify;
+  const provider = loadRegistry().providers.find(p => p.id === providerId);
+  const cached = provider?.enabled ? getProviderModels(provider).find(m => m.id === modelId) : undefined;
+  if (!provider || !cached) throw new Error('Model is unavailable.');
+  if (!opts?.lookupOnly && !allowsContextProbe(provider, cached)) {
+    throw new Error('Measuring context sizes is only available for custom endpoints and free models.');
+  }
+  const current = modelTestGuard({ providerId, modelId }, [provider]).canVerify;
   // lookupOnly skips the huge-output probe (which must never reach a paid model) and only reads what the server states.
-  const probe = opts?.lookupOnly ? {} as { limit?: number; chat?: boolean } : await probeModel(providerId, modelId, bounded);
-  const measured = probe.limit ?? await ollamaContextLimit(providerId, modelId, bounded);
+  const probe = opts?.lookupOnly ? {} as { limit?: number; chat?: boolean } : await probeModel(providerId, modelId, bounded, current);
+  const measured = probe.limit ?? (providerKind(provider.id) === 'ollama' && !bounded.aborted && current()
+    ? await ollamaContextLimit(providerId, modelId, bounded) : undefined);
   if (bounded.aborted || !current()) return { updated: false, keptManual: false };
   rememberChatResult(providerId, modelId, probe.chat);
   const notChat = probe.chat === undefined ? {} : { notChat: !probe.chat };
-  const provider = loadRegistry().providers.find(p => p.id === providerId);
-  const cached = provider ? getProviderModels(provider).find(m => m.id === modelId) : undefined;
-  const previous = provider && cached ? cachedModelToLocal(cached, provider)?.contextWindow : undefined;
-  const keptManual = provider?.contextWindowOverrides?.[modelId]?.source === 'user';
+  const previous = cachedModelToLocal(cached, provider)?.contextWindow;
+  const keptManual = provider.contextWindowOverrides?.[modelId]?.source === 'user';
   // A guess (not reported, typed or measured) that the server confirms is saved too, so it stops being an estimate.
   const confirmsGuess = measured !== undefined && measured === previous
     && (cached?.contextWindowSource === undefined || cached.contextWindowSource === 'models.dev');
@@ -187,6 +198,7 @@ export async function testModel(
   try {
     const model = await createRelayModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` });
     abortSignal.throwIfAborted();
+    if (!canProbe()) throw new DOMException('Model changed during Test', 'AbortError');
     const { stream } = openSdkStream({
       model,
       prompt: opts?.withoutTools
