@@ -19,7 +19,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { loadPreferences, recordLaunchFolder, savePreferences, setAppPathOverride, setServerAutostart, getTrustSystemCertificates, setTrustSystemCertificates } from '../config.js';
 import { fetchProviderCatalog } from '../provider-catalog.js';
-import { providersForCodexSubagents, providersForTarget, type RelayLaunchTarget } from '../target-compatibility.js';
+import { blacklistAgentForTarget, providersForCodexSubagents, providersForTarget, type RelayLaunchTarget } from '../target-compatibility.js';
 import { normalizeFavoriteModels } from '../favorites.js';
 import { CODEX_SUBAGENT_MODEL_CAP } from '../constants.js';
 import { favoriteProviderDisplayName } from '../favorite-provider-display.js';
@@ -394,7 +394,8 @@ async function handleGetModels(
     // Only the unfiltered Providers-page call needs hidden models back (flagged), so they can be
     // un-hidden; launch pickers pass a target and never see them.
     const includeHidden = !target && !codexSubagents;
-    let catalog = (await fetchModelsWithTimeout(includeHidden ? { includeHidden: true } : undefined))
+    const agent = target ? blacklistAgentForTarget(target) : 'codex';
+    let catalog = (await fetchModelsWithTimeout(includeHidden ? { includeHidden: true } : { agent }))
       .filter(provider => provider.authType !== 'oauth' || isUiCatalogOAuthProvider(provider.id, uiMode));
     // Per-app launch pickers pass their target so unsupported/too-small models (context
     // floor, format compatibility) are filtered the same way the CLI wizards filter them.

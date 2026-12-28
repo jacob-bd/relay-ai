@@ -8,6 +8,8 @@ vi.mock('../src/codex/launch.js', async importOriginal => ({
   findCodexBinary: () => '/usr/local/bin/codex',
 }));
 import { runCodexCommand } from '../src/codex.js';
+import * as catalog from '../src/provider-catalog.js';
+import * as session from '../src/codex/session.js';
 import { buildCodexProfileToml } from '../src/codex/profile.js';
 import { poolEndpointRevision } from '../src/pool/capabilities.js';
 let home: string;
@@ -44,6 +46,13 @@ const receipt = {
   reasoningAccounting: 'inside-output', effortLevels: [], billingSafe: true,
 };
 describe('relay-ai codex --pool launch gate', () => {
+  it('loads SDK models for a forced launch, including dual-protocol providers', async () => {
+    writeConfig([receipt]);
+    vi.spyOn(session, 'checkSessionLock').mockReturnValueOnce({ ok: true });
+    const fetchCatalog = vi.spyOn(catalog, 'fetchProviderCatalog').mockResolvedValue([]);
+    expect(await runCodexCommand(['--pool'], false, { pool: true })).toBe(1);
+    expect(fetchCatalog).toHaveBeenCalledWith({ agent: 'codex' });
+  });
   it.each([{ targets: ['claude'] }, { billingSafe: false }])('does not preview an ineligible receipt %j', async patch => {
     writeConfig([{ ...receipt, ...patch }]);
     expect(await runCodexCommand(['--pool', '--config'], false, { pool: true })).toBe(1);

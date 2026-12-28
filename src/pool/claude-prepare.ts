@@ -4,7 +4,7 @@ import { providerRefreshToken } from '../provider-runtime.js';
 import { poolFreeStatus } from '../free-models.js';
 import type { FreePoolPreferences, LocalProvider } from '../types.js';
 import { translateRequest, type AnthropicRequest, type SdkCallParams } from '../sdk-adapter.js';
-import { currentPoolReceipt, poolEndpointRevision, type PoolCapabilityReceipt } from './capabilities.js';
+import { currentPoolReceipt, poolMemberModel, poolEndpointRevision, type PoolCapabilityReceipt } from './capabilities.js';
 import { lazyPoolRoute } from './lazy-route.js';
 import { sdkPoolRoute } from './sdk-route.js';
 import type { DispatchRoute } from './dispatch.js';
@@ -58,7 +58,7 @@ export async function prepareClaudePoolRoutes(options: ClaudeRouteOptions): Prom
     options.signal.throwIfAborted();
     const skip = (reason: string) => options.onSkip?.(member, reason);
     const provider = options.providers.find(item => item.id === member.providerId);
-    const model = provider?.models.find(item => item.id === member.modelId);
+    const model = poolMemberModel(provider, member.modelId);
     if (!provider || !model || !model.npm || model.modelFormat === 'cloud-code') { skip('not available in the registry'); continue; }
     const revision = poolEndpointRevision({
       providerId: provider.id, authRef: provider.authRef, npm: model.npm,

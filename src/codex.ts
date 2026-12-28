@@ -485,7 +485,7 @@ export async function runCodexCommand(
     if (!agentStdout) codexCliIntro();
     let poolProxy: CodexProxyHandle | null = null;
     try {
-      const providers = await fetchProviderCatalog();
+      const providers = await fetchProviderCatalog({ agent: 'codex' });
       const prepared = createAdditivePoolRuntime(pool, providers);
       if (!prepared) {
         console.error(pc.red('No verified free pool member can be advertised yet. Run: relay-ai pool verify'));

@@ -14,7 +14,8 @@ import { modelTestGuard, recordCompletedTest } from '../registry/test-state.js';
 import { loadRegistry } from '../registry/io.js';
 import pc from 'picocolors';
 import { loadPreferences, savePreferences } from '../config.js';
-import { fetchProviderCatalog, resolveLocalProviderApiKey } from '../provider-catalog.js';
+import { fetchPoolCatalog } from './verify.js';
+import { resolveLocalProviderApiKey } from '../provider-catalog.js';
 import { createLanguageModel, effortProviderOptions } from '../provider-factory.js';
 import { providerRefreshToken } from '../provider-runtime.js';
 import type { FavoriteModel, FreePoolPreferences, LocalProvider, PoolCapabilityReceipt } from '../types.js';
@@ -119,7 +120,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
     const [action = 'list', first, second] = args;
     if (action === '--help' || action === '-h') { console.log(poolHelpText); return 0; }
     if (action === 'candidates' || (action === 'status' && args.length === 1)) {
-      const catalogForView = await fetchProviderCatalog();
+      const catalogForView = await fetchPoolCatalog();
       const view = poolView(catalogForView, pool, await disabledPoolMembers(catalogForView, pool));
       let search = ''; let minContext = 0;
       for (let i = 1; i < args.length; i += 2) {
@@ -242,7 +243,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
       if (rest.some(arg => arg.startsWith('-') && !['-f', '--follow', '-v', '--verbose'].includes(arg))) throw new Error(poolHelpText);
       const count = countArg === undefined ? 20 : Math.min(200, Math.max(1, Number(countArg) || 20));
       // A disabled member would otherwise only show up as a skip, and only when it outranks the answering one.
-      try { await warnDisabledPoolMembers(await fetchProviderCatalog(), pool); } catch { /* the log must still print */ }
+      try { await warnDisabledPoolMembers(await fetchPoolCatalog(), pool); } catch { /* the log must still print */ }
       // Finished requests, oldest first (several can run at once, so lines are grouped by request).
       const all = groupPoolActivity([...readPoolActivity(Math.max(count * 40, 400))].reverse());
       if (!follow) {
@@ -293,7 +294,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
         else throw new Error(poolHelpText);
       }
       if (!includeDisabled && !includeUnavailable) includeDisabled = true;
-      const providers = await fetchProviderCatalog();
+      const providers = await fetchPoolCatalog();
       const disabledNow = await disabledPoolMembers(providers, pool);
       const view = poolView(providers, pool, disabledNow);
       const current = parseFreePool(loadPreferences().freePool);
@@ -327,7 +328,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
       }
       if (pool.members.length === 0) throw new Error('Add pool members before verifying.');
       const initialProviders = loadRegistry(undefined, { persist: false }).providers;
-      const providers = await fetchProviderCatalog();
+      const providers = await fetchPoolCatalog();
       const controller = new AbortController();
       const onSignal = () => controller.abort();
       process.once('SIGINT', onSignal);
@@ -477,7 +478,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
       return failed === pool.members.length ? 1 : 0;
     }
     if (action === 'remove' && args.length === 3) {
-      const providers = await fetchProviderCatalog().catch(() => []);
+      const providers = await fetchPoolCatalog().catch(() => []);
       await removeMembers(parseFreePool(loadPreferences().freePool), [{ providerId: first!, modelId: second! }], providers);
       console.log('Free pool saved.');
       return 0;

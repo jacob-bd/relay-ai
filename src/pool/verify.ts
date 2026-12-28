@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { poolProviderHeaders } from './session-id.js';
 import { redactDiagnostic } from './diagnostic.js';
 import { createLanguageModel, effortProviderOptions } from '../provider-factory.js';
-import { resolveLocalProviderApiKey } from '../provider-catalog.js';
+import { fetchProviderCatalog, resolveLocalProviderApiKey } from '../provider-catalog.js';
 import { providerRefreshToken } from '../provider-runtime.js';
 import { poolFreeStatus } from '../free-models.js';
 import { contextFloorForTarget, meetsContextFloor } from '../target-compatibility.js';
@@ -10,6 +10,11 @@ import type { FavoriteModel, LocalProvider, LocalProviderModel } from '../types.
 import { verifyPoolMember, type EnrollResult } from './enroll.js';
 import { poolFailure } from './errors.js';
 import { probePoolModel, probePoolEffort, type PoolProbeResult } from './probe.js';
+
+/** All pool verification uses SDK routes, matching Core's pool catalog. */
+export function fetchPoolCatalog(): Promise<LocalProvider[]> {
+  return fetchProviderCatalog({ agent: 'codex' });
+}
 
 /** Membership may be saved before its context size has been measured. */
 export function poolMembershipProblem(provider: LocalProvider, model: LocalProviderModel): string | undefined {

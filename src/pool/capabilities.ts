@@ -1,8 +1,22 @@
 import { createHash } from 'node:crypto';
 import { MIN_CONTEXT_WINDOW } from '../constants.js';
-import type { FavoriteModel, LocalProviderModel, PoolCapabilityReceipt } from '../types.js';
+import { resolveEndpoint } from '../providers.js';
+import { isProviderKind } from '../registry/provider-kind.js';
+import type { FavoriteModel, LocalProvider, LocalProviderModel, PoolCapabilityReceipt } from '../types.js';
 
 export type { PoolCapabilityReceipt };
+
+/** A mixed Claude catalog includes A2Agent's raw Messages route. The pool
+ * uses the SDK, whose Anthropic parser rejects this gateway's text blocks.
+ * Project only the requested member, leaving ordinary Claude routes intact. */
+export function poolMemberModel(provider: LocalProvider | undefined, modelId: string): LocalProviderModel | undefined {
+  const model = provider?.models.find(item => item.id === modelId);
+  if (!provider || model?.npm !== '@ai-sdk/anthropic' || !isProviderKind(provider.id, 'a2agent')) return model;
+  const npm = '@ai-sdk/openai-compatible';
+  const endpoint = resolveEndpoint(npm, model.apiBaseUrl ?? '');
+  if (!endpoint) return undefined;
+  return { ...model, npm, modelFormat: endpoint.format, baseUrl: endpoint.baseUrl, completionsUrl: endpoint.completionsUrl };
+}
 
 /**
  * A receipt never lapses with time, so its saved `expiresAt` is this fixed "never" value instead of a date

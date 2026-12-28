@@ -36,7 +36,7 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
     if (!provider.enabled) return null;
     const cached = getProviderModels(provider).find(m => m.id === modelId
       || ((m.npm ?? provider.api.npm) === '@ai-sdk/google' && m.id === 'models/' + modelId));
-    const model = cached && cachedModelToLocal(cached, provider);
+    const model = cached && cachedModelToLocal(cached, provider, undefined, 'codex');
     const revision = model?.npm ? poolEndpointRevision({
       providerId, authRef: provider.authRef, npm: model.npm, baseURL: model.apiBaseUrl,
       upstreamModelId: model.upstreamModelId, headers: provider.api.headers,

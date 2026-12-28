@@ -2,7 +2,6 @@ import type { PoolProbeResult } from '../pool/probe.js';
 import { buildIntelligenceLookup, loadIntelligenceCache } from '../intelligence/artificial-analysis.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { loadPreferences, savePreferences } from '../config.js';
-import { fetchProviderCatalog } from '../provider-catalog.js';
 import { classifyFreeStatus } from '../free-models.js';
 import { meetsContextFloor } from '../target-compatibility.js';
 import { readBody, responseAbortSignal, sendJson } from '../http-utils.js';
@@ -23,7 +22,7 @@ import {
   recordTestPoolFailure,
 } from '../pool/disabled.js';
 import type { PoolFailure } from '../pool/errors.js';
-import { poolDiagnostic, poolMembershipProblem, poolRoutingProblem, verifyConfiguredPoolMember } from '../pool/verify.js';
+import { fetchPoolCatalog, poolDiagnostic, poolMembershipProblem, poolRoutingProblem, verifyConfiguredPoolMember } from '../pool/verify.js';
 import type { FavoriteModel, FreePoolPreferences, LocalProvider, LocalProviderModel } from '../types.js';
 
 const verifying = new Set<string>();
@@ -168,7 +167,7 @@ export async function verifyUiPoolMember(
     const startedAt = options.startedAt ?? Date.now();
     const initial = options.initial ?? parseFreePool(loadPreferences().freePool);
     const sameTest = modelTestGuard({ providerId, modelId });
-    const providers = options.providers ?? await fetchProviderCatalog();
+    const providers = options.providers ?? await fetchPoolCatalog();
     const provider = providers.find(item => item.id === providerId);
     const model = provider?.models.find(item => item.id === modelId);
     const member = { providerId, modelId };
@@ -263,7 +262,7 @@ export async function recordUiPoolTestFailure(
     const member = { providerId, modelId };
     if (!poolMember(pool, member)) return { disabled: false };
     const sameTest = modelTestGuard(member);
-    const providers = await fetchProviderCatalog();
+    const providers = await fetchPoolCatalog();
     return await recordTestPoolFailure(member, providers, failure, undefined,
       () => !signal?.aborted && memberUnchanged(member, pool, loadPreferences().freePool)
         && sameTest(memberEndpointRevision(providers, member)));
@@ -288,7 +287,7 @@ export async function checkUiPoolMember(
   try {
     const initial = parseFreePool(loadPreferences().freePool);
     const sameTest = modelTestGuard({ providerId, modelId });
-    const providers = options.providers ?? await fetchProviderCatalog();
+    const providers = options.providers ?? await fetchPoolCatalog();
     const provider = providers.find(item => item.id === providerId);
     const model = provider?.models.find(item => item.id === modelId);
     const member = { providerId, modelId };
@@ -450,7 +449,7 @@ export async function handlePoolApi(req: IncomingMessage, res: ServerResponse): 
   try {
     // Loading the catalog is the slow part; reorder, effort and on/off never need it.
     let catalog: LocalProvider[] | undefined;
-    const loadCatalog = async () => (catalog ??= await fetchProviderCatalog());
+    const loadCatalog = async () => (catalog ??= await fetchPoolCatalog());
     const readPool = () => parseFreePool(loadPreferences().freePool);
     if (req.method === 'POST') {
       const body = JSON.parse(await readBody(req));

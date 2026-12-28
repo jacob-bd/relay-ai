@@ -1,4 +1,5 @@
 import { warnDisabledPoolMembers } from './pool/disabled.js';
+import { fetchPoolCatalog } from './pool/verify.js';
 import pc from 'picocolors';
 import * as p from '@clack/prompts';
 import { fetchProviderCatalog, providersForPicker } from './provider-catalog.js';
@@ -168,15 +169,13 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
 
   // Relay Free Pool joins every Claude Desktop launch when the opt-in pool is
   // enabled and at least one member has fresh, servable Claude evidence. The
-  // pool shares the Claude Code eligibility gates, but it is fed the default
-  // registry catalog that verification used (not the Claude-Desktop-filtered
-  // catalog), so endpoint receipts match.
+  // pool uses the same unfiltered SDK catalog as verification.
   const explicitPool = boot?.pool === true
     || (boot?.launchProvider === 'relay-free-pool' && boot?.launchModel === 'relay-free-pool');
   let autoPool: ClaudeAutoPool | undefined;
   if (prefs.freePool?.enabled === true || explicitPool) {
     try {
-      const poolProviders = await fetchProviderCatalog();
+      const poolProviders = await fetchPoolCatalog();
       autoPool = prepareClaudeAutoPool(prefs, poolProviders, Date.now(), { force: explicitPool });
       if (autoPool) await warnDisabledPoolMembers(poolProviders, autoPool.pool);
     } catch (err) {

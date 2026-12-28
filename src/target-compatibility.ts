@@ -25,7 +25,7 @@ export interface TargetCompatibilityResult {
   reason?: string;
 }
 
-function blacklistAgentForTarget(target: RelayLaunchTarget): CompatibilityAgent {
+export function blacklistAgentForTarget(target: RelayLaunchTarget): CompatibilityAgent {
   if (target === 'claude-app') return 'codex-app';
   return target;
 }

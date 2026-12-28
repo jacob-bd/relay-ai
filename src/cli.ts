@@ -19,6 +19,7 @@ import { poolCatalogEntry } from './pool/catalog.js';
 import { receiptInForce } from './pool/capabilities.js';
 import { warnDisabledPoolMembers } from './pool/disabled.js';
 import { prepareClaudeAutoPool, type ClaudeAutoPool } from './pool/claude-launch.js';
+import { fetchPoolCatalog } from './pool/verify.js';
 import { acquireClaudePoolSessionLock, getClaudePoolSessionLockPath } from './pool/claude-session.js';
 
 import type { ProxyHandle, ProxyRoute } from './proxy.js';
@@ -1316,7 +1317,7 @@ export async function runClaudeCommand(parsed: ParsedArgs): Promise<number> {
     try {
       let providers: Awaited<ReturnType<typeof fetchProviderCatalog>>;
       try {
-        providers = await fetchProviderCatalog();
+        providers = await fetchPoolCatalog();
       } catch (err) {
         console.error(pc.red(String(err instanceof Error ? err.message : err)));
         return 1;

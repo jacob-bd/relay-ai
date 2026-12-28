@@ -12,6 +12,13 @@ import { createLanguageModel } from '../src/provider-factory.js';
 import { clearRememberedProtocols, resolveProtocolAlternative } from '../src/gateway-protocol.js';
 import { invalidateKeyringReadCache } from '../src/env.js';
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
+import { setContextWindowOverride, setModelMarkedFree } from '../src/registry/crud.js';
+import { savePreferences } from '../src/config.js';
+import { memberEndpointRevision } from '../src/pool/disabled.js';
+import { prepareClaudeAutoPool } from '../src/pool/claude-launch.js';
+import { verifyUiPoolMember } from '../src/ui/pool-api.js';
+import { runPoolCommand } from '../src/pool/command.js';
+import { poolEndpointRevision, NO_RECEIPT_EXPIRY } from '../src/pool/capabilities.js';
 
 const state = vi.hoisted(() => ({ store: new Map<string, string>() }));
 vi.mock('@napi-rs/keyring', () => ({
@@ -86,6 +93,81 @@ describe('A2Agent provider', () => {
     expect(fetch).toHaveBeenLastCalledWith(`${baseURL}/models`, expect.objectContaining({
       method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer second-key' }),
     }));
+  });
+
+  async function addPoolAccount() {
+    const template = getTemplateById('a2agent')!;
+    await addProviderFromTemplate(template, 'first-key');
+    await addProviderFromTemplate(template, 'second-key', { addAccount: true });
+    const member = { providerId: 'a2agent-2', modelId: 'deepseek-v4-pro' };
+    expect(setModelMarkedFree(member.providerId, member.modelId, true).ok).toBe(true);
+    expect(setContextWindowOverride(member.providerId, member.modelId, 200000).ok).toBe(true);
+    const sdk = await loadRegistryProviders(undefined, { agent: 'codex' });
+    const endpointRevision = memberEndpointRevision(sdk, member)!;
+    expect(endpointRevision).toBeTruthy();
+    const receipt = {
+      member, endpointRevision, targets: ['claude', 'codex', 'core', 'antigravity'] as const,
+      verifiedAt: Date.now() - 10, expiresAt: NO_RECEIPT_EXPIRY, tools: true, billingSafe: true,
+      contextWindow: 200000, maxOutputTokens: 4096, contextSource: 'provider' as const,
+      reasoningAccounting: 'inside-output' as const, effortLevels: [],
+    };
+    const freePool = { enabled: true, effort: 'auto' as const, members: [member],
+      receipts: [{ ...receipt, targets: [...receipt.targets] }] };
+    return { member, freePool, endpointRevision };
+  }
+
+  it('records Test evidence for the SDK endpoint used by every pool runtime', async () => {
+    const { member, endpointRevision } = await addPoolAccount();
+    vi.mocked(fetch).mockClear();
+    const result = await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal,
+      { evidence: { text: 'passed', tools: 'passed' } });
+    expect(result).toMatchObject({ ok: true, receipt: { endpointRevision } });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('reports the verified member consistently in CLI, UI and all app pickers', async () => {
+    const { freePool } = await addPoolAccount();
+    savePreferences({ freePool });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await runPoolCommand(['status'])).toBe(0);
+      expect.soft(JSON.parse(log.mock.calls[0]![0]).members[0].status).toBe('Ready');
+    } finally { log.mockRestore(); }
+    expect.soft((await uiCall('GET', '/api/pool')).members[0].status).toBe('Ready');
+    for (const app of ['codex', 'codex-app', 'claude', 'claude-app', 'gemini', 'agy']) {
+      const reply = await uiCall('GET', '/api/models?appId=' + app);
+      expect.soft(reply.providers[0].id, app).toBe('relay-free-pool');
+    }
+  });
+
+  it('uses Chat for a pooled Claude turn without changing the ordinary Claude Messages route', async () => {
+    const { member, freePool, endpointRevision } = await addPoolAccount();
+    const catalog = await loadRegistryProviders();
+    const account = catalog.find(p => p.id === member.providerId)!;
+    const model = account.models.find(m => m.id === member.modelId)!;
+    const raw = poolEndpointRevision({ providerId: member.providerId, authRef: account.authRef,
+      npm: model.npm!, baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: account.headers });
+    expect(raw).not.toBe(endpointRevision);
+    expect.soft(memberEndpointRevision(catalog, member)).toBe(endpointRevision);
+    const old = { ...freePool, receipts: [{ ...freePool.receipts[0]!, endpointRevision: raw }] };
+    expect.soft(prepareClaudeAutoPool({ freePool: old }, catalog)).toBeUndefined();
+    const launch = prepareClaudeAutoPool({ freePool }, catalog);
+    expect(launch?.contextWindow).toBe(180000);
+    vi.mocked(fetch).mockClear().mockResolvedValueOnce(new Response([
+      'data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"content":"POOL_OK"},"finish_reason":"stop"}]}',
+      '', 'data: [DONE]', '', '',
+    ].join('\n'), { headers: { 'content-type': 'text/event-stream' } }));
+    const out: string[] = [];
+    const result = await launch!.runtime.serve({ model: 'claude-pool', max_tokens: 64, stream: true,
+      messages: [{ role: 'user', content: 'hi' }] }, chunk => { out.push(chunk); }, new AbortController().signal);
+    expect(result.ok).toBe(true);
+    expect(out.join('')).toContain('POOL_OK');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(String(vi.mocked(fetch).mock.calls[0]![0])).toBe(baseURL + '/chat/completions');
+    expect(new Headers(vi.mocked(fetch).mock.calls[0]![1]?.headers).get('authorization')).toBe('Bearer second-key');
+    expect(account.models.find(m => m.id === member.modelId)).toMatchObject({
+      npm: '@ai-sdk/anthropic', modelFormat: 'anthropic', baseUrl: 'https://api.a2agent.me',
+    });
   });
 
   it('appears in the UI and adds through its real API', async () => {
