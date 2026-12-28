@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { poolFreeStatus } from '../free-models.js';
 import { poolEndpointRevision } from '../pool/capabilities.js';
 import type { FavoriteModel } from '../types.js';
 import { recordModelTestResult } from './crud.js';
@@ -26,20 +27,26 @@ export function recordCompletedTest(
   } catch { /* a logging failure must never fail the Test */ }
 }
 
-/** Snapshot only the tested endpoint and its last result. Context measurements
+/** Snapshot the tested endpoint, billing eligibility and last result. Context measurements
  * and display edits must not invalidate a test. No credentials are resolved. */
 export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?: RegistryProvider[]) {
   function read(providers = loadRegistry(undefined, { persist: false }).providers) {
     const provider = providers.find(p => p.id === providerId);
     if (!provider) return; // Catalog-only providers have no local test log.
     if (!provider.enabled) return null;
-    const cached = getProviderModels(provider).find(m => m.id === modelId);
+    const cached = getProviderModels(provider).find(m => m.id === modelId
+      || ((m.npm ?? provider.api.npm) === '@ai-sdk/google' && m.id === 'models/' + modelId));
     const model = cached && cachedModelToLocal(cached, provider);
     const revision = model?.npm ? poolEndpointRevision({
       providerId, authRef: provider.authRef, npm: model.npm, baseURL: model.apiBaseUrl,
       upstreamModelId: model.upstreamModelId, headers: provider.api.headers,
     }) : undefined;
-    return { revision, result: provider.modelTestResults?.[modelId] };
+    return {
+      revision, result: provider.modelTestResults?.[modelId],
+      free: model && poolFreeStatus({ model, providerId }),
+      marked: model?.userMarkedFree === true,
+      hidden: cached && provider.hiddenModelIds?.includes(cached.id) === true,
+    };
   }
   const before = read(initial);
   return (revision?: string, latest?: RegistryProvider[]) => before !== null

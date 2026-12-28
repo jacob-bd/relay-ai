@@ -192,7 +192,9 @@ export async function verifyUiPoolMember(
       signal.throwIfAborted();
       const check = await beginVerification(member, providers, signal, initial, startedAt, sameTest, !!options.evidence);
       if (!check.current()) return { ok: false, status: 'skipped', reason: 'pool-member-changed' };
-      const result = await verifyConfiguredPoolMember(member, providers, signal, { evidence: options.evidence, reasoning: options.reasoning });
+      const result = await verifyConfiguredPoolMember(member, providers, signal, {
+        evidence: options.evidence, reasoning: options.reasoning, current: check.current,
+      });
       // Verification may return a skipped result on abort. Only completed tests change readiness.
       signal.throwIfAborted();
       if (result.status !== 'verified') {
@@ -310,7 +312,7 @@ export async function checkUiPoolMember(
       signal.throwIfAborted();
       const check = await beginVerification(member, providers, signal, initial, started, sameTest);
       if (!check.current()) return { ok: false, status: 'unavailable', reason: 'Pool member changed during verification' };
-      const result = await verifyConfiguredPoolMember(member, providers, signal);
+      const result = await verifyConfiguredPoolMember(member, providers, signal, { current: check.current });
       // A disconnect or the overall check deadline says nothing about this member.
       signal.throwIfAborted();
       const latencyMs = Date.now() - started;

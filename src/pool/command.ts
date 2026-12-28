@@ -374,6 +374,7 @@ export async function runPoolCommand(args: string[]): Promise<number> {
             continue;
           }
           const result = await verifyPoolMember(member, providers, controller.signal, {
+            current,
             resolveKey: resolveLocalProviderApiKey,
             createModel: (provider, model, apiKey) => createLanguageModel({
               npm: model.npm!, modelId: model.upstreamModelId,

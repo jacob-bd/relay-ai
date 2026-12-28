@@ -49,7 +49,7 @@ export async function verifyConfiguredPoolMember(
   member: FavoriteModel,
   providers: readonly LocalProvider[],
   signal: AbortSignal,
-  options: { evidence?: PoolProbeResult; reasoning?: boolean } = {},
+  options: { evidence?: PoolProbeResult; reasoning?: boolean; current?: () => boolean } = {},
 ): Promise<EnrollResult> {
   const provider = providers.find(item => item.id === member.providerId);
   const model = provider?.models.find(item => item.id === member.modelId);
@@ -59,6 +59,7 @@ export async function verifyConfiguredPoolMember(
   if (routingProblem) return { member, status: 'skipped', reason: routingProblem };
   try {
     return await verifyPoolMember(member, providers, signal, {
+      current: options.current,
       resolveKey: resolveLocalProviderApiKey,
       createModel: (provider, model, apiKey) => createLanguageModel({
         npm: model.npm!, modelId: model.upstreamModelId, apiKey, baseURL: model.apiBaseUrl,

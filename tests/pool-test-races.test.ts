@@ -7,7 +7,7 @@ import { runPoolCommand } from '../src/pool/command.js';
 import { disabledPoolMembers, memberEndpointRevision } from '../src/pool/disabled.js';
 import { PoolHealthStore, poolEndpointScope } from '../src/pool/health.js';
 import { fetchProviderCatalog } from '../src/provider-catalog.js';
-import { recordModelTestResult, setContextWindowOverride } from '../src/registry/crud.js';
+import { recordModelTestResult, setContextWindowOverride, setModelMarkedFree } from '../src/registry/crud.js';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { materializeRegistry } from '../src/registry/materialize.js';
 import { handleUiApiRequest } from '../src/ui/api.js';
@@ -16,12 +16,14 @@ import { createMockRequest, createMockResponse } from './helpers/ui-api-test-uti
 
 const test = vi.hoisted(() => vi.fn());
 const probe = vi.hoisted(() => vi.fn());
+const effort = vi.hoisted(() => vi.fn(async () => false));
+const key = vi.hoisted(() => vi.fn(async () => 'fake'));
 vi.mock('../src/pool/probe.js', async original => ({
-  ...await original<object>(), probePoolModel: probe, probePoolEffort: async () => false,
+  ...await original<object>(), probePoolModel: probe, probePoolEffort: effort,
 }));
 vi.mock('../src/test-model.js', () => ({ testModel: test, checkContextWindow: vi.fn() }));
 vi.mock('../src/provider-catalog.js', async original => ({
-  ...await original<object>(), fetchProviderCatalog: vi.fn(async () => catalog()), resolveLocalProviderApiKey: async () => 'fake',
+  ...await original<object>(), fetchProviderCatalog: vi.fn(async () => catalog()), resolveLocalProviderApiKey: key,
 }));
 vi.mock('../src/provider-factory.js', async original => ({ ...await original<object>(), createLanguageModel: async () => ({}) }));
 
@@ -44,6 +46,8 @@ beforeEach(() => {
   }] });
   test.mockReset();
   probe.mockReset();
+  key.mockReset();
+  effort.mockReset();
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -152,6 +156,57 @@ it.each([['ui', true], ['ui', false], ['cli', true], ['cli', false]] as const)(
 );
 
 const verified = { text: 'passed', tools: 'passed' } as const;
+
+function configureMarkedFree(rawId = member.modelId, google = false) {
+  const registry = loadRegistry();
+  const provider = registry.providers[0];
+  provider.api.url = 'https://mock.invalid/v1';
+  if (google) provider.api.npm = '@ai-sdk/google';
+  provider.freeModelIds = [rawId];
+  Object.assign(provider.modelsCache!.models[0], {
+    id: rawId, upstreamModelId: rawId, costSource: 'provider', cost: { input: 2, output: 4 },
+  });
+  saveRegistry(registry);
+  savePreferences({ freePool: pool });
+  expect(catalog()[0].models[0]).toMatchObject({ id: member.modelId, userMarkedFree: true });
+  return () => expect(setModelMarkedFree(member.providerId, rawId, false).ok).toBe(true);
+}
+
+it.each(['plain', 'google'])('rechecks a later %s member after its free override was removed', async kind => {
+  const google = kind === 'google';
+  const revoke = configureMarkedFree(google ? 'models/' + member.modelId : member.modelId, google);
+  const registry = loadRegistry();
+  const models = registry.providers[0].modelsCache!.models;
+  models.push({ ...models[0], id: 'other', upstreamModelId: 'other', cost: { input: 0, output: 0 } });
+  saveRegistry(registry);
+  const other = { ...member, modelId: 'other' };
+  savePreferences({ freePool: { ...pool, members: [other, member] } });
+  probe.mockImplementationOnce(async () => { revoke(); return verified; }).mockResolvedValue(verified);
+  await runPoolCommand(['verify']);
+  expect(probe).toHaveBeenCalledOnce();
+  expect(key).toHaveBeenCalledOnce();
+  expect(loadPreferences().freePool?.receipts.map(r => r.member)).toEqual([other]);
+});
+
+for (const surface of ['cli', 'ui']) {
+  it.each(['credentials', 'base', 'effort'])('stops ' + surface + ' probes on free revocation during %s', async phase => {
+    const revoke = configureMarkedFree();
+    vi.mocked(fetchProviderCatalog).mockImplementationOnce(async () => {
+      const providers = catalog();
+      Object.assign(providers[0].models[0], { reasoning: true, reasoningEffortLevels: ['medium', 'high'] });
+      return providers;
+    });
+    key.mockImplementationOnce(async () => { if (phase === 'credentials') revoke(); return 'fake'; });
+    probe.mockImplementationOnce(async () => { if (phase === 'base') revoke(); return verified; });
+    effort.mockImplementationOnce(async () => { if (phase === 'effort') revoke(); return true; });
+    if (surface === 'cli') await runPoolCommand(['verify', '--reasoning']);
+    else await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal, { reasoning: true });
+    expect(key).toHaveBeenCalledOnce();
+    expect.soft(probe).toHaveBeenCalledTimes(phase === 'credentials' ? 0 : 1);
+    expect.soft(effort).toHaveBeenCalledTimes(phase === 'effort' ? 1 : 0);
+    expect(loadPreferences().freePool?.receipts).toEqual([]);
+  });
+}
 
 it.each(['no tools', 'failed'] as const)('an in-flight bulk pass cannot overrule a newer CLI Test (%s)', async kind => {
   savePreferences({ freePool: pool });
