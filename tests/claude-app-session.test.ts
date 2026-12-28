@@ -14,7 +14,7 @@ import {
   startSession,
   writeSessionLock,
 } from '../src/claude-desktop/app-session.js';
-import { getClaudeDesktopConfigJsonPath, getConfigLibraryPath, getMetaJsonPath, writeRelayAiConfig } from '../src/claude-desktop/app-config.js';
+import { buildRelayAiConfig, getClaudeDesktopConfigJsonPath, getConfigLibraryPath, getMetaJsonPath, writeRelayAiConfig } from '../src/claude-desktop/app-config.js';
 
 vi.mock('node:fs', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs')>();
@@ -94,12 +94,14 @@ describe('claude-app session ownership', () => {
 
   it('leaves another live session alone when its metadata cannot be parsed', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const gateway = join(getConfigLibraryPath(), 'our-uuid.json');
-    writeFileSync(gateway, '{}');
+    const { uuid } = startSession(11111, 'then');
+    const gateway = join(getConfigLibraryPath(), `${uuid}.json`);
+    rmSync(getSessionLockPath());
     writeFileSync(getMetaJsonPath(), '{"appliedId":"other-uuid","entries":false}');
     writeSessionLock({ pid: process.ppid, startedAt: 'now', uuid: 'other-uuid', proxyPort: 22222 });
     try {
-      expect(() => cleanupSession('our-uuid')).not.toThrow();
+      expect(() => cleanupSession(uuid)).not.toThrow();
+      expect(errorSpy).toHaveBeenCalledOnce();
       expect(existsSync(gateway)).toBe(true);
       expect(readSessionLock()?.uuid).toBe('other-uuid');
     } finally {
@@ -205,6 +207,154 @@ describe('claude-app session ownership', () => {
     if (hasBackup) expect(readFileSync(getMetaJsonPath() + '.bak', 'utf8')).toBe(original);
     expect(readFileSync(profile, 'utf8')).toBe('{"preferences":true}');
     expect(existsSync(getSessionLockPath())).toBe(true);
+  });
+
+  function beforeRead(path: string, action: () => void): void {
+    const read = vi.mocked(readFileSync).getMockImplementation()!;
+    vi.mocked(readFileSync).mockImplementation(((file: string, ...options: []) => {
+      if (file === path) action();
+      return read(file, ...options);
+    }) as typeof readFileSync);
+  }
+
+  function expectBlockedCleanup(uuid: string): void {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      cleanupSession(uuid);
+      expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('failed. Check the Desktop files'));
+    } finally { log.mockRestore(); }
+  }
+
+  it.each([
+    { reason: 'empty object', name: 'Relay AI Gateway', backup: true, content: '{}' },
+    { reason: 'renamed profile', name: 'Work', backup: true, content: '{"preferences":true}' },
+    { reason: 'edited gateway', name: 'Relay AI Gateway', backup: true, content: JSON.stringify({ ...buildRelayAiConfig(11111), custom: true }) },
+    { reason: 'different port', name: 'Relay AI Gateway', backup: false, content: JSON.stringify(buildRelayAiConfig(22222)) },
+    { reason: 'unlisted profile', name: null, backup: true, content: '{"preferences":true}' },
+    { reason: 'malformed file', name: null, backup: false, content: 'private-fixture{' },
+  ])('preserves the profile during stale recovery ($reason)', ({ name, backup, content }) => {
+    const original = '{"appliedId":"","entries":[]}';
+    if (backup) writeFileSync(getMetaJsonPath() + '.bak', original);
+    const uuid = writeRelayAiConfig(11111);
+    const path = join(getConfigLibraryPath(), `${uuid}.json`);
+    const meta = name ? JSON.stringify({ appliedId: uuid, entries: [{ id: uuid, name }] }) : original;
+    writeFileSync(getMetaJsonPath(), meta);
+    writeFileSync(path, content);
+    writeFileSync(getClaudeDesktopConfigJsonPath(), '{"deploymentMode":"3p"}');
+    writeSessionLock({ pid: 0, startedAt: 'then', uuid, proxyPort: 11111, previousDeploymentMode: '1p' });
+
+    expectBlockedRecovery();
+    expect(readFileSync(path, 'utf8')).toBe(content);
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(meta);
+    if (backup) expect(readFileSync(getMetaJsonPath() + '.bak', 'utf8')).toBe(original);
+    expect(readSessionLock()?.uuid).toBe(uuid);
+    expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).deploymentMode).toBe('1p');
+  });
+
+  it('leaves unreadable gateway files and metadata available for retry', () => {
+    const { uuid } = startSession(11111, 'now');
+    const path = join(getConfigLibraryPath(), `${uuid}.json`);
+    const meta = readFileSync(getMetaJsonPath(), 'utf8');
+    beforeRead(path, () => { throw Object.assign(new Error('private'), { code: 'EACCES' }); });
+    expectBlockedRecovery();
+    expect(existsSync(path)).toBe(true);
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(meta);
+    expect(readSessionLock()?.uuid).toBe(uuid);
+    vi.mocked(readFileSync).mockReset();
+    expect(recoverSession().recovered).toBe(true);
+  });
+
+  it('recovers an interrupted launch when the gateway file is already gone', () => {
+    const { uuid } = startSession(11111, 'now');
+    rmSync(join(getConfigLibraryPath(), `${uuid}.json`));
+    expect(recoverSession().recovered).toBe(true);
+    expect(readSessionLock()).toBeNull();
+    expect(readdirSync(getConfigLibraryPath())).toEqual([]);
+  });
+
+  it('keeps an edited profile when the owner exits', () => {
+    const { uuid } = startSession(11111, 'now');
+    const profile = join(getConfigLibraryPath(), `${uuid}.json`);
+    const meta = readFileSync(getMetaJsonPath(), 'utf8');
+    writeFileSync(profile, '{}');
+    expectBlockedCleanup(uuid);
+    expect(existsSync(profile)).toBe(true);
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(meta);
+    expect(readSessionLock()?.uuid).toBe(uuid);
+  });
+
+  it('checks the gateway again if the profile changes after metadata restoration', () => {
+    const original = '{"appliedId":"","entries":[]}';
+    writeFileSync(getMetaJsonPath(), original);
+    const { uuid } = startSession(11111, 'now');
+    const profile = join(getConfigLibraryPath(), `${uuid}.json`);
+    const rename = vi.mocked(renameSync).getMockImplementation()!;
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      rename(from, to);
+      if (to === getMetaJsonPath()) writeFileSync(profile, '{"keep":true}');
+    });
+    expectBlockedRecovery();
+    expect(readFileSync(profile, 'utf8')).toBe('{"keep":true}');
+    expect(readSessionLock()?.uuid).toBe(uuid);
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(original);
+  });
+
+  it('preserves metadata when a new owner claims the same profile while it is read', () => {
+    const uuid = writeRelayAiConfig(11111);
+    const meta = readFileSync(getMetaJsonPath(), 'utf8');
+    writeSessionLock({ pid: 0, startedAt: 'then', uuid, proxyPort: 11111 });
+    const next = { pid: process.ppid, startedAt: 'now', uuid, proxyPort: 11111 };
+    beforeRead(getMetaJsonPath(), () => writeFileSync(getSessionLockPath(), JSON.stringify(next)));
+    expectBlockedRecovery();
+    expect(readSessionLock()).toEqual(next);
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(meta);
+  });
+
+  it.each(['lock', 'metadata'])('preserves a gateway if %s changes during the final profile check', change => {
+    const session = startSession(11111, 'now');
+    const profile = join(getConfigLibraryPath(), `${session.uuid}.json`);
+    const meta = readFileSync(getMetaJsonPath(), 'utf8');
+    const next = { pid: process.ppid, startedAt: 'next', uuid: 'next', proxyPort: 22222 };
+    beforeRead(profile, () => {
+      if (existsSync(getMetaJsonPath())) return;
+      if (change === 'lock') writeFileSync(getSessionLockPath(), JSON.stringify(next));
+      else writeFileSync(getMetaJsonPath(), meta);
+    });
+    expectBlockedRecovery();
+    expect(readSessionLock()).toEqual(change === 'lock' ? next : session);
+    if (change === 'metadata') expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(meta);
+    expect(existsSync(profile)).toBe(true);
+  });
+
+  it('keeps an unlisted gateway when the lock cannot be read at exit', () => {
+    const { uuid } = startSession(11111, 'now');
+    writeFileSync(getMetaJsonPath(), '{"appliedId":"","entries":[]}');
+    beforeRead(getSessionLockPath(), () => { throw Object.assign(new Error('private'), { code: 'EACCES' }); });
+    expectBlockedCleanup(uuid);
+    expect(existsSync(join(getConfigLibraryPath(), `${uuid}.json`))).toBe(true);
+    expect(existsSync(getSessionLockPath())).toBe(true);
+  });
+
+  it('forgets the launched gateway after a successful restore', () => {
+    const { uuid } = startSession(11111, 'now');
+    expect(recoverSession().recovered).toBe(true);
+    const profile = join(getConfigLibraryPath(), `${uuid}.json`);
+    writeFileSync(profile, JSON.stringify(buildRelayAiConfig(11111)));
+    cleanupSession(uuid);
+    expect(existsSync(profile)).toBe(true);
+  });
+
+  it('preserves an edited orphan after another launch takes over', () => {
+    const { uuid } = startSession(11111, 'now');
+    const profile = join(getConfigLibraryPath(), `${uuid}.json`);
+    const replacement = JSON.stringify(buildRelayAiConfig(22222));
+    writeFileSync(profile, replacement);
+    writeFileSync(getMetaJsonPath(), '{"appliedId":"next","entries":[]}');
+    writeFileSync(getSessionLockPath(), JSON.stringify({ pid: process.ppid, startedAt: 'now', uuid: 'next', proxyPort: 22222 }));
+    expectBlockedCleanup(uuid);
+    expect(existsSync(profile)).toBe(true);
+    expect(readFileSync(profile, 'utf8')).toBe(replacement);
+    expect(readSessionLock()?.uuid).toBe('next');
   });
 
   it.each([false, true])('recognizes a renamed gateway without a backup (legacy = %s)', legacy => {
@@ -418,7 +568,7 @@ describe('claude-app session ownership', () => {
   it('allows the owning process to clean up its own session', () => {
     writeFileSync(getMetaJsonPath(), JSON.stringify({ appliedId: 'our-uuid', entries: [{ id: 'our-uuid', name: 'Relay AI Gateway' }] }));
     writeFileSync(`${getMetaJsonPath()}.bak`, JSON.stringify({ appliedId: '', entries: [] }));
-    writeFileSync(join(getConfigLibraryPath(), 'our-uuid.json'), '{}');
+    writeFileSync(join(getConfigLibraryPath(), 'our-uuid.json'), JSON.stringify(buildRelayAiConfig(11111)));
     writeSessionLock({ pid: process.pid, startedAt: new Date().toISOString(), uuid: 'our-uuid', proxyPort: 11111 });
 
     cleanupSession('our-uuid');
@@ -430,8 +580,9 @@ describe('claude-app session ownership', () => {
 
   it('does not restore shared state when another live process holds the lock', () => {
     // Our own (now-orphaned) config from an earlier launch.
-    writeFileSync(`${getMetaJsonPath()}.bak`, JSON.stringify({ appliedId: '', entries: [] }));
-    writeFileSync(join(getConfigLibraryPath(), 'our-uuid.json'), '{}');
+    writeFileSync(getMetaJsonPath(), JSON.stringify({ appliedId: '', entries: [] }));
+    const { uuid } = startSession(11111, 'then');
+    rmSync(getSessionLockPath());
 
     // A second, still-running relay-ai process has since taken over: it
     // wrote its own config/lock and its appliedId is what Desktop is using
@@ -441,14 +592,14 @@ describe('claude-app session ownership', () => {
     writeFileSync(join(getConfigLibraryPath(), 'other-uuid.json'), '{}');
     writeSessionLock({ pid: process.ppid, startedAt: new Date().toISOString(), uuid: 'other-uuid', proxyPort: 22222 });
 
-    cleanupSession('our-uuid');
+    cleanupSession(uuid);
 
     // Shared state belongs to the other live session — must be untouched.
     expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8'))).toEqual(otherLiveState);
     expect(readSessionLock()).toMatchObject({ pid: process.ppid, uuid: 'other-uuid' });
     expect(existsSync(join(getConfigLibraryPath(), 'other-uuid.json'))).toBe(true);
     // Our own orphaned config is still safe to remove.
-    expect(existsSync(join(getConfigLibraryPath(), 'our-uuid.json'))).toBe(false);
+    expect(existsSync(join(getConfigLibraryPath(), `${uuid}.json`))).toBe(false);
   });
 
   it('preserves the original backup when a second launch races the first', () => {
@@ -466,22 +617,23 @@ describe('claude-app session ownership', () => {
   });
 
   it('keeps a config that another live session still references', () => {
-    writeFileSync(`${getMetaJsonPath()}.bak`, JSON.stringify({ appliedId: '', entries: [] }));
-    writeFileSync(join(getConfigLibraryPath(), 'our-uuid.json'), '{}');
+    writeFileSync(getMetaJsonPath(), JSON.stringify({ appliedId: '', entries: [] }));
+    const { uuid } = startSession(11111, 'then');
+    rmSync(getSessionLockPath());
     writeFileSync(join(getConfigLibraryPath(), 'other-uuid.json'), '{}');
     const otherLiveState = {
       appliedId: 'other-uuid',
       entries: [
-        { id: 'our-uuid', name: 'Relay AI Gateway' },
+        { id: uuid, name: 'Relay AI Gateway' },
         { id: 'other-uuid', name: 'Relay AI Gateway' },
       ],
     };
     writeFileSync(getMetaJsonPath(), JSON.stringify(otherLiveState));
     writeSessionLock({ pid: process.ppid, startedAt: new Date().toISOString(), uuid: 'other-uuid', proxyPort: 22222 });
 
-    cleanupSession('our-uuid');
+    cleanupSession(uuid);
 
-    expect(existsSync(join(getConfigLibraryPath(), 'our-uuid.json'))).toBe(true);
+    expect(existsSync(join(getConfigLibraryPath(), `${uuid}.json`))).toBe(true);
     expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8'))).toEqual(otherLiveState);
   });
 

@@ -53,6 +53,8 @@ type SessionLockState =
 
 const sessionIdPattern = /^[a-z0-9-]+$/i;
 const gatewayName = 'Relay AI Gateway';
+// If another launcher takes over, its lock cannot identify our orphan's port.
+let launchedGateway: Pick<ClaudeSessionLock, 'uuid' | 'proxyPort'> | undefined;
 
 function inspectSessionLock(): SessionLockState {
   let text: string;
@@ -137,6 +139,7 @@ export function startSession(proxyPort: number, startedAt: string): ClaudeSessio
   try {
     backupMetaJson();
     writeRelayAiConfig(proxyPort, uuid);
+    launchedGateway = { uuid, proxyPort };
     return lock;
   } catch (error) {
     cleanupSession(uuid);
@@ -177,37 +180,48 @@ function onlyGatewayAdded(backup: MetaJson, current: MetaJson): boolean {
     });
 }
 
-// A renamed gateway can still be identified by its contents and session port.
-function matchesGatewayConfig(lock: ClaudeSessionLock): boolean {
-  const path = join(getConfigLibraryPath(), `${lock.uuid}.json`);
+// Only a missing file is safe to ignore after a partial launch or cleanup.
+// Names and backup entries cannot prove that an existing file is still ours.
+function verifiedGatewayPath({ uuid, proxyPort }: Pick<ClaudeSessionLock, 'uuid' | 'proxyPort'>): string | undefined {
+  const path = join(getConfigLibraryPath(), `${uuid}.json`);
   try {
-    if (!lstatSync(path).isFile()) return false;
-    const config: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    const expected = buildRelayAiConfig(lock.proxyPort);
-    const { coworkEgressAllowedHosts: _, ...legacy } = expected;
-    return isDeepStrictEqual(config, expected) || isDeepStrictEqual(config, legacy);
-  } catch { return false; }
+    const file = lstatSync(path, { throwIfNoEntry: false });
+    if (!file) return undefined;
+    if (file.isFile()) {
+      const config: unknown = JSON.parse(readFileSync(path, 'utf8'));
+      const expected = buildRelayAiConfig(proxyPort);
+      const { coworkEgressAllowedHosts: _, ...legacy } = expected;
+      if (isDeepStrictEqual(config, expected) || isDeepStrictEqual(config, legacy)) return path;
+    }
+  } catch { /* Never report profile contents. */ }
+  throw new Error('Cannot verify the Claude Desktop gateway profile.');
 }
 
-export function restoreMetaJson(uuid?: string): void {
+function sessionUnchanged(lock: ClaudeSessionLock | null): boolean {
+  return lock ? isDeepStrictEqual(readSessionLock(), lock) : inspectSessionLock().status === 'missing';
+}
+
+export function restoreMetaJson(uuid?: string, expectedLock?: ClaudeSessionLock): void {
   const metaPath = getMetaJsonPath();
   const backupPath = `${metaPath}.bak`;
   const backup = readMetaJson(backupPath);
   const current = readMetaJson();
   // A second recoverer can finish and start a new session during these reads.
   const state = inspectSessionLock();
-  if (state.status === 'blocked' || (state.status === 'valid' ? state.lock.uuid : undefined) !== uuid) {
+  const lock = state.status === 'valid' ? state.lock : undefined;
+  if (state.status === 'blocked' || lock?.uuid !== uuid || (expectedLock && !isDeepStrictEqual(lock, expectedLock))) {
     throw new Error('Claude Desktop session changed.');
   }
   // A generated gateway cannot have existed in the pre-launch backup.
   if (uuid && (backup?.appliedId === uuid || backup?.entries.some(entry => entry.id === uuid))) {
     throw new Error('Claude Desktop session conflicts with an existing profile.');
   }
-  if (!backup && state.status === 'valid' && state.lock.pid !== process.pid
-    && current?.entries.some(entry => entry.id === uuid && entry.name !== gatewayName)) {
-    if (!matchesGatewayConfig(state.lock) || !isDeepStrictEqual(readSessionLock(), state.lock)) {
+  if (lock) {
+    const path = verifiedGatewayPath(lock);
+    if (!path && current?.entries.some(entry => entry.id === uuid && entry.name !== gatewayName)) {
       throw new Error('Cannot verify the Claude Desktop gateway profile.');
     }
+    if (!sessionUnchanged(lock)) throw new Error('Claude Desktop session changed.');
   }
   if (!uuid || !current) {
     if (backup && current && !isDeepStrictEqual(current, backup) && !onlyGatewayAdded(backup, current)) {
@@ -232,21 +246,20 @@ export function restoreMetaJson(uuid?: string): void {
     if (!backup && isDeepStrictEqual(current, { appliedId: '', entries: [] })) rmSync(metaPath);
     else writeMetaJson(current);
   }
-  if (backup && readSessionLock()?.uuid === uuid) rmSync(backupPath);
+  if (backup && lock && sessionUnchanged(lock)) rmSync(backupPath);
 }
 
 // Restore independent files even if one fails. Keep the recovery record
 // for a retry, and never delete a gateway that may still be referenced.
 function restoreOwnedSession(lock: ClaudeSessionLock): boolean {
-  const stillOwned = () => readSessionLock()?.uuid === lock.uuid;
-  if (!stillOwned()) return false;
-  const metaRestored = safeCleanupStep('restore _meta.json', () => restoreMetaJson(lock.uuid));
-  if (!stillOwned()) return false;
+  if (!sessionUnchanged(lock)) return false;
+  const metaRestored = safeCleanupStep('restore _meta.json', () => restoreMetaJson(lock.uuid, lock));
+  if (!sessionUnchanged(lock)) return false;
   const modeRestored = safeCleanupStep('restore deploymentMode', () => {
     if ('previousDeploymentMode' in lock) restoreDeploymentMode(lock.previousDeploymentMode ?? null);
   });
-  const removed = metaRestored && safeCleanupStep('remove gateway', () => removeRelayAiConfig(lock.uuid));
-  return removed && modeRestored && stillOwned() && removeSessionLock();
+  const removed = metaRestored && safeCleanupStep('remove gateway', () => removeRelayAiConfig(lock.uuid, lock));
+  return removed && modeRestored && sessionUnchanged(lock) && removeSessionLock();
 }
 
 function removeSessionLock(): boolean {
@@ -263,9 +276,21 @@ function safeCleanupStep(label: string, fn: () => void): boolean {
   }
 }
 
-export function removeRelayAiConfig(uuid: string): void {
+export function removeRelayAiConfig(uuid: string, expectedLock = readSessionLock()): void {
   if (!sessionIdPattern.test(uuid)) throw new Error('Invalid Claude Desktop session id.');
-  rmSync(join(getConfigLibraryPath(), `${uuid}.json`), { force: true });
+  const gateway = expectedLock?.uuid === uuid ? expectedLock : launchedGateway;
+  if (gateway?.uuid !== uuid) return;
+
+  // Desktop may have changed the profile or referenced it again during restore.
+  const path = verifiedGatewayPath(gateway);
+  if (!path) return;
+  const meta = readMetaJson();
+  if (meta?.appliedId === uuid || meta?.entries.some(entry => entry.id === uuid)) {
+    if (expectedLock?.uuid !== uuid) return;
+    throw new Error('Claude Desktop still references the gateway profile.');
+  }
+  if (!sessionUnchanged(expectedLock)) throw new Error('Claude Desktop session changed.');
+  rmSync(path, { force: true });
 }
 
 // A successfully read but corrupt record can be reclaimed. An I/O error
@@ -318,6 +343,7 @@ export function recoverSession(): RecoverSessionResult {
   if (!recovered) {
     return { recovered: false, blocked: true, message: 'Could not restore Claude Desktop. Check the files and retry --restore.' };
   }
+  if (lock && launchedGateway?.uuid === lock.uuid) launchedGateway = undefined;
   if (state.status === 'corrupt') {
     return { recovered: true, message: 'Cleared a corrupt claude-app session lock and restored shared config.' };
   }
@@ -348,14 +374,10 @@ export function cleanupSession(uuid: string): void {
   const lock = readSessionLock();
   if (lock?.uuid === uuid) {
     if (lock.pid === process.pid) restoreOwnedSession(lock);
-    return;
+  } else {
+    safeCleanupStep('remove unreferenced gateway', () => removeRelayAiConfig(uuid, lock));
   }
-  // A later launch may have taken over while this process was exiting.
-  safeCleanupStep('remove unreferenced gateway', () => {
-    const meta = readMetaJson();
-    if (meta?.appliedId === uuid || meta?.entries.some(entry => entry.id === uuid)) return;
-    removeRelayAiConfig(uuid);
-  });
+  if (launchedGateway?.uuid === uuid) launchedGateway = undefined;
 }
 
 export function setupExitCleanup(uuid: string, signal?: AbortSignal): void {
