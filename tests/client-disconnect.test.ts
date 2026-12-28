@@ -55,6 +55,49 @@ afterAll(async () => {
   await Promise.all(handles.map(h => h.close()));
 });
 
+async function readFirstMarker(res: ServerResponse, client: Promise<Response>) {
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  const delta = { role: 'assistant', content: 'first-marker' };
+  res.write('data: ' + JSON.stringify({ id: 'x', model, created: 1, object: 'chat.completion.chunk',
+    choices: [{ index: 0, delta, finish_reason: null }] }) + '\n\n');
+  const reply = await client;
+  expect(reply.status).toBe(200);
+  const reader = reply.body!.getReader();
+  let text = '';
+  while (!text.includes('first-marker')) {
+    const next = await reader.read();
+    expect(next.done).toBe(false);
+    text += Buffer.from(next.value!).toString();
+  }
+  reader.releaseLock();
+}
+
+it.each(['Chat API', 'Messages API'])('%s reports a provider reset after the first text', async name => {
+  const { url, body, headers } = targets.get(name)!;
+  const request = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
+  const client = fetch(url, {
+    method: 'POST', signal: AbortSignal.timeout(4000),
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ ...body, stream: true }),
+  });
+  const [, res] = await request as [unknown, ServerResponse];
+  await readFirstMarker(res, client);
+  res.destroy();
+  const reader = (await client).body!.getReader();
+  let tail = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      tail += Buffer.from(value).toString();
+    }
+  } catch (error) {
+    expect(error).not.toMatchObject({ name: 'TimeoutError' });
+    return;
+  }
+  expect(tail).toMatch(/event: error|relay-ai upstream error/);
+});
+
 for (const name of ['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 'Chat API', 'Raw API']) {
   it.each([false, true])(name + ' cancels an abandoned generation (stream=%s)', async stream => {
     const { url, body, headers } = targets.get(name)!;
@@ -68,22 +111,7 @@ for (const name of ['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 
     });
     try {
       const [, res] = await request as [unknown, ServerResponse];
-      if (stream) {
-        res.writeHead(200, { 'content-type': 'text/event-stream' });
-        const delta = { role: 'assistant', content: 'first-marker' };
-        res.write('data: ' + JSON.stringify({ id: 'x', model, created: 1, object: 'chat.completion.chunk',
-          choices: [{ index: 0, delta, finish_reason: null }] }) + '\n\n');
-        const reply = await client;
-        expect(reply.status).toBe(200);
-        const reader = reply.body!.getReader();
-        let text = '';
-        while (!text.includes('first-marker')) {
-          const next = await reader.read();
-          expect(next.done).toBe(false);
-          text += Buffer.from(next.value!).toString();
-        }
-        reader.releaseLock();
-      }
+      if (stream) await readFirstMarker(res, client);
       const closed = once(res, 'close', { signal: AbortSignal.timeout(750) });
       abort.abort();
       await client.catch(() => {});

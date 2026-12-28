@@ -385,7 +385,7 @@ async function handleAnthropicMessages(
       if (!res.headersSent) {
         const status = upstreamHttpStatus(err, message);
         sendJson(res, status === 500 ? 502 : status, { error: { message } });
-      } else res.end();
+      } else res.destroy(); // A rejected SDK read after headers is a truncated stream.
     }
     return;
   }
@@ -667,7 +667,7 @@ async function handleOpenAIChatCompletions(
     if (!res.headersSent) {
       const status = upstreamHttpStatus(err, message);
       sendJson(res, status === 500 ? 502 : status, { error: { message } });
-    } else res.end();
+    } else res.destroy(); // Do not present a partial answer as a clean EOF.
   }
 }
 
