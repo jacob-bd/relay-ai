@@ -44,6 +44,31 @@ const textChunks = (text: string): LanguageModelV4StreamPart[] => [
 const messages = [{ role: 'user' as const, content: 'hi' }];
 
 describe('Core stream-only generate', () => {
+  it.each(['finish', 'open'])('does not release a held tool after caller cancellation (%s)', async behavior => {
+    const caller = new AbortController();
+    let upstream!: ReadableStreamDefaultController<LanguageModelV4StreamPart>;
+    const model = markStreamOnlyModel(new MockLanguageModelV4({
+      doStream: { stream: new ReadableStream({ start(out) { upstream = out; } }) },
+    }));
+    const core = await withPortableToolSchemas(model, '@ai-sdk/openai') as LanguageModelV4;
+    const reader = (await core.doStream({ prompt: [], abortSignal: caller.signal })).stream.getReader();
+    upstream.enqueue({ type: 'tool-call', toolCallId: 'one', toolName: 'write', input: '{}' });
+    const pending = reader.read();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (behavior === 'finish') upstream.enqueue(finish); // queued in the same tick as the abort
+      caller.abort();
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('reader remained open')), 750);
+      });
+      await expect(Promise.race([pending, deadline])).rejects.toBe(caller.signal.reason);
+    } finally {
+      clearTimeout(timer);
+      await reader.cancel().catch(() => {});
+    }
+  });
+
   it('streams early text immediately but keeps executable calls in order until the finish', async () => {
     let source!: ReadableStreamDefaultController<LanguageModelV4StreamPart>;
     const model = markStreamOnlyModel(new MockLanguageModelV4({

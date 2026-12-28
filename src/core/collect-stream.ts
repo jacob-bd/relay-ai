@@ -31,6 +31,8 @@ export async function streamOAuth({ model, params }: OAuthCall, attempt = new Ab
   let incomplete = false;
   const stream = result.stream.pipeThrough(new TransformStream<Part, Part>({
     transform(part, out) {
+      // A successful finish may already be queued when the host cancels.
+      abortSignal.throwIfAborted();
       if (part.type === 'raw') {
         incomplete ||= incompleteToolFrame(part.rawValue);
         if (!params.includeRawChunks) return;
@@ -80,7 +82,7 @@ export async function streamOAuth({ model, params }: OAuthCall, attempt = new Ab
         held.push(part);
       } else out.enqueue(part);
     },
-  }));
+  }), { signal: params.abortSignal });
   return { ...result, stream };
 }
 
