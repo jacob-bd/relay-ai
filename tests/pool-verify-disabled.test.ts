@@ -65,6 +65,31 @@ describe('pool command verification and health', () => {
   const member = receipt.member;
   const pass = { text: 'passed', tools: 'passed' } as const;
 
+  it.each([true, false])('does not let a single CLI Test replace newer evidence (ok=%s)', async ok => {
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    const testModel = vi.fn(async () => {
+      savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receipt] } });
+      return ok ? { ok, toolsPassed: true } : { ok, poolFailure: { kind: 'disabled' } };
+    });
+    vi.doMock('../src/test-model.js', () => ({ testModel, checkContextWindow: vi.fn() }));
+    try {
+      expect(await runPoolCommand(['test', member.providerId, member.modelId])).toBe(ok ? 0 : 1);
+      expect(testModel).toHaveBeenCalledOnce();
+      expect(console.error).not.toHaveBeenCalled();
+      expect(loadPreferences().freePool?.receipts.map(r => r.verifiedAt)).toEqual([1]);
+      expect(await new PoolHealthStore().disabledFor([scope])).toBeUndefined();
+    } finally { vi.doUnmock('../src/test-model.js'); }
+  });
+
+  it('distinguishes repeated Disabled verdicts in the same millisecond', async () => {
+    const store = new PoolHealthStore({ now: () => 100 });
+    const result = { kind: 'disabled', note: 'same' } as const;
+    await store.record([scope], result);
+    const previous = await store.disabledFor([scope]);
+    await store.record([scope], result);
+    expect(await store.disabledFor([scope])).not.toEqual(previous);
+  });
+
   it('keeps a Ready receipt on provider cancellation of a single CLI test', async () => {
     savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [receipt] } });
     const before = loadPreferences().freePool;
@@ -199,7 +224,7 @@ describe('pool command verification and health', () => {
     await recovery.settle(true);
   });
 
-  it.each(['new verdict', 'same note', 'cancel', 'lock failure'])('rechecks a verification waiting for the health lock (%s)', async change => {
+  it.each(['new verdict', 'same note', 'repeated', 'cancel', 'lock failure'])('rechecks a verification waiting for the health lock (%s)', async change => {
     let now = Date.now();
     const store = new PoolHealthStore({ now: () => now });
     const result = { kind: 'disabled', note: 'retest' } as const;

@@ -15,7 +15,7 @@ import { fetchProviderCatalog, resolveLocalProviderApiKey } from '../provider-ca
 import { createLanguageModel, effortProviderOptions } from '../provider-factory.js';
 import { providerRefreshToken } from '../provider-runtime.js';
 import type { FavoriteModel, FreePoolPreferences, LocalProvider, PoolCapabilityReceipt } from '../types.js';
-import { addFreePoolMember, parseFreePool, removeFreePoolMember } from './membership.js';
+import { addFreePoolMember, memberUnchanged, parseFreePool, removeFreePoolMember, sameMember } from './membership.js';
 import { parsePoolReceipt } from './capabilities.js';
 import { probePoolModel, probePoolEffort } from './probe.js';
 import { verifyPoolMember } from './enroll.js';
@@ -77,17 +77,6 @@ export function validPoolReceipts(receipts: readonly PoolCapabilityReceipt[]) {
     valid.push(receipt);
   }
   return { receipts: valid, discarded };
-}
-
-function sameMember(a: FavoriteModel, b: FavoriteModel): boolean {
-  return a.providerId === b.providerId && a.modelId === b.modelId;
-}
-
-/** A concurrent Test may replace or invalidate any of a member's endpoint revisions. */
-function memberUnchanged(member: FavoriteModel, initial: FreePoolPreferences, current: FreePoolPreferences | undefined): boolean {
-  if (!current?.members.some(item => sameMember(item, member))) return false;
-  const matches = (receipt: PoolCapabilityReceipt) => sameMember(receipt.member, member);
-  return isDeepStrictEqual(initial.receipts.filter(matches), current.receipts.filter(matches));
 }
 
 type ReceiptChange = { member: FavoriteModel; receipt?: PoolCapabilityReceipt };
@@ -164,12 +153,15 @@ export async function runPoolCommand(args: string[]): Promise<number> {
         return result?.ok ? 0 : 1;
       }
       console.log('Test: 1 request, up to 1024 output tokens, no retries.');
+      const startedAt = Date.now();
       const result = await testModel(first, second, signal);
-      if (!result.ok && result.poolFailure?.kind !== 'canceled') {
+      if (!result.ok && result.poolFailure?.kind !== 'canceled'
+        && memberUnchanged({ providerId: first, modelId: second }, pool, loadPreferences().freePool)) {
         invalidateUiPoolMember(first, second);
         if (result.poolFailure) await recordUiPoolTestFailure(first, second, result.poolFailure);
       }
       const readiness = result.ok ? await verifyUiPoolMember(first, second, signal, {
+        initial: pool, startedAt,
         evidence: { text: 'passed', tools: result.toolsPassed ? 'passed' : 'failed' },
       }) : undefined;
       console.log(JSON.stringify({ ...result, ...(readiness ? { pool: readiness } : {}) }));
@@ -354,6 +346,8 @@ export async function runPoolCommand(args: string[]): Promise<number> {
           }
           const foundProvider = providers.find(item => item.id === member.providerId);
           const foundModel = foundProvider?.models.find(item => item.id === member.modelId);
+          const startedAt = Date.now();
+          const current = () => !controller.signal.aborted && memberUnchanged(member, pool, loadPreferences().freePool);
           const result = await verifyPoolMember(member, providers, controller.signal, {
             resolveKey: resolveLocalProviderApiKey,
             createModel: (provider, model, apiKey) => createLanguageModel({
@@ -388,10 +382,10 @@ export async function runPoolCommand(args: string[]): Promise<number> {
             // A failed Test can disable even a member with no previous receipt to invalidate.
             const disabled = await disabledPoolMembers(providers, { members: [member] });
             if (controller.signal.aborted) break;
-            if (isDeepStrictEqual(disabled.get(key), disabledNow.get(key))
-              && memberUnchanged(member, pool, loadPreferences().freePool)) {
+            if (isDeepStrictEqual(disabled.get(key), disabledNow.get(key)) && current()) {
               const accepted = await clearDisabledPoolMember(member, result.receipt.endpointRevision, undefined, {
-                disabled: disabledNow.get(key), signal: controller.signal,
+                disabled: disabledNow.get(key), signal: controller.signal, startedAt,
+                beforeClear: () => { if (!current()) throw new Error('Pool member changed during verification'); },
               });
               if (!accepted) {
                 failed++;
@@ -409,9 +403,8 @@ export async function runPoolCommand(args: string[]): Promise<number> {
             if (rateLimited) rateLimitedProviders.add(member.providerId);
             let markedDisabled = false;
             let disabledNote: string | undefined;
-            if ((failure?.kind === 'disabled' || failure?.kind === 'missing')
-              && memberUnchanged(member, pool, loadPreferences().freePool)) {
-              const recorded = await recordTestPoolFailure(member, providers, failure);
+            if ((failure?.kind === 'disabled' || failure?.kind === 'missing') && current()) {
+              const recorded = await recordTestPoolFailure(member, providers, failure, undefined, current);
               markedDisabled = recorded.disabled;
               disabledNote = recorded.note ?? failure.note;
             }

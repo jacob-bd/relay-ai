@@ -11,7 +11,7 @@ import { recordModelTestResult } from '../registry/crud.js';
 import { guessModelKindFromName, nameKindOutranksChatTest, type ModelKind } from '../registry/model-kind.js';
 import { modelsDevModelKind } from '../registry/models-dev.js';
 import { groupPoolActivity, readPoolActivity, summarizePoolEvents } from '../pool/activity.js';
-import { addFreePoolMember, moveFreePoolMemberTo, parseFreePool, removeFreePoolMember } from '../pool/membership.js';
+import { addFreePoolMember, memberUnchanged, moveFreePoolMemberTo, parseFreePool, removeFreePoolMember } from '../pool/membership.js';
 import { currentPoolReceipt, poolEndpointRevision } from '../pool/capabilities.js';
 import {
   clearDisabledPoolMember,
@@ -93,18 +93,33 @@ function poolMember(pool: FreePoolPreferences, member: FavoriteModel) {
   return pool.members.some(item => item.providerId === member.providerId && item.modelId === member.modelId);
 }
 
-function saveReceipts(member: FavoriteModel, receipt: FreePoolPreferences['receipts'][number] | undefined) {
-  // Reload after network work so a concurrent add/remove/reorder is retained.
-  const current = parseFreePool(loadPreferences().freePool);
-  const next = parseFreePool({
-    ...current,
-    receipts: [
-      ...current.receipts.filter(item => item.member.providerId !== member.providerId || item.member.modelId !== member.modelId),
-      ...(receipt ? [receipt] : []),
-    ],
-  });
-  savePreferences({ freePool: next });
-  return next;
+/** Both Test and Test Pool can yield to another editor or health writer during the probe. */
+async function beginVerification(
+  member: FavoriteModel, providers: LocalProvider[], signal: AbortSignal,
+  initial: FreePoolPreferences, startedAt: number, alreadyTested = false,
+) {
+  const disabled = (await disabledPoolMembers(providers, { members: [member] })).get(member.providerId + '/' + member.modelId);
+  signal.throwIfAborted();
+  if (alreadyTested && disabled && disabled.since >= startedAt) throw new Error('Pool member changed during Test');
+  const current = () => !signal.aborted && memberUnchanged(member, initial, loadPreferences().freePool);
+  function save(receipt?: FreePoolPreferences['receipts'][number]) {
+    const pool = parseFreePool(loadPreferences().freePool);
+    signal.throwIfAborted();
+    if (!memberUnchanged(member, initial, pool)) throw new Error('Pool member changed during verification');
+    const receipts = pool.receipts.filter(item => item.member.providerId !== member.providerId || item.member.modelId !== member.modelId);
+    if (receipt) receipts.push(receipt);
+    savePreferences({ freePool: parseFreePool({ ...pool, receipts }) });
+  }
+  return {
+    current,
+    invalidate: () => save(),
+    confirm: async (receipt: FreePoolPreferences['receipts'][number]) => {
+      const accepted = await clearDisabledPoolMember(member, receipt.endpointRevision, undefined, {
+        signal, disabled, startedAt, beforeClear: () => save(receipt),
+      });
+      if (!accepted) throw new Error('Pool health changed or the receipt could not be saved');
+    },
+  };
 }
 
 /**
@@ -143,10 +158,12 @@ export async function verifyUiPoolMember(
   providerId: string,
   modelId: string,
   signal: AbortSignal,
-  options: { evidence?: PoolProbeResult; reasoning?: boolean } = {},
+  options: { evidence?: PoolProbeResult; reasoning?: boolean; initial?: FreePoolPreferences; startedAt?: number; providers?: LocalProvider[] } = {},
 ): Promise<PoolUiVerification | undefined> {
   try {
-    const providers = await fetchProviderCatalog();
+    const startedAt = options.startedAt ?? Date.now();
+    const initial = options.initial ?? parseFreePool(loadPreferences().freePool);
+    const providers = options.providers ?? await fetchProviderCatalog();
     const provider = providers.find(item => item.id === providerId);
     const model = provider?.models.find(item => item.id === modelId);
     const member = { providerId, modelId };
@@ -158,7 +175,9 @@ export async function verifyUiPoolMember(
     verifying.add(key);
     try {
       signal.throwIfAborted();
-      const result = await verifyConfiguredPoolMember(member, providers, signal, options);
+      const check = await beginVerification(member, providers, signal, initial, startedAt, !!options.evidence);
+      if (!check.current()) return { ok: false, status: 'skipped', reason: 'pool-member-changed' };
+      const result = await verifyConfiguredPoolMember(member, providers, signal, { evidence: options.evidence, reasoning: options.reasoning });
       // Verification may return a skipped result on abort. Only completed tests change readiness.
       signal.throwIfAborted();
       if (result.status !== 'verified') {
@@ -167,13 +186,13 @@ export async function verifyUiPoolMember(
           try {
             const currentPool = parseFreePool(loadPreferences().freePool);
             if (poolMember(currentPool, member)) {
-              await recordTestPoolFailure(member, providers, result.poolFailure);
+              await recordTestPoolFailure(member, providers, result.poolFailure, undefined, check.current);
             }
           } catch { /* best effort */ }
         }
         // A failed recheck must not leave an older receipt routing this model.
         try {
-          saveReceipts(member, undefined);
+          check.invalidate();
         } catch (error) {
           return { ok: false, status: 'skipped', reason: 'receipt-save-failed', diagnostic: poolDiagnostic(error) };
         }
@@ -181,12 +200,10 @@ export async function verifyUiPoolMember(
           ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}) };
       }
       try {
-        saveReceipts(member, result.receipt);
+        await check.confirm(result.receipt);
       } catch (error) {
         return { ok: false, status: 'skipped', reason: 'receipt-save-failed', diagnostic: poolDiagnostic(error) };
       }
-      // Passing the Test is what re-enables a member that was disabled by an error.
-      await clearDisabledPoolMember(member, result.receipt.endpointRevision);
       return { ok: true, status: 'verified', receipt: result.receipt };
     } finally {
       verifying.delete(key);
@@ -219,6 +236,7 @@ export async function recordUiPoolTestFailure(
   providerId: string,
   modelId: string,
   failure: PoolFailure | undefined,
+  signal?: AbortSignal,
 ): Promise<{ disabled: boolean; note?: string }> {
   if (!failure || (failure.kind !== 'disabled' && failure.kind !== 'missing')) {
     return { disabled: false };
@@ -227,7 +245,8 @@ export async function recordUiPoolTestFailure(
     const pool = parseFreePool(loadPreferences().freePool);
     if (!poolMember(pool, { providerId, modelId })) return { disabled: false };
     const providers = await fetchProviderCatalog();
-    return await recordTestPoolFailure({ providerId, modelId }, providers, failure);
+    return await recordTestPoolFailure({ providerId, modelId }, providers, failure, undefined,
+      () => !signal?.aborted && memberUnchanged({ providerId, modelId }, pool, loadPreferences().freePool));
   } catch {
     return { disabled: false };
   }
@@ -247,6 +266,7 @@ export async function checkUiPoolMember(
 ): Promise<PoolUiCheckResult> {
   const started = Date.now();
   try {
+    const initial = parseFreePool(loadPreferences().freePool);
     const providers = options.providers ?? await fetchProviderCatalog();
     const provider = providers.find(item => item.id === providerId);
     const model = provider?.models.find(item => item.id === modelId);
@@ -269,17 +289,18 @@ export async function checkUiPoolMember(
     verifying.add(key);
     try {
       signal.throwIfAborted();
+      const check = await beginVerification(member, providers, signal, initial, started);
+      if (!check.current()) return { ok: false, status: 'unavailable', reason: 'Pool member changed during verification' };
       const result = await verifyConfiguredPoolMember(member, providers, signal);
       // A disconnect or the overall check deadline says nothing about this member.
       signal.throwIfAborted();
       const latencyMs = Date.now() - started;
       if (result.status === 'verified') {
         try {
-          saveReceipts(member, result.receipt);
+          await check.confirm(result.receipt);
         } catch (error) {
           return { ok: false, status: 'failed', reason: 'receipt-save-failed', diagnostic: poolDiagnostic(error), latencyMs };
         }
-        await clearDisabledPoolMember(member, result.receipt.endpointRevision);
         try {
           const prev = testResultFor(provider.id, model.id);
           const ctxConfirmed = prev?.contextConfirmed === true || contextSourceFor(provider.id, model) === 'measured' || contextSourceFor(provider.id, model) === 'set';
@@ -309,7 +330,7 @@ export async function checkUiPoolMember(
       if (failure?.kind === 'disabled' || failure?.kind === 'missing') {
         const currentPool = parseFreePool(loadPreferences().freePool);
         if (poolMember(currentPool, member)) {
-          const recorded = await recordTestPoolFailure(member, providers, failure);
+          const recorded = await recordTestPoolFailure(member, providers, failure, undefined, check.current);
           disabled = recorded.disabled;
           disabledNote = recorded.note ?? failure.note;
         }
@@ -317,8 +338,9 @@ export async function checkUiPoolMember(
 
       // Preserve a valid Ready receipt when retesting hits a transient 429/5xx/timeout;
       // always clear the receipt on permanent or non-transient failures.
+      if (!check.current()) return { ok: false, status: 'unavailable', reason: 'Pool member changed during verification' };
       if (!isTransient || !options.preserveReceiptOnTransient) {
-        try { saveReceipts(member, undefined); } catch { /* best effort */ }
+        try { check.invalidate(); } catch { /* best effort */ }
       }
 
       if (disabled) {
@@ -491,7 +513,7 @@ export async function handlePoolApi(req: IncomingMessage, res: ServerResponse): 
           if (!provider || !model) throw new Error('Model is unavailable or hidden');
           const reasoning = body.reasoning === true;
           const signal = AbortSignal.any([disconnected, AbortSignal.timeout(reasoning ? 100_000 : 20_000)]);
-          const result = await verifyUiPoolMember(member.providerId, member.modelId, signal, { reasoning });
+          const result = await verifyUiPoolMember(member.providerId, member.modelId, signal, { reasoning, initial: pool, providers: catalog });
           if (res.destroyed || disconnected.aborted) return;
           if (!result) throw new Error('Model is not eligible for the free pool');
           if (!result.ok) throw new Error(result.reason ?? 'Verification failed');

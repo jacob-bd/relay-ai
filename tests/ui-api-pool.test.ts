@@ -7,7 +7,7 @@ import { checkUiPoolMember, handlePoolApi, invalidateUiPoolMember, verifyUiPoolM
 import { createMockRequest, createMockResponse } from './helpers/ui-api-test-utils.js';
 import { loadPreferences, savePreferences } from '../src/config.js';
 import { poolEndpointRevision } from '../src/pool/capabilities.js';
-import { PoolHealthStore } from '../src/pool/health.js';
+import { PoolHealthStore, poolEndpointScope } from '../src/pool/health.js';
 import { fetchProviderCatalog } from '../src/provider-catalog.js';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 
@@ -153,6 +153,86 @@ describe('free pool UI API', () => {
     expect(loadPreferences().freePool).toMatchObject({ enabled: false, members: batch ? [] : [second], receipts: [] });
   });
 
+  it('does not erase a new Disabled verdict when a removed model has already been re-added', async () => {
+    const store = new PoolHealthStore();
+    const scope = poolEndpointScope(member.providerId, receiptFor().endpointRevision, member.modelId);
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    const clear = PoolHealthStore.prototype.clear;
+    vi.spyOn(PoolHealthStore.prototype, 'clear').mockImplementationOnce(async function (this: PoolHealthStore, scopes, options) {
+      await call({ action: 'add', ...member });
+      await store.record([scope], { kind: 'disabled', note: 'new verdict' });
+      return clear.call(this, scopes, options);
+    });
+    expect((await call({ action: 'remove', ...member })).code).toBe(200);
+    expect(loadPreferences().freePool?.members).toEqual([member]);
+    expect((await store.disabledFor([scope]))?.note).toBe('new verdict');
+  });
+
+  it.each(['check', 'verify'])('refuses to clear a newer Disabled result on %s', async action => {
+    const store = new PoolHealthStore();
+    const scope = poolEndpointScope(member.providerId, receiptFor().endpointRevision, member.modelId);
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    fixture.verify.mockImplementationOnce(async () => {
+      await store.record([scope], { kind: 'disabled', note: 'new verdict' });
+      return { status: 'verified', receipt: receiptFor() };
+    });
+    const run = action === 'check' ? checkUiPoolMember : verifyUiPoolMember;
+    const result = await run(member.providerId, member.modelId, new AbortController().signal);
+    expect.soft(result?.ok).toBe(false);
+    expect.soft(loadPreferences().freePool?.receipts).toEqual([]);
+    expect((await store.disabledFor([scope]))?.note).toBe('new verdict');
+  });
+
+  it('keeps a rate limit received while the successful check was in flight', async () => {
+    const store = new PoolHealthStore();
+    const scope = poolEndpointScope(member.providerId, receiptFor().endpointRevision, member.modelId);
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    fixture.verify.mockImplementationOnce(async () => {
+      await store.record([scope], { kind: 'rate-limit' });
+      return { status: 'verified', receipt: receiptFor() };
+    });
+    await checkUiPoolMember(member.providerId, member.modelId, new AbortController().signal);
+    expect(await store.cooldownFor({ id: member.modelId, scopes: [scope] })).toBeGreaterThan(Date.now());
+  });
+
+  it.each(['verified', 'skipped'])('preserves a newer test result over a late %s result', async status => {
+    const latest = receiptFor({ effortLevels: ['medium'] });
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    fixture.verify.mockImplementationOnce(async () => {
+      savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [latest] } });
+      return status === 'verified' ? { status, receipt: receiptFor() }
+        : { status, reason: 'probe-failed', poolFailure: { kind: 'disabled' } };
+    });
+    await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal);
+    expect(loadPreferences().freePool?.receipts[0]?.effortLevels).toEqual(['medium']);
+    expect((await call()).body.members[0].status).toBe('Ready');
+  });
+
+  it('rechecks membership after waiting for the lock to record a permanent failure', async () => {
+    const store = new PoolHealthStore();
+    const scope = poolEndpointScope(member.providerId, receiptFor().endpointRevision, member.modelId);
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    fixture.verify.mockResolvedValueOnce({ status: 'skipped', reason: 'probe-failed', poolFailure: { kind: 'disabled' } });
+    const record = PoolHealthStore.prototype.record;
+    vi.spyOn(PoolHealthStore.prototype, 'record').mockImplementationOnce(async function (this: PoolHealthStore, ...args) {
+      await call({ action: 'remove', ...member });
+      return record.apply(this, args);
+    });
+    await checkUiPoolMember(member.providerId, member.modelId, new AbortController().signal);
+    expect(await store.disabledFor([scope])).toBeUndefined();
+  });
+
+  it('does not treat removal while loading the catalog as a Test before Add', async () => {
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
+    vi.mocked(fetchProviderCatalog).mockImplementationOnce(async () => {
+      savePreferences({ freePool: { members: [], effort: 'auto', receipts: [] } });
+      return fixture.providers;
+    });
+    fixture.verify.mockResolvedValueOnce({ status: 'verified', receipt: receiptFor() });
+    await call({ action: 'verify', ...member });
+    expect(loadPreferences().freePool?.receipts).toEqual([]);
+  });
+
   it('reuses a successful Test before Add by storing its receipt, then Add carries it forward', async () => {
     fixture.verify.mockResolvedValueOnce({ status: 'verified', receipt: receiptFor() });
     const tested = await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal);
@@ -241,6 +321,9 @@ describe('free pool UI API', () => {
     });
     await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal);
     expect(loadPreferences().freePool?.members).toEqual([]);
+    expect(loadPreferences().freePool?.receipts).toEqual([]);
+    await call({ action: 'add', ...member });
+    expect((await call()).body.members[0].status).toBe('Needs test');
     expect(await verifyUiPoolMember(member.providerId, 'provider-free', new AbortController().signal)).toBeUndefined();
     expect(await verifyUiPoolMember(member.providerId, 'unsupported', new AbortController().signal)).toBeUndefined();
   });

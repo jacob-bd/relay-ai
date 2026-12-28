@@ -8,6 +8,7 @@ vi.mock('../src/registry/crud.js', async load => ({ ...await load<object>(), rec
 vi.mock('../src/ui/pool-api.js', () => ({ handlePoolApi: vi.fn(), verifyUiPoolMember: pool.verify, invalidateUiPoolMember: pool.invalidate, recordUiPoolTestFailure: vi.fn() }));
 vi.mock('../src/test-model.js', () => ({ testModel: test }));
 import { handleUiApiRequest } from '../src/ui/api.js';
+import * as config from '../src/config.js';
 beforeEach(() => { pool.verify.mockReset(); pool.invalidate.mockReset(); test.mockReset(); test.mockResolvedValue({ ok:true,latencyMs:25 }); });
 function startTest(body: unknown, events = new EventEmitter()) {
  const response=createMockResponse();
@@ -43,6 +44,23 @@ it('invalidates old pool readiness when the normal Test fails', async () => {
  await call({ providerId:'free',modelId:'m' });
  expect(pool.invalidate).toHaveBeenCalledWith('free','m');
  expect(pool.verify).not.toHaveBeenCalled();
+});
+it.each([true, false])('leaves a newer pool edit and its test log alone (ok=%s)', async ok => {
+ const member = { providerId: 'free', modelId: 'm' };
+ const prefs = config.loadPreferences();
+ const initial = { members: [member], effort: 'auto' as const, receipts: [] };
+ const read = vi.spyOn(config, 'loadPreferences').mockReturnValue({ ...prefs, freePool: initial });
+ record.mockClear();
+ test.mockImplementationOnce(async () => {
+  read.mockReturnValue({ ...prefs, freePool: { ...initial, members: [] } });
+  return { ok };
+ });
+ try {
+  expect((await call(member)).body.ok).toBe(ok);
+  expect(record).not.toHaveBeenCalled();
+  expect(pool.verify).not.toHaveBeenCalled();
+  expect(pool.invalidate).not.toHaveBeenCalled();
+ } finally { read.mockRestore(); }
 });
 it('keeps pool readiness and the test log when only the provider cancels', async () => {
  record.mockClear();

@@ -1,7 +1,9 @@
 // Disabled pool members: a member the provider has told us is gone (retired, not found, no longer free for
 // this account) is switched off until the user tests it again. It stays in the pool list with the reason.
 import pc from 'picocolors';
+import { loadPreferences } from '../config.js';
 import type { FavoriteModel, FreePoolPreferences, LocalProvider, PoolCapabilityReceipt } from '../types.js';
+import { sameMember } from './membership.js';
 import { poolEndpointRevision } from './capabilities.js';
 import type { PoolFailure } from './errors.js';
 import { PoolHealthStore, poolEndpointScope, type VerificationGuard } from './health.js';
@@ -36,6 +38,7 @@ export async function recordTestPoolFailure(
   providers: readonly LocalProvider[],
   failure: PoolFailure | undefined,
   store: PoolHealthStore = new PoolHealthStore(),
+  ifCurrent?: () => boolean,
 ): Promise<{ disabled: boolean; note?: string }> {
   if (!failure || (failure.kind !== 'disabled' && failure.kind !== 'missing')) {
     return { disabled: false };
@@ -43,7 +46,7 @@ export async function recordTestPoolFailure(
   const revision = memberEndpointRevision(providers, member);
   if (!revision) return { disabled: false };
   try {
-    const res = await store.record([poolEndpointScope(member.providerId, revision, member.modelId)], failure);
+    const res = await store.record([poolEndpointScope(member.providerId, revision, member.modelId)], failure, ifCurrent);
     return { disabled: res.disabled === true, ...(res.note ? { note: res.note } : {}) };
   } catch {
     return { disabled: false };
@@ -70,7 +73,9 @@ export async function clearPoolMemberHealth(
   }
   if (revisions.size === 0) return;
   try {
-    await store.clear([...revisions].map(rev => poolEndpointScope(member.providerId, rev, member.modelId)));
+    await store.clear([...revisions].map(rev => poolEndpointScope(member.providerId, rev, member.modelId)), {
+      ifCurrent: () => !loadPreferences().freePool?.members.some(item => sameMember(item, member)),
+    });
   } catch {
     /* best effort */
   }

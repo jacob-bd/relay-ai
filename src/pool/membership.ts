@@ -1,5 +1,17 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { FavoriteModel, FreePoolPreferences, PoolCapabilityReceipt } from '../types.js';
 import { parsePoolReceipt } from './capabilities.js';
+
+export function sameMember(a: FavoriteModel, b: FavoriteModel): boolean {
+  return a.providerId === b.providerId && a.modelId === b.modelId;
+}
+
+/** Allow Test before Add, but never undo removal or replace a concurrent Test on any revision. */
+export function memberUnchanged(member: FavoriteModel, initial: FreePoolPreferences | undefined, current: FreePoolPreferences | undefined): boolean {
+  if (initial?.members.some(item => sameMember(item, member)) && !current?.members.some(item => sameMember(item, member))) return false;
+  const matches = (receipt: PoolCapabilityReceipt) => sameMember(receipt.member, member);
+  return isDeepStrictEqual(initial?.receipts.filter(matches) ?? [], current?.receipts.filter(matches) ?? []);
+}
 
 export function parseFreePool(value: unknown): FreePoolPreferences {
   if (value === undefined) return { members: [], effort: 'auto', receipts: [] };

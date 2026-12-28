@@ -1,4 +1,4 @@
-import { parseFreePool } from '../pool/membership.js';
+import { memberUnchanged, parseFreePool } from '../pool/membership.js';
 import { clearPoolActivity } from '../pool/activity.js';
 import { poolCatalogEntry } from '../pool/catalog.js';
 import { handlePoolApi, verifyUiPoolMember, invalidateUiPoolMember, recordUiPoolTestFailure } from './pool-api.js';
@@ -1100,16 +1100,20 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
   const cancel = () => { if (!res.writableEnded) controller.abort(); };
   res.on('close', cancel);
   try {
+    const member = { providerId: body.providerId.trim(), modelId: body.modelId.trim() };
+    const initial = loadPreferences().freePool;
+    const startedAt = Date.now();
+    const current = () => memberUnchanged(member, initial, loadPreferences().freePool);
     const { testModel } = await import('../test-model.js');
-    const result = await testModel(body.providerId.trim(), body.modelId.trim(), controller.signal);
-    if (!result.ok && result.poolFailure?.kind === 'canceled') {
+    const result = await testModel(member.providerId, member.modelId, controller.signal);
+    if ((!result.ok && result.poolFailure?.kind === 'canceled') || !current()) {
       if (!res.destroyed) sendJson(res, 200, result);
       return;
     }
     if (!result.ok && !controller.signal.aborted) {
-      invalidateUiPoolMember(body.providerId.trim(), body.modelId.trim());
+      invalidateUiPoolMember(member.providerId, member.modelId);
       if (result.poolFailure) {
-        await recordUiPoolTestFailure(body.providerId.trim(), body.modelId.trim(), result.poolFailure);
+        await recordUiPoolTestFailure(member.providerId, member.modelId, result.poolFailure, controller.signal);
       }
     }
     // A passing Test also confirms the context size, but only where the probe (which asks for a huge
@@ -1117,8 +1121,8 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
     let context: { measured?: number; previous?: number; updated?: boolean; saved?: boolean; keptManual?: boolean; notChat?: boolean } | undefined;
     if (result.ok && !controller.signal.aborted) {
       try {
-        const provider = loadRegistry().providers.find(p => p.id === body.providerId.trim());
-        const cachedModel = provider ? getProviderModels(provider).find(m => m.id === body.modelId.trim()) : undefined;
+        const provider = loadRegistry().providers.find(p => p.id === member.providerId);
+        const cachedModel = provider ? getProviderModels(provider).find(m => m.id === member.modelId) : undefined;
         if (provider && cachedModel) {
           const probeAllowed = customEndpointKind(provider)
             || isFreeStatus(classifyFreeStatus({ model: cachedModel, providerId: provider.id, templateId: provider.templateId }));
@@ -1130,11 +1134,15 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
         }
       } catch { /* the context check is optional */ }
     }
+    if (context && !current()) {
+      if (!res.destroyed) sendJson(res, 200, { ...result, context });
+      return;
+    }
     // Local log of the latest Test (skipped when the user cancelled it).
     if (!controller.signal.aborted) {
       try {
         const measuredCtx = typeof context?.measured === 'number' && context.measured > 0 ? context.measured : undefined;
-        recordModelTestResult(body.providerId.trim(), body.modelId.trim(), result.ok
+        recordModelTestResult(member.providerId, member.modelId, result.ok
           ? {
               ok: true,
               latencyMs: result.latencyMs,
@@ -1150,7 +1158,10 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
       } catch { /* a logging failure must never fail the Test */ }
     }
     const poolResult = result.ok && !controller.signal.aborted
-      ? await verifyUiPoolMember(body.providerId.trim(), body.modelId.trim(), controller.signal, { evidence: { text: 'passed', tools: result.toolsPassed ? 'passed' : 'failed' } })
+      ? await verifyUiPoolMember(member.providerId, member.modelId, controller.signal, {
+        ...(initial ? { initial, startedAt } : {}),
+        evidence: { text: 'passed', tools: result.toolsPassed ? 'passed' : 'failed' },
+      })
       : undefined;
     if (!res.destroyed) sendJson(res, 200, { ...result, ...(context ? { context } : {}), ...(poolResult ? { pool: poolResult } : {}) });
   } catch {
