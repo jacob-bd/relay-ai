@@ -28,7 +28,7 @@ import {
 } from './provider-factory.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
 import { normalizeToolSchemaForNpm } from './tool-schema.js';
-import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
+import { generatedParts, generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 
 export { silenceSdkWarnings };
 
@@ -1718,27 +1718,30 @@ export async function generateResponsesResponse(
   const responseId = newResponseId();
   const output: unknown[] = [];
 
-  if (r.reasoningText?.trim()) {
-    output.push(makeReasoningOutputItem(newItemId('rs'), r.reasoningText));
-  }
-
-  if (r.text !== null && r.text !== undefined) {
-    output.push({
-      id: newItemId('msg'),
-      type: 'message',
-      role: 'assistant',
-      status: incompleteReason ? 'incomplete' : 'completed',
-      content: [{ type: 'output_text', text: r.text }],
-    });
-  }
-
-  const calls = incompleteReason ? [] : r.toolCalls.filter(tc => !tc.providerExecuted);
+  const calls: typeof r.toolCalls = [];
   const seen = new Set<string>();
-  for (const tc of calls) {
+  for (const part of generatedParts(r)) {
+    if (part.type === 'reasoning') {
+      if (part.text.trim()) output.push(makeReasoningOutputItem(newItemId('rs'), part.text));
+      continue;
+    }
+    if (part.type === 'text') {
+      output.push({
+        id: newItemId('msg'),
+        type: 'message',
+        role: 'assistant',
+        status: incompleteReason ? 'incomplete' : 'completed',
+        content: [{ type: 'output_text', text: part.text }],
+      });
+      continue;
+    }
+    if (incompleteReason || part.providerExecuted) continue;
+    const tc = part;
     if (tc.invalid || !tc.toolCallId?.trim() || seen.has(tc.toolCallId) || !tc.toolName?.trim() || !isToolInput(tc.input)) {
       throw new Error('Invalid tool call');
     }
     seen.add(tc.toolCallId);
+    calls.push(tc);
     const kind = resolveOutputKind(tc.toolName, toolContext);
     output.push(buildToolItem(
       kind,

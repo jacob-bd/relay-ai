@@ -244,6 +244,18 @@ describe('startGeminiProxy provider options', () => {
     expect(finishes).toEqual(['MAX_TOKENS']);
   });
 
+  it('keeps text and thoughts on their original sides of a collected Gemini call', async () => {
+    const client = { type: 'tool-call', toolCallId: 'b', toolName: 'read', input: {} };
+    const { raw } = await request([], 'test', 'hi', {
+      content: [{ type: 'text', text: 'start' }, client, { type: 'reasoning', text: 'plan' }, { type: 'text', text: 'end' }],
+      text: 'startend', reasoningText: 'plan', toolCalls: [client], finishReason: 'tool-calls',
+    });
+    expect(JSON.parse(raw).candidates[0].content.parts).toEqual([
+      { text: 'start' }, { functionCall: { name: 'read', args: {} } },
+      { text: '<thinking>\nplan\n</thinking>\n\n' }, { text: 'end' },
+    ]);
+  });
+
   it.each([true, false])('formats Gemini unary SDK reasoning arrays (with reasoning %s)', async withReasoning => {
     const { raw } = await request([], 'test', 'hi', {
       reasoning: withReasoning ? [{ type: 'reasoning', text: 'plan' }] : [], text: 'answer', finishReason: 'stop',

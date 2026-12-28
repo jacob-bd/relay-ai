@@ -1533,6 +1533,31 @@ describe('cloud-code-gateway', () => {
     expect(data.response.candidates[0].finishReason).toBe('STOP');
   });
 
+  it('filters leading inline thoughts even when native reasoning came first', async () => {
+    const text = '<think>extra</think>answer';
+    vi.mocked(generateText).mockResolvedValueOnce({
+      content: [{ type: 'reasoning', text: 'why' }, { type: 'text', text }],
+      text, reasoning: [{ type: 'reasoning', text: 'why' }], toolCalls: [], finishReason: 'stop',
+    } as never);
+    const res = await postJson(await start(), '/v1internal:generateContent', requestBody);
+    const parts = (await res.json()).response.candidates[0].content.parts;
+    expect(parts.filter((p: any) => p.thought).map((p: any) => p.text).join('')).toBe('whyextra');
+    expect(parts.filter((p: any) => !p.thought)).toEqual([{ text: 'answer' }]);
+  });
+
+  it('preserves the order of collected Cloud Code tools, thoughts and text', async () => {
+    const prefix = '<think>why</think>start';
+    vi.mocked(generateText).mockResolvedValueOnce({
+      content: [{ type: 'text', text: prefix }, readTool, { type: 'reasoning', text: 'plan' }, { type: 'text', text: 'end' }],
+      text: prefix + 'end', reasoning: [{ type: 'reasoning', text: 'plan' }], toolCalls: [readTool], finishReason: 'tool-calls',
+    } as never);
+    const res = await postJson(await start(), '/v1internal:generateContent', requestBody);
+    expect((await res.json()).response.candidates[0].content.parts).toEqual([
+      { text: 'why', thought: true }, { text: 'start' }, { functionCall: { name: 'read', args: readTool.input } },
+      { text: 'plan', thought: true }, { text: 'end' },
+    ]);
+  });
+
   it('separates unary reasoning from visible response text', async () => {
     vi.mocked(generateText).mockResolvedValueOnce({
       reasoning: 'hidden plan',

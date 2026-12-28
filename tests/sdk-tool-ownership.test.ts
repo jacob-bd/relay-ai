@@ -77,3 +77,44 @@ describe.each([
     }
   });
 });
+
+describe.each([false, true])('collected SDK content (forced stream %s)', forced => {
+  function interleaved() {
+    const content = [
+      { type: 'text', text: 'before' } as const, client,
+      { type: 'reasoning', text: 'plan' } as const, { type: 'text', text: 'after' } as const,
+    ];
+    const chunks: LanguageModelV4StreamPart[] = [
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'before' }, { type: 'text-end', id: 't' },
+      client,
+      { type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', delta: 'plan' }, { type: 'reasoning-end', id: 'r' },
+      { type: 'text-start', id: 'u' }, { type: 'text-delta', id: 'u', delta: 'after' }, { type: 'text-end', id: 'u' },
+      { type: 'finish', finishReason, usage },
+    ];
+    const model = new MockLanguageModelV4({
+      doGenerate: { content, finishReason, usage, warnings: [] },
+      doStream: { stream: simulateReadableStream({ chunks, initialDelayInMs: null, chunkDelayInMs: null }) },
+    });
+    return forced ? markStreamOnlyModel(model) : model;
+  }
+
+  it('preserves text on both sides of a Claude tool call', async () => {
+    const reply = await generateAnthropicResponse(interleaved(), params, 'm');
+    expect(reply.content).toMatchObject([
+      { type: 'text', text: 'before' },
+      { type: 'tool_use', name: 'client_read', input: { key: 'ok' } },
+      { type: 'text', text: 'after' },
+    ]);
+  });
+
+  it('keeps the order of Codex messages, reasoning and client calls', async () => {
+    const reply = await generateResponsesResponse(interleaved(), params, 'm');
+    expect(reply.output).toMatchObject([
+      { type: 'message', content: [{ text: 'before' }] },
+      { type: 'function_call', name: 'client_read' },
+      { type: 'reasoning', summary: [{ text: 'plan' }] },
+      { type: 'message', content: [{ text: 'after' }] },
+    ]);
+  });
+});

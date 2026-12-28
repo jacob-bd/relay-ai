@@ -67,7 +67,44 @@ type GenerateTextOutput = Awaited<ReturnType<typeof generateText>>;
 export type GeneratedText = Pick<
   GenerateTextOutput,
   'text' | 'reasoning' | 'reasoningText' | 'toolCalls' | 'finishReason' | 'usage'
->;
+> & Partial<Pick<GenerateTextOutput, 'content' | 'steps'>>;
+
+function reasoningOutputText(reasoning: unknown): string {
+  if (typeof reasoning === 'string') return reasoning;
+  if (Array.isArray(reasoning)) {
+    return reasoning.map(item => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object' && 'text' in item) {
+        return String((item as { text?: unknown }).text ?? '');
+      }
+      return '';
+    }).filter(Boolean).join('');
+  }
+  if (reasoning && typeof reasoning === 'object' && 'text' in reasoning) {
+    return String((reasoning as { text?: unknown }).text ?? '');
+  }
+  return '';
+}
+
+type ReplyPart = { type: 'text'; text: string } | { type: 'reasoning'; text: string } | GeneratedText['toolCalls'][number];
+
+/** The convenience fields concatenate text across tool boundaries. Only
+ * use them for older SDKs, or for multiple steps where .text intentionally
+ * represents just the final step and .toolCalls covers every step. */
+export function* generatedParts(result: GeneratedText): Generator<ReplyPart> {
+  const content = result.steps && result.steps.length > 1 ? undefined : result.content;
+  if (content?.length) {
+    for (const part of content) {
+      if (part.type === 'text' || part.type === 'reasoning' || part.type === 'tool-call') yield part;
+    }
+    return;
+  }
+
+  const reasoning = result.reasoningText ?? reasoningOutputText(result.reasoning);
+  if (reasoning) yield { type: 'reasoning', text: reasoning };
+  if (result.text != null) yield { type: 'text', text: result.text };
+  for (const tc of result.toolCalls ?? []) yield { ...tc, type: 'tool-call' };
+}
 
 /**
  * generateText, except a stream-only model gets a real streamed request that is
@@ -91,15 +128,25 @@ export async function generateTextStreamingIfRequired(args: GenerateTextArgs, fo
 
   let collected: GeneratedText;
   try {
-    const [text, reasoning, reasoningText, toolCalls, finishReason, usage] = await Promise.all([
-      result.text,
-      result.reasoning,
-      result.reasoningText,
-      result.toolCalls,
-      result.finishReason,
-      result.usage,
-    ]);
-    collected = { text, reasoning, reasoningText, toolCalls, finishReason, usage } as GeneratedText;
+    // Each SDK getter starts a stream reader. Read the steps only once
+    // and keep the top-level finish (including synthetic EOF) and usage.
+    const stepResults = result.steps;
+    if (stepResults) {
+      const [steps, finishReason, usage] = await Promise.all([stepResults, result.finishReason, result.usage]);
+      const last = steps.at(-1);
+      if (!last) throw new Error('Upstream stream ended without a step');
+      collected = {
+        text: last.text, reasoningText: last.reasoningText, finishReason, usage,
+        reasoning: last.content.filter(part => part.type === 'reasoning' || part.type === 'reasoning-file'),
+        toolCalls: steps.flatMap(step => step.toolCalls),
+        ...(steps.length === 1 ? { content: last.content } : {}),
+      };
+    } else {
+      const [text, reasoning, reasoningText, toolCalls, finishReason, usage] = await Promise.all([
+        result.text, result.reasoning, result.reasoningText, result.toolCalls, result.finishReason, result.usage,
+      ]);
+      collected = { text, reasoning, reasoningText, toolCalls, finishReason, usage };
+    }
   } catch (error) {
     // The SDK can replace the upstream failure with NoOutputGeneratedError;
     // keep the original so the HTTP status and message survive.

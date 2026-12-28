@@ -22,7 +22,7 @@ import type { ProxyRoute, ProxyHandle } from './proxy.js';
 import { routeLookupIds } from './context-model-id.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
 import { extractConversationId, openCodeGoHeaders } from './opencode-session.js';
-import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
+import { generatedParts, generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 import { createRelayPoolModel, RELAY_POOL_PROVIDER_ID } from './core/pool-model.js';
 import { mapFinishReason, GeminiToolCalls } from './antigravity/response-adapter.js';
 import { geminiToolGroups, geminiToolNames } from './antigravity/request-adapter.js';
@@ -509,17 +509,15 @@ export async function startGeminiProxy(
 
           if (result.finishReason === 'error') throw new Error('Upstream generation failed');
           const parts: unknown[] = [];
-          const reasoning = result.reasoningText ?? (Array.isArray(result.reasoning)
-            ? result.reasoning.map(r => 'text' in r ? r.text : '').join('')
-            : result.reasoning);
-          if (reasoning) parts.push({ text: `<thinking>\n${reasoning}\n</thinking>\n\n` });
-          if (result.text) parts.push({ text: result.text });
           const reason = mapFinishReason(result.finishReason);
-          if (reason === 'STOP') {
-            const tools = new GeminiToolCalls(undefined, geminiToolNames(params));
-            for (const tc of result.toolCalls ?? []) tools.complete(tc);
-            for (const functionCall of tools.finish(reason)) parts.push({ functionCall });
+          const tools = new GeminiToolCalls(part => {
+            parts.push('text' in part && part.thought ? { text: `<thinking>\n${part.text}\n</thinking>\n\n` } : part);
+          }, geminiToolNames(params));
+          for (const part of generatedParts(result)) {
+            if (part.type === 'tool-call') tools.complete(part);
+            else tools.text(part.text, part.type === 'reasoning');
           }
+          tools.finish(reason);
 
           const response = {
             candidates: [{

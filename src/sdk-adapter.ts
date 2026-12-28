@@ -1,7 +1,7 @@
 // Anthropic /v1/messages ↔ Vercel AI SDK. One turn per request; Claude Code owns the tool loop.
 import { generateText, tool, jsonSchema } from 'ai';
 import type { LanguageModel, ModelMessage, ToolResultPart } from 'ai';
-import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
+import { generatedParts, generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 import {
   sseChunk,
   encodeToolUseId,
@@ -632,20 +632,24 @@ export async function generateAnthropicResponse(
   options?: { forceStream?: boolean; log?: LogFn },
 ): Promise<Record<string, unknown>> {
   const { subagentRouting, ...providerParams } = params;
-  const { text, toolCalls, finishReason, usage } = await generateTextStreamingIfRequired(
+  const result = await generateTextStreamingIfRequired(
     { model, ...providerParams } as Parameters<typeof generateText>[0], options?.forceStream,
   );
+  const { finishReason, usage } = result;
   if (finishReason === 'error') throw new Error('Upstream generation failed');
   const seen = new Set<string>();
-  const tools = truncated(finishReason) ? [] : toolCalls.filter(tc => !tc.providerExecuted).map(tc =>
-    deferredToolUse(tc as FullStreamPart, seen, subagentRouting, options?.log));
+  const content: ({ type: 'text'; text: string } | ReturnType<typeof deferredToolUse>)[] = [];
+  let hosted = false;
+  for (const part of generatedParts(result)) {
+    if (part.type === 'text' && part.text) content.push({ type: 'text', text: part.text });
+    if (part.type !== 'tool-call' || truncated(finishReason)) continue;
+    if (part.providerExecuted) { hosted = true; continue; }
+    content.push(deferredToolUse(part as FullStreamPart, seen, subagentRouting, options?.log));
+  }
   return {
     id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: modelId,
-    content: [
-      ...(text ? [{ type: 'text', text }] : []),
-      ...tools.map(create => create()),
-    ],
-    stop_reason: tools.length || (!toolCalls.length && finishReason === 'tool-calls') ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
+    content: content.map(part => typeof part === 'function' ? part() : part),
+    stop_reason: seen.size || (!hosted && finishReason === 'tool-calls') ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
     usage: toAnthropicUsage(usage),
   };
 }

@@ -50,7 +50,7 @@ import { extractConversationId, openCodeGoHeaders } from '../opencode-session.js
 import { detectAuthTierInBody, type DetectedAuthTier } from './account-guardrail.js';
 import loadCodeAssistFixture from './fixtures/loadCodeAssist.json' with { type: 'json' };
 import catalogFixtureRaw from './fixtures/fetchAvailableModels.json' with { type: 'json' };
-import { generateTextStreamingIfRequired, openSdkStream } from '../stream-only-model.js';
+import { generatedParts, generateTextStreamingIfRequired, openSdkStream } from '../stream-only-model.js';
 
 export interface CloudCodeGatewayHandle {
   port: number;
@@ -521,27 +521,8 @@ export async function startCloudCodeGateway(
   });
 }
 
-
-
 function reasoningDeltaText(part: Record<string, unknown>): string {
   return String(part.text ?? part.textDelta ?? part.delta ?? '');
-}
-
-function reasoningOutputText(reasoning: unknown): string {
-  if (typeof reasoning === 'string') return reasoning;
-  if (Array.isArray(reasoning)) {
-    return reasoning.map(item => {
-      if (typeof item === 'string') return item;
-      if (item && typeof item === 'object' && 'text' in item) {
-        return String((item as { text?: unknown }).text ?? '');
-      }
-      return '';
-    }).filter(Boolean).join('');
-  }
-  if (reasoning && typeof reasoning === 'object' && 'text' in reasoning) {
-    return String((reasoning as { text?: unknown }).text ?? '');
-  }
-  return '';
 }
 
 /** Cloud Code requestId is `agent/<conversation>/<turn>`; only the stable
@@ -690,6 +671,7 @@ function createThinkFilter() {
     partial = '';
     let thought = '';
     if (state === 'scanning') {
+      if (!src) return { thought, text: '' };
       // Only an initial tag is reasoning. Code examples later in prose are literal.
       const head = src.trimStart();
       if (!head.startsWith('<think>')) {
@@ -1045,6 +1027,15 @@ function unaryCloudResponse(
   };
 }
 
+function appendCloudText(tools: GeminiToolCalls) {
+  const filter = createThinkFilter();
+  return (chunk: string, final = false) => {
+    const { thought, text } = filter(chunk, final);
+    tools.text(thought, true);
+    tools.text(text);
+  };
+}
+
 /** Forward prose immediately. A tool batch becomes executable only on a clean finish. */
 async function readCloudStream(
   events: AsyncIterable<unknown>, send: (part: GeminiPart) => void,
@@ -1052,12 +1043,7 @@ async function readCloudStream(
   callbacks?: { beforeTool: () => void; onErrorPart?: () => void },
 ): Promise<CloudFinish> {
   const tools = new GeminiToolCalls(send, toolNames);
-  const filter = createThinkFilter();
-  const append = (chunk: string, final = false) => {
-    const { thought, text } = filter(chunk, final);
-    tools.text(thought, true);
-    tools.text(text);
-  };
+  const append = appendCloudText(tools);
   let finish: FullStreamPart | undefined;
   try {
     for await (const part of events) {
@@ -1232,15 +1218,20 @@ async function handleUnaryRequest(
   });
 
   if (result.finishReason === 'error') throw new Error('Upstream generation failed');
-  const { thought, text } = createThinkFilter()(result.text ?? '', true);
-  const reasoning = reasoningOutputText(result.reasoning) + thought;
   const reason = mapFinishReason(result.finishReason ?? '');
-  const tools = new GeminiToolCalls(undefined, geminiToolNames(sdkParams));
-  if (reason === 'STOP') for (const call of result.toolCalls ?? []) tools.complete(call);
   const parts: GeminiPart[] = [];
-  if (reasoning) parts.push({ text: reasoning, thought: true });
-  if (text) parts.push({ text });
-  for (const functionCall of tools.finish(reason)) parts.push({ functionCall });
+  const tools = new GeminiToolCalls(part => parts.push(part), geminiToolNames(sdkParams));
+  const append = appendCloudText(tools);
+  for (const part of generatedParts(result)) {
+    if (part.type === 'text') append(part.text);
+    else {
+      append('', true);
+      if (part.type === 'reasoning') tools.text(part.text, true);
+      else tools.complete(part);
+    }
+  }
+  append('', true);
+  tools.finish(reason);
   const response = unaryCloudResponse(route, options, parts, { reason, usage: result.usage });
   respondJson(res, 200, { response, traceId: 'relay-trace', metadata: {} });
 }
