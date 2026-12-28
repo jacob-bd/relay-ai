@@ -14,6 +14,8 @@
 
 import type { AntigravityRoute } from '../antigravity/types.js';
 import { effortLabel, favoriteEffortLevels } from '../antigravity/catalog.js';
+import { isClinePassOAuth } from '../cline-pass.js';
+import { providerRefreshToken } from '../provider-runtime.js';
 import { EFFORT_RANK } from '../registry/models-dev.js';
 import { getReasoningCapabilities, type ReasoningMetadata } from '../provider-factory.js';
 import { buildAntigravityRoutes, type AntigravityEffortMode } from '../antigravity/catalog.js';
@@ -246,6 +248,9 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
       model,
       apiKey,
       authType: provider.authType,
+      ...(isClinePassOAuth(provider.id, provider.authType)
+        ? { refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef) }
+        : {}),
       oauthAccountId: provider.oauthAccountId,
       providerData: provider.providerData,
       headers: provider.headers,
@@ -279,6 +284,7 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
       modelId: 'free-pool-auto',
       displayName: 'Relay Free Pool',
       apiKey: '',
+      refreshToken: undefined,
       reasoningEffort: undefined,
       reasoningMetadata: undefined,
       contextWindow: Math.min(...autoRoutes.map(member => member.contextWindow!).filter(
@@ -306,6 +312,7 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
       modelId: 'free-pool-' + level,
       displayName: 'Relay Free Pool ' + effortLabel(level),
       apiKey: '',
+      refreshToken: undefined,
       reasoningEffort: level,
       contextWindow: Math.min(...members.map(member => member.contextWindow!).filter(
         window => Number.isSafeInteger(window) && window > 0)),

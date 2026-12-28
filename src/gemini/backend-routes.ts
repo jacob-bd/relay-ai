@@ -4,6 +4,8 @@ import {
   type BackendPartitionInput,
   type CloudCodeBackend,
 } from '../cloud-code-backend.js';
+import { isClinePassOAuth } from '../cline-pass.js';
+import { providerRefreshToken } from '../provider-runtime.js';
 import type { ProxyRoute } from '../proxy.js';
 import type { LocalProvider, LocalProviderModel } from '../types.js';
 
@@ -37,6 +39,9 @@ export function geminiModelRoute(provider: LocalProvider, model: LocalProviderMo
     baseURL: model.apiBaseUrl,
     providerId: provider.id,
     authType: provider.authType,
+    ...(isClinePassOAuth(provider.id, provider.authType)
+      ? { refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef) }
+      : {}),
     oauthAccountId: provider.oauthAccountId,
     providerData: provider.providerData,
     useResponsesLite: model.useResponsesLite,
