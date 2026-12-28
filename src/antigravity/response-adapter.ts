@@ -1,4 +1,4 @@
-import { isProviderTool, isToolInput, type FullStreamPart } from '../proxy-shared.js';
+import { isProviderTool, isToolInput, wrapToolInput, type FullStreamPart } from '../proxy-shared.js';
 
 export type GeminiCall = { name: string; args: Record<string, unknown> };
 
@@ -61,6 +61,7 @@ export class GeminiToolCalls {
   private readonly hosted = new Set<string>();
   private readonly seen = new Set<string>();
   private readonly calls: GeminiCall[] = [];
+  private readonly cutOff = new Set<GeminiCall>();
   private pending: GeminiPart[] = [];
   private invalid?: string;
 
@@ -80,11 +81,11 @@ export class GeminiToolCalls {
     else this.send?.(part);
   }
 
-  flush(includeCalls = false) {
+  flush(keep: (call: GeminiCall) => boolean = () => false) {
     const parts = this.pending;
     this.pending = [];
     for (const part of parts) {
-      if (includeCalls || 'text' in part) this.send?.(part);
+      if ('text' in part || keep(part.functionCall)) this.send?.(part);
     }
   }
 
@@ -122,24 +123,26 @@ export class GeminiToolCalls {
     let args = part.input;
     if (buffer?.json.trim() && (args === undefined || (isToolInput(args) && !Object.keys(args).length))) {
       try { args = JSON.parse(buffer.json); }
-      catch { this.invalid = 'Invalid tool arguments'; return; }
+      catch { args = buffer.json; }
+      args ??= {};
     }
-    if (!isToolInput(args)) { this.invalid = 'Invalid tool arguments'; return; }
-    const call = { name, args };
+    if (args == null) { this.invalid = 'Invalid tool arguments'; return; }
+    const call = { name, args: wrapToolInput(args) };
+    if (!isToolInput(args)) this.cutOff.add(call);
     this.calls.push(call);
     if (this.send) this.pending.push({ functionCall: call });
   }
 
   finish(reason: string) {
-    // The SDK flags cut-off JSON as invalid before announcing MAX_TOKENS.
-    // Preserve the finish reason and usage but never expose those calls.
-    if (reason !== 'STOP') {
-      this.flush();
-      return [];
+    // A reply that hit its limit may end in a cut-off call. Keep only the whole ones.
+    if (reason === 'MAX_TOKENS' || reason === 'SAFETY') {
+      const whole = (call: GeminiCall) => !this.cutOff.has(call);
+      this.flush(whole);
+      return this.calls.filter(whole);
     }
     if (this.invalid) throw new Error(this.invalid);
     if (this.inputs.size) throw new Error('Incomplete tool arguments');
-    this.flush(true);
+    this.flush(() => true);
     return this.calls;
   }
 }

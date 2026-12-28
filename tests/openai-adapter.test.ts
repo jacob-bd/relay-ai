@@ -216,7 +216,7 @@ describe('streamOpenAiResponse consolidated tool-call handling', () => {
     ['abort', [{ type: 'abort' }]],
     ['error', [{ type: 'error', error: 'reset' }]],
     ['EOF', []],
-    ['malformed sibling', [{ ...call, toolCallId: 'b', invalid: true, input: '{"bad":' }, { type: 'finish', finishReason: 'tool-calls' }]],
+    ['malformed sibling', [{ ...call, toolCallId: 'b', input: undefined }, { type: 'finish', finishReason: 'tool-calls' }]],
     ['cut-off fragments', [{ type: 'tool-input-start', id: 'b', toolName: 'write' }, { type: 'tool-input-delta', id: 'b', delta: '{"bad":' },
       { type: 'finish', finishReason: 'tool-calls' }]],
   ] as const)('keeps the entire tool batch out of a reply after %s', async (_case, parts) => {
@@ -226,8 +226,8 @@ describe('streamOpenAiResponse consolidated tool-call handling', () => {
     expect(wire).toContain('"finish_reason":"stop"');
   });
 
-  it.each(['length', 'content-filter'])('does not send calls on %s but keeps the finish and usage', async finishReason => {
-    const wire = await reply(call, { type: 'finish', finishReason, totalUsage: { inputTokens: 3 } });
+  it.each(['length', 'content-filter'])('does not send a cut-off call on %s but keeps the finish and usage', async finishReason => {
+    const wire = await reply({ ...call, input: '{"cut":', invalid: true }, { type: 'finish', finishReason, totalUsage: { inputTokens: 3 } });
     expect(wire).not.toContain('"tool_calls":');
     expect(wire).toContain('"finish_reason":"' + finishReason.replace('-', '_') + '"');
     expect(wire).toContain('"prompt_tokens":3');
@@ -248,7 +248,7 @@ describe('streamOpenAiResponse consolidated tool-call handling', () => {
 
   it.each(['length', 'content-filter', 'error'])('withholds unary calls after %s', async finishReason => {
     vi.doMock('ai', () => ({
-      generateText: async () => ({ text: 'partial', toolCalls: [call], finishReason, usage: {} }), streamText: vi.fn(),
+      generateText: async () => ({ text: 'partial', toolCalls: [finishReason === 'error' ? call : { ...call, input: '{"cut":', invalid: true }], finishReason, usage: {} }), streamText: vi.fn(),
     }));
     const { generateOpenAiResponse } = await import('../src/openai-adapter.js');
     const result = await generateOpenAiResponse({} as never, { messages: [] }, 'model');
@@ -258,7 +258,7 @@ describe('streamOpenAiResponse consolidated tool-call handling', () => {
 
   it('rejects an invalid unary tool call', async () => {
     vi.doMock('ai', () => ({
-      generateText: async () => ({ toolCalls: [{ ...call, input: '{"cut":', invalid: true }], finishReason: 'tool-calls', usage: {} }), streamText: vi.fn(),
+      generateText: async () => ({ toolCalls: [{ ...call, input: undefined }], finishReason: 'tool-calls', usage: {} }), streamText: vi.fn(),
     }));
     const { generateOpenAiResponse } = await import('../src/openai-adapter.js');
     await expect(generateOpenAiResponse({} as never, { messages: [] }, 'model')).rejects.toThrow(/tool/i);

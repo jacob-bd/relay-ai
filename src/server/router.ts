@@ -18,6 +18,7 @@ import {
   translateOpenAiRequest,
   generateOpenAiResponse,
   streamOpenAiResponse,
+  chatStreamError,
   type OpenAiRequest,
 } from '../openai-adapter.js';
 import { sendJson, readBody, responseAbortSignal } from '../http-utils.js';
@@ -673,7 +674,10 @@ async function handleOpenAIChatCompletions(
     if (!res.headersSent) {
       const status = upstreamHttpStatus(err, message);
       sendJson(res, status === 500 ? 502 : status, { error: { message } });
-    } else res.destroy(); // Do not present a partial answer as a clean EOF.
+    } else if (!res.destroyed && !res.writableEnded) {
+      chatStreamError(message, chunk => res.write(chunk)); // Never pass a broken reply off as finished.
+      res.end();
+    }
   }
 }
 

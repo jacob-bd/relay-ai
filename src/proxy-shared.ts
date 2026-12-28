@@ -39,6 +39,12 @@ export function isToolInput(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** Arguments the model got wrong. Claude and Gemini only accept an object, so wrap the
+ * text: the client refuses it, tells the model, and the model corrects itself. */
+export function wrapToolInput(input: unknown): Record<string, unknown> {
+  return isToolInput(input) ? input : { INVALID_JSON: typeof input === 'string' ? input : JSON.stringify(input) };
+}
+
 // OpenAI can mark the input start and leave its deltas unmarked. xAI may
 // not mark anything until the completed call. Keep this set per response.
 export function isProviderTool(ids: Set<string>, id: string, part: { providerExecuted?: boolean }): boolean {
@@ -54,12 +60,12 @@ export async function* withoutToolCalls<T extends { type: string; finishReason?:
   }
 }
 
-/** AI SDK emits 'other' without a raw reason when a stream ends before the provider's finish. */
 /** The provider stopped early, so its last tool call may be cut off. */
 export function isTruncated(reason?: string): boolean {
   return reason === 'length' || reason === 'content-filter';
 }
 
+/** AI SDK emits 'other' without a raw reason when a stream ends before the provider's finish. */
 export function streamFinishError(reason?: string, rawReason?: string): string | undefined {
   if (reason === 'error') return 'Upstream stream failed';
   // Only undefined means the provider never finished. Some servers finish with "".

@@ -1083,7 +1083,7 @@ describe('cloud-code-gateway', () => {
       else yield { type: 'finish', finishReason: ending };
     })(), { ...requestBody.request, tools: [{ functionDeclarations: [{ name: 'read' }, { name: 'write' }] }] });
     const parts = candidates.flatMap(c => c.content?.parts ?? []);
-    const call = (name: string) => ending === 'tool-calls' ? [name] : [];
+    const call = (name: string) => ending === 'error' ? [] : [name];
     expect(parts.map(p => p.functionCall?.name ?? p.text).filter(t => !t.includes('⚠')))
       .toEqual([json, ...call('read'), 'middle', 'plan', ...call('write'), 'end']);
     expect(parts.filter(p => p.thought)).toEqual([{ thought: true, text: 'plan' }]);
@@ -1121,7 +1121,7 @@ describe('cloud-code-gateway', () => {
     expect(JSON.stringify(candidates)).not.toContain('functionCall');
     expect(candidates.at(-1).finishReason).toBe('OTHER');
   });
-  it.each(['error', 'throw', 'abort', 'eof', 'other', 'length', 'duplicate', 'malformed', 'unfinished'])(
+  it.each(['error', 'throw', 'abort', 'eof', 'other', 'malformed', 'unfinished'])(
     'never releases an unconfirmed tool and emits one terminal event after text (%s)', async ending => {
       const candidates = await readCandidates((async function* () {
         yield { type: 'text-delta', text: 'working' };
@@ -1129,14 +1129,13 @@ describe('cloud-code-gateway', () => {
         if (ending === 'throw') throw new Error('reset');
         if (ending === 'abort' || ending === 'error') yield { type: ending, error: new Error('stalled') };
         if (ending === 'eof') return;
-        if (ending === 'duplicate') yield readTool;
-        if (ending === 'malformed') yield { ...readTool, toolCallId: 'b', input: '{"cut":', invalid: true };
+        if (ending === 'malformed') yield { ...readTool, toolCallId: 'b', input: undefined };
         if (ending === 'unfinished') yield { type: 'tool-input-start', id: 'b', toolName: 'Read' };
-        yield { type: 'finish', finishReason: ['length', 'other'].includes(ending) ? ending : 'tool-calls' };
+        yield { type: 'finish', finishReason: ending === 'other' ? ending : 'tool-calls' };
       })());
       expect(candidates.flatMap(c => c.content?.parts ?? []).some(p => p.functionCall)).toBe(false);
-      expect(candidates.map(c => c.finishReason).filter(Boolean)).toEqual([ending === 'length' ? 'MAX_TOKENS' : 'OTHER']);
-      if (ending !== 'length') expect(JSON.stringify(candidates)).toContain('⚠');
+      expect(candidates.map(c => c.finishReason).filter(Boolean)).toEqual(['OTHER']);
+      expect(JSON.stringify(candidates)).toContain('⚠');
     },
   );
 
@@ -1161,7 +1160,7 @@ describe('cloud-code-gateway', () => {
   it.each(['length', 'error', 'invalid'])('checks the unary tool batch and finish (%s)', async reason => {
     vi.mocked(generateText).mockResolvedValueOnce({
       text: 'reply', finishReason: reason === 'invalid' ? 'stop' : reason,
-      toolCalls: [reason === 'invalid' ? { ...readTool, input: '{"cut":', invalid: true } : readTool],
+      toolCalls: [reason === 'invalid' ? { ...readTool, input: undefined } : reason === 'length' ? { ...readTool, input: '{"cut":', invalid: true } : readTool],
     } as never);
     const res = await postJson(await start(), '/v1internal:generateContent', requestBody);
     expect(res.status).toBe(reason === 'length' ? 200 : 500);

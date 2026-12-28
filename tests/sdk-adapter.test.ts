@@ -667,13 +667,13 @@ describe('generateAnthropicResponse', () => {
     vi.resetModules();
   });
 
-  it.each(['length', 'content-filter'])('does not publish Claude tools after %s in collected replies', async finishReason => {
+  it.each(['length', 'content-filter'])('does not publish a cut-off Claude tool after %s in collected replies', async finishReason => {
     vi.resetModules();
     vi.doMock('ai', async importOriginal => ({
       ...await importOriginal<object>(),
       generateText: vi.fn(async () => ({
         finishReason, text: 'partial', usage: {},
-        toolCalls: [{ toolCallId: 'a', toolName: 'Read', input: {} }],
+        toolCalls: [{ toolCallId: 'a', toolName: 'Read', input: '{"cut":', invalid: true }],
       })),
     }));
     try {
@@ -777,7 +777,7 @@ describe('writeAnthropicStream', () => {
   it.each([
     { type: 'error', error: 'broken' },
     { type: 'abort', reason: 'provider reset' },
-    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: '{"cut":', invalid: true },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: undefined },
     { type: 'finish', finishReason: 'error' },
     { type: 'text-end' },
   ])('preserves text after a withheld tool on a failed stream (#%#)', async terminal => {
@@ -796,13 +796,11 @@ describe('writeAnthropicStream', () => {
   it.each([
     { type: 'abort' },
     { type: 'error', error: 'connection reset' },
-    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: '{"cut":', invalid: true },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: undefined },
     { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: {} },
     { type: 'tool-call', toolName: 'Agent', toolCallId: 'b', input: { model: 'unavailable' } },
     { type: 'text-delta', text: 'EOF' },
-    { type: 'finish', finishReason: 'length' },
-    { type: 'finish', finishReason: 'content-filter' },
-  ])('does not register or release an Agent on failed or truncated batches (#%#)', async last => {
+  ])('does not register or release an Agent on failed batches (#%#)', async last => {
     const registerSubagentRoute = vi.fn(() => 'unused');
     const parts = [agent, last];
     if (last.type === 'tool-call') parts.push({ type: 'finish', finishReason: 'tool-calls' });
@@ -839,7 +837,7 @@ describe('writeAnthropicStream', () => {
   });
 
   it.each([
-    { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: '{"path":', invalid: true },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: undefined },
     { type: 'tool-input-start', toolName: 'Read', id: 'a' },
   ])('never emits corrupt tool input as an executable object ($type)', async part => {
     const { events } = await collect([part, { type: 'finish', finishReason: 'tool-calls' }]);

@@ -255,6 +255,13 @@ export function geminiToolGroups(request: CloudCodeGenerateRequest['request']) {
   return groups;
 }
 
+/** Names the client ruled out for this turn. Undefined when it set no limit: it then
+ * refuses a name it does not know, and tells the model, better than a failed turn can. */
+export function geminiAllowedTools(request: Partial<CloudCodeGenerateRequest['request']> | undefined, names?: ReadonlySet<string>) {
+  const config = request?.toolConfig?.functionCallingConfig;
+  return config?.mode === 'NONE' || (config?.mode === 'ANY' && config.allowedFunctionNames?.length) ? names ?? new Set<string>() : undefined;
+}
+
 export function geminiToolNames(params: Pick<SdkRequest, 'tools' | 'toolChoice'>) {
   return params.tools || params.toolChoice === 'none' ? new Set(Object.keys(params.tools ?? {})) : undefined;
 }

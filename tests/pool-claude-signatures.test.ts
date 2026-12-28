@@ -64,7 +64,7 @@ describe('Claude pool signature provenance', () => {
     try {
       async function* events() {
         yield { type: 'tool-call', toolCallId: 'a', toolName: 'Read', input: {}, providerMetadata: { google: { thoughtSignature: 'INVALID' } } };
-        yield { type: 'tool-call', toolCallId: 'b', toolName: 'Write', input: '{"cut":', invalid: true };
+        yield { type: 'tool-call', toolCallId: 'b', toolName: 'Write', input: undefined };
         yield { type: 'finish', finishReason: 'tool-calls' };
       }
       const chunks: string[] = [];

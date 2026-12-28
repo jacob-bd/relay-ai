@@ -43,39 +43,65 @@ export function openSdkStream(options: Parameters<typeof streamText>[0]) {
   // provider error (including response data) to the terminal.
   const result = streamText({ onError: () => {}, ...options, abortSignal });
   guardEagerStreamPromises(result);
-  return { result, stream: cancelOnReturn(withToolCallIds(result.stream), attempt) };
+  return { result, stream: cancelOnReturn(repairToolCalls(result.stream), attempt) };
 }
 
-type ToolPart = { type?: string; id?: string; toolCallId?: string };
+type ToolPart = { type: string; id?: string; toolCallId?: string; toolName?: string; input?: unknown };
 
-/** Some local servers send every tool call with a blank id. The client needs one to answer it. */
-function withToolCallIds<T>(stream: AsyncIterable<T>): AsyncIterable<T> {
+/** Some servers send blank ids, reuse one id for two calls, or send `null` arguments.
+ * The client answers each call by id, so every call needs its own. A blank or already
+ * answered id cannot route input fragments; the completed call repeats their content. */
+function toolCallRepair() {
+  const calls = new Map<string, ToolPart>();
+  return <T extends { type: string }>(value: T): T | undefined => {
+    if (!value.type.startsWith('tool-')) return value;
+    const part = value as T & ToolPart;
+    if (part.type.startsWith('tool-input-')) return part.id === '' || calls.has(part.id ?? '') ? undefined : value;
+    if (part.type !== 'tool-call' || typeof part.toolCallId !== 'string') return value;
+    const previous = calls.get(part.toolCallId);
+    if (previous && previous.toolName === part.toolName && JSON.stringify(previous.input) === JSON.stringify(part.input)) return undefined;
+    const input = part.input === null || part.input === 'null' ? (part.input === null ? {} : '{}') : part.input;
+    const toolCallId = !part.toolCallId.trim() || previous ? `call_${randomUUID().replaceAll('-', '')}` : part.toolCallId;
+    calls.set(toolCallId, part);
+    return toolCallId === part.toolCallId && input === part.input ? value : { ...value, toolCallId, input };
+  };
+}
+
+function repairToolCalls<T extends { type: string }>(stream: AsyncIterable<T>): AsyncIterable<T> {
   return {
     [Symbol.asyncIterator]() {
       const iterator = stream[Symbol.asyncIterator]();
-      let open: string | undefined;
-      const fill = (value: T): T => {
-        const part = value as ToolPart;
-        if (part?.type === 'tool-call' && part.toolCallId === '') {
-          const toolCallId = open ?? `call_${randomUUID()}`;
-          open = undefined;
-          return { ...value, toolCallId };
-        }
-        if (part?.type?.startsWith('tool-input-') && part.id === '') {
-          if (part.type === 'tool-input-start') open = `call_${randomUUID()}`;
-          return { ...value, id: open };
-        }
-        return value;
-      };
+      const repair = toolCallRepair();
       return {
         async next() {
-          const next = await iterator.next();
-          return next.done ? next : { done: false as const, value: fill(next.value) };
+          for (;;) {
+            const next = await iterator.next();
+            if (next.done) return next;
+            const value = repair(next.value);
+            if (value) return { done: false as const, value };
+          }
         },
         return: () => iterator.return?.() ?? Promise.resolve({ done: true as const, value: undefined }),
       };
     },
   };
+}
+
+/** generateText matches calls by id, so repair the reply before it loses one. */
+function repairGeneratedCalls<T>(model: T): T {
+  const source = model as { doGenerate?: (options: unknown) => PromiseLike<{ content: ToolPart[] }> } | string;
+  if (typeof source !== 'object' || typeof source?.doGenerate !== 'function') return model;
+  return new Proxy(source, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target);
+      if (key !== 'doGenerate') return typeof value === 'function' ? value.bind(target) : value;
+      return async (options: unknown) => {
+        const result = await target.doGenerate!(options);
+        const repair = toolCallRepair();
+        return { ...result, content: result.content.flatMap(part => repair(part) ?? []) };
+      };
+    },
+  }) as T;
 }
 
 function cancelOnReturn<T>(stream: AsyncIterable<T>, attempt: AbortController): AsyncIterable<T> {
@@ -144,7 +170,7 @@ export function* generatedParts(result: GeneratedText): Generator<ReplyPart> {
  * collected into the same fields. Other models are unchanged.
  */
 export async function generateTextStreamingIfRequired(args: GenerateTextArgs, forceStream = false): Promise<GeneratedText> {
-  if (!forceStream && !isStreamOnlyModel(args.model)) return generateText(args);
+  if (!forceStream && !isStreamOnlyModel(args.model)) return generateText({ ...args, model: repairGeneratedCalls(args.model) });
 
   const attempt = new AbortController();
   const abortSignal = args.abortSignal ? AbortSignal.any([args.abortSignal, attempt.signal]) : attempt.signal;

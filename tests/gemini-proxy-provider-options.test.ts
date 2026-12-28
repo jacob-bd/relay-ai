@@ -110,7 +110,7 @@ describe('startGeminiProxy provider options', () => {
       { ...tool, toolCallId: 'b', toolName: 'write' }, { type: 'text-delta', text: 'end' },
       ending === 'error' ? { type: 'error', error: new Error('reset') } : { type: 'finish', finishReason: ending },
     ]);
-    const call = (name: string) => ending === 'tool-calls' ? [name] : [];
+    const call = (name: string) => ending === 'error' ? [] : [name];
     expect(output.map(p => p.functionCall?.name ?? p.text).filter(t => !t.includes('⚠')).join('|'))
       .toBe(['start', ...call('read'), 'middle', '<thinking>\nplan', '\n</thinking>\n\n', ...call('write'), 'end'].join('|'));
     expect(finishes).toEqual([ending === 'tool-calls' ? 'STOP' : ending === 'length' ? 'MAX_TOKENS' : 'OTHER']);
@@ -156,7 +156,7 @@ describe('startGeminiProxy provider options', () => {
   it.each([
     { type: 'error', error: new Error('interrupted') }, { type: 'abort', reason: 'cancelled' },
     { type: 'text-end' }, { type: 'finish', finishReason: 'other' },
-    { type: 'tool-call', toolCallId: 'b', toolName: 'bad', input: '{"cut":', invalid: true },
+    { type: 'tool-call', toolCallId: 'b', toolName: 'bad', input: undefined },
   ])('ends a broken Gemini turn with one warning and no tool on $type', async last => {
     const result = await request([
       { type: 'reasoning', text: 'why' }, { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: {} },
@@ -180,13 +180,11 @@ describe('startGeminiProxy provider options', () => {
     expect(finishes).toEqual(['OTHER']);
   });
 
-  it('never publishes duplicate Gemini tool ids', async () => {
+  it('publishes a repeated Gemini tool call once', async () => {
     const call = { type: 'tool-call', toolCallId: 'same', toolName: 'write', input: {} };
     const { output, finishes } = await request([call, call, { type: 'finish', finishReason: 'tool-calls' }]);
-    expect(output.some(p => p.functionCall)).toBe(false);
-    expect(finishes).toEqual(['OTHER']);
-    const { raw } = await request([], 'test', 'hi', { toolCalls: [call, call], finishReason: 'tool-calls' });
-    expect(raw).not.toContain('functionCall');
+    expect(output.filter(p => p.functionCall)).toHaveLength(1);
+    expect(finishes).toEqual(['STOP']);
   });
 
   it('accepts whitespace-only deltas for a confirmed no-argument tool', async () => {
@@ -221,7 +219,6 @@ describe('startGeminiProxy provider options', () => {
   });
 
   it.each([
-    { type: 'tool-call', toolCallId: ' ', toolName: 'one', input: {} },
     { type: 'tool-call', toolName: 'one', input: {} },
     { type: 'tool-input-delta', id: 'unknown', delta: '{"x":' },
   ])('rejects a tool batch with an unpaired event (#%#)', async part => {
@@ -233,10 +230,10 @@ describe('startGeminiProxy provider options', () => {
     expect(finishes).toEqual(['OTHER']);
   });
 
-  it('keeps partial Gemini text on length but skips tools', async () => {
+  it('keeps partial Gemini text on length but skips a cut-off tool', async () => {
     const { text, output, finishes } = await request([
       { type: 'text-delta', text: 'partial' },
-      { type: 'tool-call', toolCallId: 'a', toolName: 'write', input: {} },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'write', input: '{"cut":', invalid: true },
       { type: 'finish', finishReason: 'length' },
     ]);
     expect(text).toBe('partial');

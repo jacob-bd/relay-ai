@@ -189,11 +189,11 @@ function formatChatTool(call: ChatTool, seen: Set<string>) {
   const { toolCallId: id, toolName: name } = call;
   // Older SDKs use .args. Never replace broken JSON with an empty command.
   const input = call.input === undefined ? call.args : call.input;
-  if (!id?.trim() || seen.has(id) || !name?.trim() || !isToolInput(input)) {
+  if (!id?.trim() || seen.has(id) || !name?.trim() || input == null) {
     throw new Error('Invalid or incomplete tool call');
   }
   seen.add(id);
-  return { id, type: 'function', function: { name, arguments: JSON.stringify(input) } };
+  return { id, type: 'function', function: { name, arguments: typeof input === 'string' ? input : JSON.stringify(input) } };
 }
 
 // A consolidated part can correct earlier partial arguments or identify a
@@ -220,9 +220,11 @@ class ChatToolBatch {
     this.pending.set(id, entry);
   }
 
-  finish() {
+  finish(truncated: boolean) {
     const seen = new Set<string>();
-    return Array.from(this.pending, ([id, entry]) => {
+    // A reply that hit its limit may end in a cut-off call. Keep only the whole ones.
+    const entries = [...this.pending].filter(([, entry]) => !truncated || (!entry.invalid && isToolInput(entry.call?.input)));
+    return entries.map(([id, entry]) => {
       if (entry.invalid) throw new Error('Conflicting tool calls');
       return formatChatTool(entry.call ?? {
         toolCallId: id, toolName: entry.name, input: JSON.parse(entry.json),
@@ -253,11 +255,12 @@ export async function generateOpenAiResponse(
   let reason = toOpenAiFinishReason(result.finishReason);
   if (params.toolChoice === 'none') {
     if (reason === 'tool_calls') reason = 'stop';
-  } else if (result.toolCalls?.length && result.finishReason !== 'error' && !isTruncated(result.finishReason)) {
+  } else if (result.toolCalls?.length && result.finishReason !== 'error') {
     const seen = new Set<string>();
-    const calls: ChatTool[] = result.toolCalls.filter((tc: ChatTool) => !tc.providerExecuted);
+    const calls: ChatTool[] = result.toolCalls.filter((tc: ChatTool) =>
+      !tc.providerExecuted && (!isTruncated(result.finishReason) || isToolInput(tc.input ?? tc.args)));
     if (calls.length) message.tool_calls = calls.map(tc => formatChatTool(tc, seen));
-    else reason = 'stop';
+    else if (reason === 'tool_calls') reason = 'stop';
   }
 
   return {
@@ -268,6 +271,15 @@ export async function generateOpenAiResponse(
     choices: [{ index: 0, message, finish_reason: reason }],
     usage: toOpenAiUsage(result.usage),
   };
+}
+
+/** Chat Completions has no midstream error event, so show the message as text and finish. */
+export function chatStreamError(message: string, write: (chunk: string) => void, base: object = { id: `chatcmpl-${Date.now()}`, object: 'chat.completion.chunk' }): void {
+  const frame = (delta: object, finish_reason: string | null) =>
+    write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
+  frame({ role: 'assistant', content: `\n\n[relay-ai upstream error: ${message}]` }, null);
+  frame({}, 'stop');
+  write('data: [DONE]\n\n');
 }
 
 export async function streamOpenAiResponse(
@@ -305,9 +317,7 @@ export async function streamOpenAiResponse(
         return `openai stream error raw: (unserializable) ${String(error)}`;
       }
     });
-    send({ role: 'assistant', content: `\n\n[relay-ai upstream error: ${errMsg}]` });
-    send({}, 'stop');
-    onChunk('data: [DONE]\n\n');
+    chatStreamError(errMsg, onChunk, baseData);
   };
 
   for await (const part of params.toolChoice === 'none' ? withoutToolCalls(stream) : stream) {
@@ -336,7 +346,7 @@ export async function streamOpenAiResponse(
         if (failure) return fail(failure);
         let calls;
         try {
-          calls = isTruncated(p.finishReason) ? [] : batch.finish();
+          calls = batch.finish(isTruncated(p.finishReason));
         } catch {
           return fail('Invalid or incomplete tool call');
         }

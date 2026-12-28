@@ -913,6 +913,14 @@ interface StreamingToolState {
   kind: ToolOutputKind;
 }
 
+/** Codex reports unreadable arguments back to the model. Freeform tools have no JSON to
+ * reject, so they get an empty input and never a fragment that could run. */
+function codexToolArguments(kind: ToolOutputKind, input: unknown): string {
+  if (isToolInput(input)) return JSON.stringify(input);
+  if (kind.kind === 'custom' || kind.kind === 'tool_search') return '{}';
+  return typeof input === 'string' ? input : JSON.stringify(input);
+}
+
 function hasCompleteInput(tool: StreamingToolState): boolean {
   if (tool.complete) return true;
   // Some providers emit only argument deltas, without a consolidated tool-call.
@@ -1440,11 +1448,11 @@ export async function writeResponsesStream(
         const state = toolStatesById.get(key) ?? createToolState(key, part.toolName, sig);
         state.ended = true;
         state.signature ??= sig;
-        if (!isToolInput(part.input) || (part.toolName && state.name !== part.toolName)) {
+        if (part.input == null || (part.toolName && state.name !== part.toolName)) {
           invalidTool = true;
           break;
         }
-        const args = JSON.stringify(part.input);
+        const args = codexToolArguments(state.kind, part.input);
         if (state.complete && args !== state.args) invalidTool = true;
         state.args = args;
         state.complete = true;
@@ -1776,7 +1784,7 @@ export async function generateResponsesResponse(
     }
     if (incompleteReason || part.providerExecuted || toolContext?.toolsDisabled || sdkParams.toolChoice === 'none') continue;
     const tc = part;
-    if (!tc.toolCallId?.trim() || seen.has(tc.toolCallId) || !tc.toolName?.trim() || !isToolInput(tc.input)) {
+    if (!tc.toolCallId?.trim() || seen.has(tc.toolCallId) || !tc.toolName?.trim() || tc.input == null) {
       throw new Error('Invalid tool call');
     }
     seen.add(tc.toolCallId);
@@ -1787,7 +1795,7 @@ export async function generateResponsesResponse(
       tc.toolName,
       tc.toolCallId,
       toolItemId(kind, tc.toolCallId),
-      JSON.stringify(tc.input),
+      codexToolArguments(kind, tc.input),
     ));
   }
   // Codex keeps the raw id. Only remember signatures for an entirely valid batch.

@@ -25,7 +25,7 @@ import { extractConversationId, openCodeGoHeaders } from './opencode-session.js'
 import { generatedParts, generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 import { createRelayPoolModel, RELAY_POOL_PROVIDER_ID } from './core/pool-model.js';
 import { mapFinishReason, GeminiToolCalls } from './antigravity/response-adapter.js';
-import { geminiToolGroups, geminiToolNames } from './antigravity/request-adapter.js';
+import { geminiAllowedTools, geminiToolGroups, geminiToolNames } from './antigravity/request-adapter.js';
 
 function lookupGeminiRoute(routes: ProxyRoute[], requestedModel: string): ProxyRoute | undefined {
   const ids = [requestedModel, ...routeLookupIds(requestedModel)];
@@ -450,7 +450,7 @@ export async function startGeminiProxy(
               closeThinking();
               writeParts([part]);
             }
-          }, geminiToolNames(params));
+          }, geminiAllowedTools(body, geminiToolNames(params)));
           bufferedTools = tools;
           let finish: FullStreamPart | undefined;
           for await (const part of stream) {
@@ -514,8 +514,11 @@ export async function startGeminiProxy(
           const reason = mapFinishReason(result.finishReason);
           const tools = new GeminiToolCalls(part => {
             parts.push('text' in part && part.thought ? { text: `<thinking>\n${part.text}\n</thinking>\n\n` } : part);
-          }, geminiToolNames(params));
-          for (const part of generatedParts(result)) {
+          }, geminiAllowedTools(body, geminiToolNames(params)));
+          const reply = [...generatedParts(result)];
+          // Chat Completions replies list their thinking after the answer.
+          if (reply[0]?.type === 'text' && reply[1]?.type === 'reasoning') reply.unshift(...reply.splice(1, 1));
+          for (const part of reply) {
             if (part.type === 'tool-call') tools.complete(part);
             else tools.text(part.text, part.type === 'reasoning');
           }

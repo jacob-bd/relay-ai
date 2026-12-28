@@ -88,7 +88,7 @@ describe('Claude pool runtime', () => {
     const output: string[] = [];
     const result = await serveClaudePool({
       pool, routes: [route([
-        { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: '{"path":' },
+        { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: undefined },
         { type: 'finish', finishReason: 'tool-calls' },
       ], [])],
       request: request(), limits, write: chunk => output.push(chunk),

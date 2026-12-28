@@ -26,6 +26,7 @@ import {
   sanitizeUnsupportedInlineData,
   geminiToolGroups,
   geminiToolNames,
+  geminiAllowedTools,
   summarizeSdkRequestForTrace,
   translateRequest,
   UNSUPPORTED_VOICE_MESSAGE,
@@ -838,7 +839,7 @@ async function handleStreamingRequest(
     headers: sdkParams.headers,
   });
 
-  await writeCloudCodeStream(stream, res, route, { log, options, toolNames: geminiToolNames(sdkParams) });
+  await writeCloudCodeStream(stream, res, route, { log, options, toolNames: geminiToolNames(sdkParams), request: parsed?.request });
 }
 
 function clientMaxOutputTokens(parsed: any): number | undefined {
@@ -964,11 +965,11 @@ async function handlePoolRequest(
           onReasoningWithToolCall: reasoning => options.onReasoningWithToolCall?.(reasoning, answering),
         };
         if (stream) {
-          const completed = await writeCloudCodeStream(events, res, row, { log, options: poolOptions, toolNames, pool: true, cancelled: () => abort.signal.aborted });
+          const completed = await writeCloudCodeStream(events, res, row, { log, options: poolOptions, toolNames, request, pool: true, cancelled: () => abort.signal.aborted });
           if (completed) noteServed();
           else if (!abort.signal.aborted) recordPoolActivity({ target: 'antigravity', event: 'gave-up', providerId: 'relay-free-pool', modelId: row.modelId, requestId });
         } else {
-          const response = await collectCloudCodeResponse(events, row, poolOptions, toolNames);
+          const response = await collectCloudCodeResponse(events, row, poolOptions, geminiAllowedTools(request, toolNames));
           noteServed();
           respondJson(res, 200, { response, traceId: 'relay-trace', metadata: {} });
         }
@@ -1041,10 +1042,10 @@ function appendCloudText(tools: GeminiToolCalls) {
 /** Forward prose immediately. A tool batch becomes executable only on a clean finish. */
 async function readCloudStream(
   events: AsyncIterable<unknown>, send: (part: GeminiPart) => void,
-  toolNames?: ReadonlySet<string>,
+  allowed?: ReadonlySet<string>,
   callbacks?: { beforeTool: () => void; onErrorPart?: () => void },
 ): Promise<CloudFinish> {
-  const tools = new GeminiToolCalls(send, toolNames);
+  const tools = new GeminiToolCalls(send, allowed);
   const append = appendCloudText(tools);
   let finish: FullStreamPart | undefined;
   try {
@@ -1084,14 +1085,14 @@ async function readCloudStream(
 
 async function collectCloudCodeResponse(
   events: AsyncIterable<unknown>, route: AntigravityRoute, options: RequestHandlerOptions,
-  toolNames?: ReadonlySet<string>,
+  allowed?: ReadonlySet<string>,
 ) {
   const parts: GeminiPart[] = [];
   const finish = await readCloudStream(events, part => {
     const last = parts.at(-1);
     if (last && 'text' in last && 'text' in part && part.thought === last.thought) last.text += part.text;
     else parts.push(part);
-  }, toolNames);
+  }, allowed);
   return unaryCloudResponse(route, options, parts, finish);
 }
 
@@ -1100,7 +1101,7 @@ async function writeCloudCodeStream(
   stream: AsyncIterable<unknown>,
   res: http.ServerResponse,
   route: AntigravityRoute,
-  ctx: { log: (msg: string) => void; options: RequestHandlerOptions; toolNames?: ReadonlySet<string>; pool?: boolean; cancelled?: () => boolean },
+  ctx: { log: (msg: string) => void; options: RequestHandlerOptions; toolNames?: ReadonlySet<string>; request?: Parameters<typeof geminiAllowedTools>[0]; pool?: boolean; cancelled?: () => boolean },
 ): Promise<boolean> {
   const { log, options } = ctx;
   const responseId = 'relay-' + Date.now();
@@ -1147,7 +1148,7 @@ async function writeCloudCodeStream(
         reasoning += part.text;
         emit({ thought: part.text });
       } else onText(part.text);
-    }, ctx.toolNames, { beforeTool: flushJson, onErrorPart: ctx.pool ? undefined : startSse });
+    }, geminiAllowedTools(ctx.request, ctx.toolNames), { beforeTool: flushJson, onErrorPart: ctx.pool ? undefined : startSse });
   } catch (error) {
     if (res.destroyed || ctx.cancelled?.()) return false;
     // The IDE expects provider error parts in-band. Thrown setup errors,
@@ -1222,7 +1223,7 @@ async function handleUnaryRequest(
   if (result.finishReason === 'error') throw new Error('Upstream generation failed');
   const reason = mapFinishReason(result.finishReason ?? '');
   const parts: GeminiPart[] = [];
-  const tools = new GeminiToolCalls(part => parts.push(part), geminiToolNames(sdkParams));
+  const tools = new GeminiToolCalls(part => parts.push(part), geminiAllowedTools(parsed?.request, geminiToolNames(sdkParams)));
   const append = appendCloudText(tools);
   for (const part of generatedParts(result)) {
     if (part.type === 'text') append(part.text);

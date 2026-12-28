@@ -297,7 +297,7 @@ describe('Antigravity free pool through the shared coordinator', () => {
     expect(body).not.toContain('functionCall');
   });
 
-  it.each([STREAM, UNARY])('uses complete fragmented tool arguments and discards truncated batches on %s', async path => {
+  it.each([STREAM, UNARY])('uses complete fragmented tool arguments, even when the reply then hits its limit, on %s', async path => {
     const handle = await gateway([member('prov-a', 'm-a')]);
     for (const reason of ['tool-calls', 'length']) {
       scripts.set('m-a', async function* () {
@@ -310,9 +310,7 @@ describe('Antigravity free pool through the shared coordinator', () => {
         { name: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } },
       ] }] }));
       expect(res.status).toBe(200);
-      const body = await res.text();
-      if (reason === 'tool-calls') expect(body).toContain('"path":"a"');
-      else expect(body).not.toContain('"functionCall"');
+      expect(await res.text()).toContain('"path":"a"');
     }
   });
 

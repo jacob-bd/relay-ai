@@ -1429,7 +1429,7 @@ describe('Responses incomplete finishes', () => {
   it.each([
     { type: 'tool-input-delta', id: 'b', delta: '{"cmd":' },
     { type: 'tool-input-delta', id: 'b', delta: '[]' },
-    { type: 'tool-call', toolCallId: 'b', toolName: 'Bash', input: '{"cut":', invalid: true },
+    { type: 'tool-call', toolCallId: 'b', toolName: 'Bash', input: undefined },
   ])('validates the entire tool batch before completing even the first call (#%#)', async bad => {
     const events = await toolEvents([
       { type: 'tool-call', toolCallId: 'a', toolName: 'Write', input: { file: 'a' } },
@@ -1557,7 +1557,7 @@ describe('Responses incomplete finishes', () => {
 describe('generateResponsesResponse', () => {
   it.each([
     { toolCallId: 'signed-1' }, { toolCallId: '  ' }, { toolCallId: undefined },
-    { toolCallId: 'bad', input: '{"cut":', invalid: true },
+    { toolCallId: 'bad', input: undefined },
   ])('validates the entire collected batch before retaining signatures (%j)', async extra => {
     vi.resetModules();
     const toolCalls = [

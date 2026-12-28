@@ -15,6 +15,7 @@ import {
   withoutToolCalls,
   isToolInput,
   isTruncated,
+  wrapToolInput,
 } from './proxy-shared.js';
 import {
   deepMergeProviderOptions,
@@ -415,17 +416,18 @@ function deferredToolUse(
   log?: LogFn,
   start?: FullStreamPart,
 ) {
-  const { toolName: name, toolCallId: id, input } = part;
-  if (!id?.trim() || seen.has(id) || !name?.trim() || !isToolInput(input)
+  const { toolName: name, toolCallId: id } = part;
+  const input = part.input == null ? part.input : wrapToolInput(part.input);
+  if (!id?.trim() || seen.has(id) || !name?.trim() || input == null
     || (start?.toolName && start.toolName !== name)) throw new Error('Invalid tool call');
   seen.add(id);
   const agent = routing && name === 'Agent' ? normalizeClaudeAgentInput(input, routing) : undefined;
   const signature = (start && grabRoundTripSignature(start)) ?? grabRoundTripSignature(part);
-  return () => {
+  return Object.assign(() => {
     const args = agent && routing ? registerClaudeAgentInput(agent, routing).input : input;
     if (agent) logSubagentDecision(log, agent.decision);
     return { type: 'tool_use', id: part.getToolUseId?.() ?? encodeToolUseId(id, signature), name, input: stripNullInputs(args) };
-  };
+  }, { cutOff: !isToolInput(part.input) });
 }
 
 export async function writeAnthropicStream(
@@ -610,7 +612,7 @@ export async function writeAnthropicStream(
   }
   for (const item of pending) {
     if (typeof item !== 'function') { writeContent(item); continue; }
-    if (incomplete) continue;
+    if (incomplete && item.cutOff) continue;
     const tool = item();
     openBlock('tool', { ...tool, input: {} });
     emit('content_block_delta', {
@@ -664,14 +666,15 @@ export async function generateAnthropicResponse(
   let hosted = false;
   for (const part of generatedParts(result)) {
     if (part.type === 'text' && part.text) content.push({ type: 'text', text: part.text });
-    if (part.type !== 'tool-call' || isTruncated(finishReason) || params.toolChoice === 'none') continue;
+    if (part.type !== 'tool-call' || params.toolChoice === 'none') continue;
+    if (isTruncated(finishReason) && !isToolInput(part.input)) continue;
     if (part.providerExecuted) { hosted = true; continue; }
     content.push(deferredToolUse(part as FullStreamPart, seen, subagentRouting, options?.log));
   }
   return {
     id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: modelId,
     content: content.map(part => typeof part === 'function' ? part() : part),
-    stop_reason: seen.size || (params.toolChoice !== 'none' && !hosted && finishReason === 'tool-calls')
+    stop_reason: (seen.size && !isTruncated(finishReason)) || (params.toolChoice !== 'none' && !hosted && finishReason === 'tool-calls')
       ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
     usage: toAnthropicUsage(usage),
   };
