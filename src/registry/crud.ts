@@ -52,17 +52,20 @@ export async function removeProviderFromRegistry(
   const [removedProvider] = registry.providers.splice(index, 1);
   saveRegistry(registry);
 
-  const favorites = loadPreferences().favoriteModels ?? [];
-  const remainingFavorites = favorites.filter(favorite => favorite.providerId !== id);
-  if (remainingFavorites.length !== favorites.length) savePreferences({ favoriteModels: remainingFavorites });
-
   let credentialDeleted = false;
-  if (opts?.deleteCredential !== false) {
-    const parsed = parseAuthRef(removedProvider.authRef);
-    // Zen + Go share one key (the global one, or `opencode-N` for a numbered pair): it goes with the last user.
-    const shouldDelete = !credentialStillReferenced(removedProvider.authRef, registry.providers);
-    if (shouldDelete && parsed?.kind === 'keyring') {
-      credentialDeleted = await deleteProviderCredential(removedProvider.authRef);
+  try {
+    const favorites = loadPreferences().favoriteModels ?? [];
+    const remainingFavorites = favorites.filter(favorite => favorite.providerId !== id);
+    if (remainingFavorites.length !== favorites.length) savePreferences({ favoriteModels: remainingFavorites });
+  } finally {
+    // The provider is already gone, so a retry could never reach this credential.
+    if (opts?.deleteCredential !== false) {
+      const parsed = parseAuthRef(removedProvider.authRef);
+      // Zen + Go share one key (the global one, or `opencode-N` for a numbered pair): it goes with the last user.
+      const shouldDelete = !credentialStillReferenced(removedProvider.authRef, registry.providers);
+      if (shouldDelete && parsed?.kind === 'keyring') {
+        credentialDeleted = await deleteProviderCredential(removedProvider.authRef);
+      }
     }
   }
 

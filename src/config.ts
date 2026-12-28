@@ -3,7 +3,7 @@ import type { UserPreferences, FavoriteModel } from './types.js';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import {
   accessSync, constants, existsSync, lstatSync, mkdirSync,
-  readFileSync, readlinkSync, realpathSync, renameSync,
+  readFileSync, readlinkSync, realpathSync, renameSync, statSync,
 } from 'node:fs';
 import { writePrivateFileAtomically } from './atomic-file.js';
 import { getAppHome, getConfigPath, getLegacyAppHome, getLegacyConfPath } from './paths.js';
@@ -28,9 +28,13 @@ function ensureAppHomeMigrated(): void {
   const data = readFileSync(legacyConfig);
   const legacyVertex = join(getLegacyAppHome(), 'vertex-models.json');
   const vertexPath = join(getAppHome(), 'vertex-models.json');
-  if (existsSync(legacyVertex) && !lstatSync(vertexPath, { throwIfNoEntry: false })) {
-    mkdirSync(getAppHome(), { recursive: true, mode: 0o700 });
-    writePrivateFileAtomically(vertexPath, readFileSync(legacyVertex));
+  if (existsSync(legacyVertex)) {
+    if (!lstatSync(vertexPath, { throwIfNoEntry: false })) {
+      mkdirSync(getAppHome(), { recursive: true, mode: 0o700 });
+      writePrivateFileAtomically(vertexPath, readFileSync(legacyVertex));
+    } else if (!statSync(vertexPath).isFile()) {
+      throw new Error('Vertex catalog must be a regular file');
+    }
   }
   // The presence of config.json tells both the CLI and Core migration is complete.
   writeConfigFile(data);
@@ -108,6 +112,8 @@ function writeConfigFile(data: Buffer): void {
   // and respected a read-only file. A plain rename would bypass both.
   const seen = new Set<string>();
   let file = lstatSync(path, { throwIfNoEntry: false });
+  // Resolving one link at a time bypasses the OS limit, even when the leaf is missing.
+  if (file?.isSymbolicLink()) statSync(path, { throwIfNoEntry: false });
   while (file?.isSymbolicLink()) {
     if (seen.has(path)) throw new Error('Circular preferences symlink');
     seen.add(path);

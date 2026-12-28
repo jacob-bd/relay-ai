@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { loadPreferences, savePreferences } from '../src/config.js';
 import { getAppHome, getConfigPath, getLegacyAppHome, getLegacyConfPath, getProvidersPath } from '../src/paths.js';
+import { loadVertexModelEntries } from '../src/vertex-env.js';
 import { emptyRegistry, loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { removeProviderFromRegistry } from '../src/registry/crud.js';
+import * as env from '../src/env.js';
 
 // Keep real files and descriptors. Interleave saves or fail a single operation
 // without racing worker processes or relying on timing.
@@ -102,6 +104,51 @@ describe('preferences publication', () => {
     expect(fs.readFileSync(current, 'utf8')).toBe(data);
   });
 
+  function prepareVertexMigration() {
+    const old = getLegacyAppHome();
+    const catalog = join(old, 'vertex-models.json');
+    const data = '[{"id":"legacy","display_name":"Legacy"}]';
+    fs.mkdirSync(old);
+    fs.writeFileSync(join(old, 'config.json'), '{"lastModel":"legacy"}');
+    fs.writeFileSync(catalog, data);
+    fs.mkdirSync(getAppHome());
+    return { catalog, data, current: join(getAppHome(), 'vertex-models.json') };
+  }
+
+  it.skipIf(process.platform === 'win32')('keeps migration retryable when the Vertex destination is a dangling link', () => {
+    const { catalog, data, current } = prepareVertexMigration();
+    fs.symlinkSync('../missing.json', current);
+
+    expect.soft(() => loadPreferences()).toThrow();
+    expect.soft(fs.existsSync(getConfigPath())).toBe(false);
+    expect(fs.readlinkSync(current)).toBe('../missing.json');
+    expect(fs.existsSync(join(home, 'missing.json'))).toBe(false);
+    expect(fs.readFileSync(catalog, 'utf8')).toBe(data);
+    expect.soft(loadVertexModelEntries()).toEqual(JSON.parse(data));
+
+    fs.unlinkSync(current);
+    expect(loadPreferences().lastModel).toBe('legacy');
+    expect(fs.readFileSync(current, 'utf8')).toBe(data);
+  });
+
+  it('does not accept a directory as a migrated Vertex catalog', () => {
+    const { current } = prepareVertexMigration();
+    fs.mkdirSync(current);
+    expect.soft(() => loadPreferences()).toThrow();
+    expect(fs.existsSync(getConfigPath())).toBe(false);
+    expect(fs.statSync(current).isDirectory()).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('preserves a working link to a newer Vertex catalog', () => {
+    const { current } = prepareVertexMigration();
+    const edited = '[{"id":"new","display_name":"New"}]';
+    fs.writeFileSync(join(home, 'edited.json'), edited);
+    fs.symlinkSync('../edited.json', current);
+    expect(loadPreferences().lastModel).toBe('legacy');
+    expect(fs.readlinkSync(current)).toBe('../edited.json');
+    expect(fs.readFileSync(current, 'utf8')).toBe(edited);
+  });
+
   it('preserves a newer Vertex catalog when retrying a failed preferences migration', () => {
     const old = getLegacyAppHome();
     fs.mkdirSync(old, { recursive: true });
@@ -159,16 +206,20 @@ describe('preferences publication', () => {
     },
   );
 
-  it.skipIf(process.platform === 'win32')('does not overwrite a file through a chain the OS cannot follow', () => {
-    fs.mkdirSync(getAppHome());
-    const target = join(home, 'link100');
-    fs.writeFileSync(target, '{"keep":true}');
-    fs.symlinkSync('../link0', getConfigPath());
-    for (let i = 0; i < 100; i++) fs.symlinkSync('link' + (i + 1), join(home, 'link' + i));
-    expect(() => fs.readFileSync(getConfigPath())).toThrow();
-    expect(() => savePreferences({ lastModel: 'partial' })).toThrow();
-    expect(fs.readFileSync(target, 'utf8')).toBe('{"keep":true}');
-  });
+  it.skipIf(process.platform === 'win32').each([true, false])(
+    'does not write through a chain the OS cannot follow (target exists=%s)', exists => {
+      fs.mkdirSync(getAppHome());
+      const target = join(home, 'link100');
+      if (exists) fs.writeFileSync(target, '{"keep":true}');
+      fs.symlinkSync('../link0', getConfigPath());
+      for (let i = 0; i < 100; i++) fs.symlinkSync('link' + (i + 1), join(home, 'link' + i));
+      expect(() => fs.readFileSync(getConfigPath())).toThrow(/ELOOP/);
+      expect.soft(() => savePreferences({ lastModel: 'partial' })).toThrow();
+      expect(fs.readlinkSync(getConfigPath())).toBe('../link0');
+      if (exists) expect(fs.readFileSync(target, 'utf8')).toBe('{"keep":true}');
+      else expect(fs.existsSync(target)).toBe(false);
+    },
+  );
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('respects a read-only preferences file', () => {
     savePreferences({ lastModel: 'previous' });
@@ -200,6 +251,24 @@ describe('registry publication', () => {
     expect(loadRegistry().providers.some(provider => provider.id === saved.providerId)).toBe(fails);
     expect(loadPreferences().freePool?.members).toEqual([saved]);
     expect(loadPreferences().favoriteModels).toEqual(fails ? [saved] : [other]);
+  });
+
+  it('still deletes an unused credential when the favorites save fails after removal', async () => {
+    const saved = { providerId: 'custom-local', modelId: 'demo' };
+    const authRef = 'keyring:provider:custom-local';
+    saveRegistry({ ...emptyRegistry(), providers: [{
+      id: saved.providerId, name: 'Local', templateId: 'custom-openai', enabled: true, authRef,
+      api: { npm: '@ai-sdk/openai-compatible', url: 'http://127.0.0.1/v1' }, addedAt: '2026-11-01T00:00:00Z',
+    }] });
+    savePreferences({ favoriteModels: [saved] });
+    const remove = vi.spyOn(env, 'deleteProviderCredential').mockResolvedValue(true);
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      if (to === getConfigPath()) throw new Error('disk full');
+      fs.renameSync(from, to);
+    });
+    await expect(removeProviderFromRegistry(saved.providerId)).rejects.toThrow('disk full');
+    expect(loadRegistry().providers).toEqual([]);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(authRef);
   });
 
   it('publishes complete independent snapshots when another writer finishes just before rename', () => {
