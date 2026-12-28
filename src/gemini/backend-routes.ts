@@ -5,7 +5,7 @@ import {
   type CloudCodeBackend,
 } from '../cloud-code-backend.js';
 import type { ProxyRoute } from '../proxy.js';
-import type { LocalProviderModel } from '../types.js';
+import type { LocalProvider, LocalProviderModel } from '../types.js';
 
 interface GeminiBackendInput extends BackendPartitionInput {
   originalAliasId: string;
@@ -22,6 +22,32 @@ export interface GeminiBackendRoutesResult {
   routes: ProxyRoute[];
   launchModelId: string;
   backend: CloudCodeBackend | null;
+}
+
+export function geminiModelRoute(provider: LocalProvider, model: LocalProviderModel, apiKey: string): ProxyRoute {
+  return {
+    aliasId: model.id,
+    realModelId: model.upstreamModelId || model.id,
+    displayName: model.customDisplayName || model.name || model.id,
+    upstreamUrl: model.baseUrl || model.apiBaseUrl || '',
+    apiKey,
+    modelFormat: model.modelFormat,
+    contextWindow: model.contextWindow,
+    npm: model.npm,
+    baseURL: model.apiBaseUrl,
+    providerId: provider.id,
+    authType: provider.authType,
+    oauthAccountId: provider.oauthAccountId,
+    providerData: provider.providerData,
+    useResponsesLite: model.useResponsesLite,
+    preferWebSockets: model.preferWebSockets,
+    headers: provider.headers,
+    supportedParameters: model.supportedParameters,
+    reasoning: model.reasoning,
+    interleavedReasoningField: model.interleavedReasoningField,
+    reasoningEffortLevels: model.reasoningEffortLevels,
+    reasoningEffortConflict: model.reasoningEffortConflict,
+  };
 }
 
 function routeToModel(route: ProxyRoute): LocalProviderModel {

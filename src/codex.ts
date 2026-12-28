@@ -29,6 +29,7 @@ import {
 import {
   codexCompatibleProviders,
   resolveCodexRoute,
+  toCodexProxyRoute,
   routableModelsForProvider,
   type CodexRoute,
 } from './codex/routing.js';
@@ -920,25 +921,7 @@ export async function runCodexCommand(
       }], { debug: trace, pool: additivePoolRuntime });
       proxyPort = proxyHandle.port;
     } else if (route.tier === 'proxy') {
-      proxyHandle = await startCodexProxy([{
-        modelId: route.modelId,
-        npm: route.npm,
-        apiKey: route.apiKey,
-        baseURL: route.baseURL,
-        upstreamModelId: route.upstreamModelId,
-        providerId: route.providerId,
-        authType: route.authType,
-        oauthAccountId: route.oauthAccountId,
-        providerData: route.providerData,
-        contextWindow: route.contextWindow,
-        supportedParameters: route.supportedParameters,
-        reasoning: route.reasoning,
-        interleavedReasoningField: route.interleavedReasoningField,
-        reasoningEffortLevels: route.reasoningEffortLevels,
-        reasoningEffortConflict: route.reasoningEffortConflict,
-        headers: route.headers,
-        refreshToken: route.refreshToken,
-      }], { debug: trace, pool: additivePoolRuntime });
+      proxyHandle = await startCodexProxy([toCodexProxyRoute(route)], { debug: trace, pool: additivePoolRuntime });
       proxyPort = proxyHandle.port;
     }
 

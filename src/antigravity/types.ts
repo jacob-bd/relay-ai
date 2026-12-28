@@ -20,6 +20,8 @@ export interface AntigravityRoute {
   /** Registry authentication mode, preserved so OAuth/API routes never share credentials. */
   authType?: 'api' | 'oauth' | 'none';
   oauthAccountId?: string;
+  useResponsesLite?: boolean;
+  preferWebSockets?: boolean;
   providerData?: Record<string, unknown>;
   headers?: Record<string, string>;
   refreshToken?: () => Promise<string | null>;

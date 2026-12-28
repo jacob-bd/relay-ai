@@ -262,6 +262,8 @@ export async function startGeminiProxy(
         providerId: route.providerId ?? route.aliasId,
         authType: route.authType,
         oauthAccountId: route.oauthAccountId,
+        useResponsesLite: route.useResponsesLite,
+        preferWebSockets: route.preferWebSockets,
         providerData: route.providerData,
         headers: route.headers,
         ...(sessionId ? { sessionId } : {}),

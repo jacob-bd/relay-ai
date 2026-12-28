@@ -107,6 +107,8 @@ function codexProxyRouteToCodexRoute(route: CodexProxyRoute, fallbackProviderId:
     upstreamModelId: route.upstreamModelId,
     authType: route.authType,
     oauthAccountId: route.oauthAccountId,
+    useResponsesLite: route.useResponsesLite,
+    preferWebSockets: route.preferWebSockets,
     contextWindow: route.contextWindow,
     supportedParameters: route.supportedParameters,
     reasoning: route.reasoning,

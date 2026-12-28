@@ -3,7 +3,7 @@ import type { CodexProxyRoute } from '../codex-proxy.js';
 import { buildFavoritesList, resolveFavorite } from '../favorites-resolver.js';
 import type { ResolveContext, ResolvedFavorite } from '../favorites-resolver.js';
 import { shouldHideModel, type CompatibilityAgent } from '../model-compatibility.js';
-import { resolveCodexRoute } from './routing.js';
+import { resolveCodexRoute, toCodexProxyRoute } from './routing.js';
 import type { LocalProvider, LocalProviderModel, FavoriteModel, UserPreferences } from '../types.js';
 import { codexCliFavoritesSlug } from './favorites-catalog.js';
 import { pickProviderModel } from '../prompts.js';
@@ -171,26 +171,9 @@ export function buildCodexProxyRoutesFromResolved(
 
       const route = resolveCodexRoute(provider, model, r.apiKey);
       return {
+        ...toCodexProxyRoute(route),
         modelId: codexCliFavoritesSlug(r.providerId, model.id),
-        npm: route.npm,
-        apiKey: route.apiKey,
-        baseURL: route.baseURL,
-        upstreamModelId: route.upstreamModelId,
-        providerId: route.providerId,
-        authType: route.authType,
-        oauthAccountId: route.oauthAccountId,
-        providerData: route.providerData,
         refreshToken: r.refreshToken ?? route.refreshToken,
-        contextWindow: route.contextWindow,
-        // Reasoning metadata decides whether a picked effort can be translated
-        // at all (e.g. OpenRouter's supportedParameters gate). Dropping these
-        // silently turned every effort selection into a no-op on the wire.
-        supportedParameters: route.supportedParameters,
-        reasoning: route.reasoning,
-        interleavedReasoningField: route.interleavedReasoningField,
-        reasoningEffortLevels: route.reasoningEffortLevels,
-        reasoningEffortConflict: route.reasoningEffortConflict,
-        headers: route.headers,
       } as CodexProxyRoute;
     })
     .filter((r): r is CodexProxyRoute => r !== undefined);

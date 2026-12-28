@@ -102,6 +102,8 @@ async function createRouteLanguageModel(route: AntigravityRoute, sessionId?: str
     providerId: route.providerId,
     authType: route.authType,
     oauthAccountId: route.oauthAccountId,
+    useResponsesLite: route.useResponsesLite,
+    preferWebSockets: route.preferWebSockets,
     providerData: route.providerData,
     ...(sessionId ? { sessionId } : {}),
   };

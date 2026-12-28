@@ -358,6 +358,8 @@ export interface CodexProxyRoute {
   providerId?: string;
   authType?: 'api' | 'oauth' | 'none';
   oauthAccountId?: string;
+  useResponsesLite?: boolean;
+  preferWebSockets?: boolean;
   providerData?: Record<string, unknown>;
   supportedParameters?: string[];
   reasoning?: boolean;
@@ -903,6 +905,8 @@ export async function startCodexProxy(
     providerId: route.providerId ?? route.modelId,
     authType: route.authType,
     oauthAccountId: route.oauthAccountId,
+    useResponsesLite: route.useResponsesLite,
+    preferWebSockets: route.preferWebSockets,
     providerData: route.providerData,
     vertex: route.vertex,
     headers: route.headers,

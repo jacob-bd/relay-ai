@@ -16,7 +16,7 @@ import { startGeminiProxy } from './gemini-proxy.js';
 import { getGeminiProxyDebugLogPath, printTraceLog } from './trace-log.js';
 import type { ProxyRoute, ProxyHandle } from './proxy.js';
 import type { CloudCodeBackend } from './cloud-code-backend.js';
-import { rewriteGeminiBackendRoutes } from './gemini/backend-routes.js';
+import { geminiModelRoute, rewriteGeminiBackendRoutes } from './gemini/backend-routes.js';
 import { VERSION } from './constants.js';
 import { providersForTarget } from './target-compatibility.js';
 import { pickerRefresh } from './picker-refresh.js';
@@ -261,27 +261,7 @@ export async function runGeminiCommand(
 
   // Build route mapping for proxy catalog: the picked model, or the whole provider for "All provider models".
   const launchModels = launchModelsForProvider(activeProvider, selectedModel);
-  const providerRoutes: ProxyRoute[] = launchModels.map(m => ({
-    aliasId: m.id,
-    realModelId: m.upstreamModelId || m.id,
-    displayName: m.customDisplayName || m.name || m.id,
-    upstreamUrl: m.baseUrl || m.apiBaseUrl || '',
-    apiKey: launchApiKey,
-    modelFormat: m.modelFormat,
-    contextWindow: m.contextWindow,
-    npm: m.npm,
-    baseURL: m.apiBaseUrl,
-    providerId: activeProvider.id,
-    authType: activeProvider.authType,
-    oauthAccountId: activeProvider.oauthAccountId,
-    providerData: activeProvider.providerData,
-    headers: activeProvider.headers,
-    supportedParameters: m.supportedParameters,
-    reasoning: m.reasoning,
-    interleavedReasoningField: m.interleavedReasoningField,
-    reasoningEffortLevels: m.reasoningEffortLevels,
-    reasoningEffortConflict: m.reasoningEffortConflict,
-  }));
+  const providerRoutes = launchModels.map(model => geminiModelRoute(activeProvider, model, launchApiKey));
 
   // Resolve and append favorites to proxy routes
   const resolvedFavs: ProxyRoute[] = [];
@@ -292,27 +272,7 @@ export async function runGeminiCommand(
     if (provider && model) {
       const apiKey = await resolveLocalProviderApiKey(provider);
       if (apiKey) {
-        resolvedFavs.push({
-          aliasId: model.id,
-          realModelId: model.upstreamModelId || model.id,
-          displayName: model.customDisplayName || model.name || model.id,
-          upstreamUrl: model.baseUrl || model.apiBaseUrl || '',
-          apiKey,
-          modelFormat: model.modelFormat,
-          contextWindow: model.contextWindow,
-          npm: model.npm,
-          baseURL: model.apiBaseUrl,
-          providerId: provider.id,
-          authType: provider.authType,
-          oauthAccountId: provider.oauthAccountId,
-          providerData: provider.providerData,
-          headers: provider.headers,
-          supportedParameters: model.supportedParameters,
-          reasoning: model.reasoning,
-          interleavedReasoningField: model.interleavedReasoningField,
-          reasoningEffortLevels: model.reasoningEffortLevels,
-          reasoningEffortConflict: model.reasoningEffortConflict,
-        });
+        resolvedFavs.push(geminiModelRoute(provider, model, apiKey));
       }
     }
   }
@@ -330,27 +290,7 @@ export async function runGeminiCommand(
   // Ensure starting model is in routing catalog
   const startingRoute = routesMap.get(selectedModel.id);
   if (!startingRoute) {
-    routesMap.set(selectedModel.id, {
-      aliasId: selectedModel.id,
-      realModelId: selectedModel.upstreamModelId || selectedModel.id,
-      displayName: selectedModel.customDisplayName || selectedModel.name || selectedModel.id,
-      upstreamUrl: selectedModel.baseUrl || selectedModel.apiBaseUrl || '',
-      apiKey: launchApiKey,
-      modelFormat: selectedModel.modelFormat,
-      contextWindow: selectedModel.contextWindow,
-      npm: selectedModel.npm,
-      baseURL: selectedModel.apiBaseUrl,
-      providerId: activeProvider.id,
-      authType: activeProvider.authType,
-      oauthAccountId: activeProvider.oauthAccountId,
-      providerData: activeProvider.providerData,
-      headers: activeProvider.headers,
-      supportedParameters: selectedModel.supportedParameters,
-      reasoning: selectedModel.reasoning,
-      interleavedReasoningField: selectedModel.interleavedReasoningField,
-      reasoningEffortLevels: selectedModel.reasoningEffortLevels,
-      reasoningEffortConflict: selectedModel.reasoningEffortConflict,
-    });
+    routesMap.set(selectedModel.id, geminiModelRoute(activeProvider, selectedModel, launchApiKey));
   }
 
   let finalRoutes = [...routesMap.values()];
