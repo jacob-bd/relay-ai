@@ -1,7 +1,11 @@
 import { parseFreePool } from './pool/membership.js';
 import type { UserPreferences, FavoriteModel } from './types.js';
-import { dirname, join } from 'node:path';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import {
+  accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync,
+  readFileSync, readlinkSync, realpathSync, renameSync,
+} from 'node:fs';
+import { writePrivateFileAtomically } from './atomic-file.js';
 import { getAppHome, getConfigPath, getLegacyAppHome, getLegacyConfPath } from './paths.js';
 import { CODEX_SUBAGENT_MODEL_CAP, MAX_MODEL_CATALOG } from './constants.js';
 
@@ -21,8 +25,7 @@ function ensureAppHomeMigrated(): void {
   const legacyConfig = join(getLegacyAppHome(), 'config.json');
   if (!existsSync(legacyConfig)) return;
 
-  mkdirSync(getAppHome(), { recursive: true, mode: 0o700 });
-  copyFileSync(legacyConfig, configPath);
+  writeConfigFile(readFileSync(legacyConfig));
 
   const legacyVertex = join(getLegacyAppHome(), 'vertex-models.json');
   const vertexPath = join(getAppHome(), 'vertex-models.json');
@@ -43,8 +46,7 @@ function ensureConfigMigrated(): void {
   const legacy = readJsonFile(legacyPath);
   if (!legacy) return;
 
-  mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
-  writeFileSync(configPath, `${JSON.stringify(legacy, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  writeConfig(legacy);
 
   try {
     renameSync(legacyPath, `${legacyPath}.migrated`);
@@ -93,9 +95,30 @@ export function migrateAntigravityFavorites(
 }
 
 function writeConfig(config: UserPreferences): void {
-  const configPath = getConfigPath();
-  mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
-  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  writeConfigFile(Buffer.from(`${JSON.stringify(config, null, 2)}\n`));
+}
+
+function writeConfigFile(data: Buffer): void {
+  let path = getConfigPath();
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+
+  // A direct preferences write followed leaf links (even to a missing file)
+  // and respected a read-only file. A plain rename would bypass both.
+  const seen = new Set<string>();
+  let file = lstatSync(path, { throwIfNoEntry: false });
+  while (file?.isSymbolicLink()) {
+    if (seen.has(path)) throw new Error('Circular preferences symlink');
+    seen.add(path);
+    const link = readlinkSync(path);
+    const target = isAbsolute(link) ? link : `${dirname(path)}${sep}${link}`;
+    path = join(realpathSync.native(dirname(target)), basename(target));
+    file = lstatSync(path, { throwIfNoEntry: false });
+  }
+  if (file) {
+    if (!file.isFile()) throw new Error('Preferences must be a regular file');
+    accessSync(path, constants.W_OK);
+  }
+  writePrivateFileAtomically(path, data);
 }
 
 /** The pool is an opt-in cache. A corrupt value must not prevent unrelated preferences loading. */
