@@ -244,8 +244,13 @@ export function indexGatewayModels(models: ServerModelInfo[], opts?: GatewayMode
 function assignIdentity(
   model: ServerModelInfo, owners: Map<string, ServerModelInfo>, collisions: Set<string>, opts?: GatewayModelOptions,
 ): GatewayModelIdentity {
-  const single = usesSingleOneMEntry(model, opts);
-  const bare = single ? stripOneMContextSuffix(model.id) : model.id;
+  let suffix = usesSingleOneMEntry(model, opts) ? '[1m]' : '';
+  // The default server may already advertise a literal suffix. Masked
+  // provider aliases reverse the whole model name, so keep their spelling.
+  if (!suffix && hasOneMContextSuffix(model.id) && (!opts?.maskGatewayIds || gatewayAliasId(model) === model.id)) {
+    suffix = model.id.slice(-4);
+  }
+  const bare = suffix ? stripOneMContextSuffix(model.id) : model.id;
   const provider = gatewayProviderId(model);
   const taken = (id: string) => isOtherRoute(owners.get(id), model);
 
@@ -255,14 +260,14 @@ function assignIdentity(
     const slug = attempt < 2 ? provider : provider + '-scope-' + attempt;
     const raw = aliasModelId(bare, slug, attempt > 0);
     const exposed = opts?.maskGatewayIds ? maskGatewayModelId(raw) : raw;
-    const publicId = single ? exposed + '[1m]' : exposed;
-    const aliases = single ? [raw, raw + '[1m]', exposed, publicId] : [raw, exposed];
+    const publicId = exposed + suffix;
+    const aliases = suffix ? [raw, raw + suffix, exposed, publicId] : [raw, exposed];
     if (aliases.some(taken)) continue;
 
     const ids = new Set([model.id, openAiExposedId(model, collisions, owners), publicId]);
-    if (single) {
+    if (suffix) {
       ids.add(bare);
-      if (owners.get(bare + '[1m]') === model) ids.add(bare + '[1m]');
+      if (owners.get(bare + suffix) === model) ids.add(bare + suffix);
     }
     for (const id of aliases) ids.add(id);
     const compatibilityIds = [...ids].filter(id => !taken(id));

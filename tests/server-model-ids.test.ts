@@ -133,6 +133,20 @@ describe('formatOpenAIModels with collisions', () => {
 });
 
 describe('catalog lookup with collisions', () => {
+  it.each([true, false])('resolves a literal 1M discovery id when a client strips its suffix (masked %s)', maskGatewayIds => {
+    const tagged = { ...collidingModels[0]!, id: 'claude-test[1m]', providerId: 'anthropic', contextWindow: 1_000_000 };
+    const plain = { ...collidingModels[1]!, id: 'claude-test', providerId: 'other' };
+    for (const models of [[plain, tagged], [tagged, plain], [tagged]]) {
+      const options = { maskGatewayIds };
+      const catalog = createGatewayModelCatalog(models, options);
+      const listed = formatGatewayAnthropicModels(models, options).data[models.indexOf(tagged)]!.id;
+      expect(listed).toMatch(/\[1m\]$/);
+      expect(catalog.get(listed)).toBe(tagged);
+      expect(catalog.get(listed.slice(0, -4))).toBe(tagged);
+      if (models.includes(plain)) expect(catalog.get(plain.id)).toBe(plain);
+    }
+  });
+
   describe.each([true, false])('1M aliases (masked %s)', maskGatewayIds => {
     const options = { maskGatewayIds, longContextDisplay: 'single-1m' as const };
     const one = { ...collidingModels[0]!, contextWindow: 1_000_000 };
