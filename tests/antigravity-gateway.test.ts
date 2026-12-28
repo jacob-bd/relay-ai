@@ -1533,6 +1533,18 @@ describe('cloud-code-gateway', () => {
     expect(data.response.candidates[0].finishReason).toBe('STOP');
   });
 
+  it.each(['  ', '<thi'])('keeps an inline thought private across a native reasoning boundary (%s)', async prefix => {
+    const suffix = prefix.trim() ? 'nk>extra</think>answer' : '<think>extra</think>answer';
+    vi.mocked(generateText).mockResolvedValueOnce({
+      content: [{ type: 'text', text: prefix }, { type: 'reasoning', text: 'why' }, { type: 'text', text: suffix }],
+      text: prefix + suffix, reasoning: [{ type: 'reasoning', text: 'why' }], toolCalls: [], finishReason: 'stop',
+    } as never);
+    const res = await postJson(await start(), '/v1internal:generateContent', requestBody);
+    const parts = (await res.json()).response.candidates[0].content.parts;
+    expect(parts.filter((p: any) => !p.thought)).toEqual([{ text: 'answer' }]);
+    expect(parts.filter((p: any) => p.thought).map((p: any) => p.text).join('')).toBe('whyextra');
+  });
+
   it('filters leading inline thoughts even when native reasoning came first', async () => {
     const text = '<think>extra</think>answer';
     vi.mocked(generateText).mockResolvedValueOnce({

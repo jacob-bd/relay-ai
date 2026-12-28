@@ -819,6 +819,13 @@ function newItemId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
+function emptyMessage(hadTool: boolean) {
+  // Preserve the legacy summary fallback for genuinely empty turns. A
+  // provider-run tool with no client-facing answer is not a compaction error.
+  const text = hadTool ? '' : '(conversation context was too large to summarize)';
+  return { id: newItemId('msg'), type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text }] };
+}
+
 function functionCallItemId(upstreamId: string): string {
   return upstreamId.startsWith('fc_') ? upstreamId : newItemId('fc');
 }
@@ -1584,7 +1591,7 @@ export async function writeResponsesStream(
   }
 
   if (outputItems.length === 0 && !incompleteReason) {
-    outputItems.push({ id: newItemId('msg'), type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: '(conversation context was too large to summarize)' }] });
+    outputItems.push(emptyMessage(hosted.size > 0));
   }
 
   onDone?.({
@@ -1755,7 +1762,7 @@ export async function generateResponsesResponse(
   for (const tc of calls) encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc as FullStreamPart), false);
 
   if (output.length === 0 && !incompleteReason) {
-    output.push({ id: newItemId('msg'), type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: '(conversation context was too large to summarize)' }] });
+    output.push(emptyMessage(!!r.toolCalls?.length));
   }
 
   const inputTokens = r.usage?.inputTokens ?? 0;

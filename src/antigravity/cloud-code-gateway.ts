@@ -1224,10 +1224,10 @@ async function handleUnaryRequest(
   const append = appendCloudText(tools);
   for (const part of generatedParts(result)) {
     if (part.type === 'text') append(part.text);
+    else if (part.type === 'reasoning') tools.text(part.text, true);
     else {
       append('', true);
-      if (part.type === 'reasoning') tools.text(part.text, true);
-      else tools.complete(part);
+      tools.complete(part);
     }
   }
   append('', true);

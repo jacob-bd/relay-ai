@@ -119,6 +119,21 @@ describe.each([false, true])('collected SDK content (forced stream %s)', forced 
   });
 });
 
+it.each(['direct', 'collected', 'stream'])('avoids invented compaction text when only a hosted tool ran (%s)', async mode => {
+  const chunks: LanguageModelV4StreamPart[] = [
+    { type: 'stream-start', warnings: [] }, hosted, { type: 'finish', finishReason, usage },
+  ];
+  const model = new MockLanguageModelV4({
+    doGenerate: { content: [hosted], finishReason, usage, warnings: [] },
+    doStream: { stream: simulateReadableStream({ chunks, initialDelayInMs: null, chunkDelayInMs: null }) },
+  });
+  let wire = '';
+  if (mode === 'stream') await streamResponsesResponse(model, params, 'm', chunk => { wire += chunk; });
+  else wire = JSON.stringify(await generateResponsesResponse(mode === 'collected' ? markStreamOnlyModel(model) : model, params, 'm'));
+  expect(wire).toContain('"status":"completed"');
+  expect(wire).not.toMatch(/hosted|internal|function_call|too large to summarize/);
+});
+
 describe('provider ownership marked only on the input start', () => {
   function markedStart() {
     const chunks: LanguageModelV4StreamPart[] = [
