@@ -44,14 +44,24 @@ function applyContextWindowOverrides(provider: RegistryProvider, models: CachedM
   });
 }
 
-/** The user's own free declaration; set here so every reader of provider models sees it. */
+// These SDKs select their own generation endpoint in provider-factory. A
+// loopback catalog URL alone does not make a request to them local.
+const SDK_OWNED_ENDPOINTS = new Set(['@ai-sdk/openai', '@ai-sdk/xai', '@ai-sdk/google', VERTEX_ANTHROPIC_NPM]);
+
+/** Re-derive both overrides from the registry, never the discovery cache. */
 function applyFreeMarks(provider: RegistryProvider, models: CachedModel[]): CachedModel[] {
   const ids = new Set(provider.freeModelIds ?? []);
+  const ollama = provider.templateId === 'ollama' || providerKind(provider.id) === 'ollama';
+  const localProvider = isLocalEndpointUrl(provider.api.url);
   return models.map(model => {
-    const local = isLocalEndpointUrl(model.apiUrl ?? provider.api.url)
-      && !(providerKind(provider.id) === 'ollama' && isOllamaCloudModelId(model.id));
-    if (!local && !ids.has(model.id)) return model;
-    return { ...model, ...(ids.has(model.id) ? { userMarkedFree: true } : {}), ...(local ? { localEndpoint: true } : {}) };
+    const local = (model.apiUrl == null ? localProvider : isLocalEndpointUrl(model.apiUrl))
+      && model.modelFormat !== 'cloud-code'
+      && !SDK_OWNED_ENDPOINTS.has(model.npm ?? provider.api.npm ?? '')
+      && !(ollama && (isOllamaCloudModelId(model.id) || isOllamaCloudModelId(model.upstreamModelId ?? '')));
+    const marked = ids.has(model.id);
+    if (!local && !marked && !model.localEndpoint && !model.userMarkedFree) return model;
+    const { localEndpoint, userMarkedFree, ...cached } = model;
+    return { ...cached, ...(marked ? { userMarkedFree: true } : {}), ...(local ? { localEndpoint: true } : {}) };
   });
 }
 

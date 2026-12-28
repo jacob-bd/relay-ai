@@ -64,6 +64,20 @@ describe('Oversized probe eligibility', () => {
     expect(streamText).not.toHaveBeenCalled();
   });
 
+  it.each(['ollama-2', 'google', 'openai', 'xai'])('sends no paid %s probe through a loopback catalog', async id => {
+    const registry = loadRegistry();
+    const provider = registry.providers[0]!;
+    provider.id = id;
+    provider.templateId = id.replace(/-2$/, '');
+    provider.api.url = 'http://127.0.0.1/v1';
+    if (id === 'ollama-2') provider.modelsCache!.models[0]!.upstreamModelId = 'qwen3:cloud';
+    else provider.api.npm = '@ai-sdk/' + id;
+    saveRegistry(registry);
+    expect.soft(await runPoolCommand(['context', id, 'qwen3-14b'])).toBe(1);
+    expect.soft(createRelayModel).not.toHaveBeenCalled();
+    expect(streamText).not.toHaveBeenCalled();
+  });
+
   it('still permits manual CLI context changes without a request', async () => {
     expect(await runPoolCommand(['context', 'groq', 'qwen3-14b', '50000'])).toBe(0);
     expect(await runPoolCommand(['context', 'groq', 'qwen3-14b', 'reset'])).toBe(0);
