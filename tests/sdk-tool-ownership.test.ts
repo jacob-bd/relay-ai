@@ -118,3 +118,30 @@ describe.each([false, true])('collected SDK content (forced stream %s)', forced 
     ]);
   });
 });
+
+describe('provider ownership marked only on the input start', () => {
+  function markedStart() {
+    const chunks: LanguageModelV4StreamPart[] = [
+      { type: 'stream-start', warnings: [] },
+      { type: 'tool-input-start', id: 'h', toolName: client.toolName, providerExecuted: true },
+      { type: 'tool-input-delta', id: 'h', delta: hosted.input },
+      { type: 'tool-input-end', id: 'h' },
+      { ...client, toolCallId: 'h', input: hosted.input },
+      { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'answer' }, { type: 'text-end', id: 't' },
+      { type: 'finish', finishReason, usage },
+    ];
+    return markStreamOnlyModel(new MockLanguageModelV4({
+      doStream: { stream: simulateReadableStream({ chunks, initialDelayInMs: null, chunkDelayInMs: null }) },
+    }));
+  }
+
+  it.each([
+    ['Claude', generateAnthropicResponse],
+    ['Codex', generateResponsesResponse],
+    ['Chat', generateOpenAiResponse],
+  ] as const)('keeps a marked start in a stream-only %s result', async (_, generate) => {
+    const reply = JSON.stringify(await generate(markedStart(), params, 'm'));
+    expect(reply).toContain('answer');
+    expect(reply).not.toMatch(/client_read|internal|tool_use|tool_calls|function_call/);
+  });
+});

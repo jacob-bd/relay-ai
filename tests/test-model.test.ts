@@ -37,6 +37,15 @@ describe('context probe early stop', () => {
  });
 });
 describe('model reachability test', () => {
+ it('does not count a hosted input start as client tool support', async () => {
+  mocks.stream.mockImplementation(() => parts(
+   { type: 'tool-input-start', id: 'c', toolName: 'relay_pool_probe', providerExecuted: true },
+   { type: 'tool-call', toolCallId: 'c', toolName: 'relay_pool_probe', input: { value: 'ok' } },
+   { type: 'finish', finishReason: 'tool-calls' },
+  ));
+  expect.soft((await testModel('groq-2', 'test')).ok).toBe(false);
+  expect((await probePoolModel({} as never, new AbortController().signal)).tools).toBe('failed');
+ });
  it.each([
   { type: 'abort' },
   { type: 'error', error: new DOMException('tool_choice was canceled', 'AbortError') },

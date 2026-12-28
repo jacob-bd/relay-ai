@@ -397,10 +397,16 @@ async function* runPool(
     },
   });
   let served = false;
+  const hosted = new Set<string>();
   try {
     for await (const event of events) {
       if (event.type === 'finish') served = true;
-      yield rawPart(event);
+      const part = rawPart(event);
+      if (part.type === 'tool-input-start' && part.providerExecuted) hosted.add(part.id);
+      // Core callers can supply executable SDK tools. Preserve the provider's
+      // ownership before the host SDK sees either the stream or the collected call.
+      yield part.type === 'tool-call' && hosted.has(part.toolCallId)
+        ? { ...part, providerExecuted: true } : part;
     }
   } catch (error) {
     if (!signal.aborted) {

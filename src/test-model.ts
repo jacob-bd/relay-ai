@@ -213,6 +213,7 @@ export async function testModel(
     for await (const part of stream) {
       if (part.type === 'error') throw part.error;
       if (part.type === 'abort') throw new DOMException('Provider canceled the test', 'AbortError');
+      if (part.type === 'tool-input-start' && part.providerExecuted) toolsPassed = false;
       if (part.type === 'text-delta') text += part.text;
       if (part.type === 'tool-call') toolsPassed = toolsPassed !== false && isValidProbeCall(part);
       if (part.type === 'finish') {

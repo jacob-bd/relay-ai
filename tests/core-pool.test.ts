@@ -353,6 +353,28 @@ describe('Relay Free Pool in Core: collected replies', () => {
     ]);
   });
 
+  it.each(['stream', 'collected'])('keeps hosted ownership when only the input start marks it (%s)', async mode => {
+    const call = { type: 'tool-call', toolCallId: 'h', toolName: 'lookup', input: '{}' } as const;
+    const input: LanguageModelV4StreamPart[] = [
+      { type: 'tool-input-start', id: 'h', toolName: call.toolName, providerExecuted: true },
+      { type: 'tool-input-delta', id: 'h', delta: '{}' }, { type: 'tool-input-end', id: 'h' }, call,
+      { ...call, toolCallId: 'client' },
+    ];
+    let parts;
+    if (mode === 'stream') {
+      setup([(await upstream('unused')).url]);
+      const model = await createRelayModel(RELAY_POOL_ROUTE_ID) as LanguageModelV4;
+      const stream = simulateReadableStream({ chunks: [start, ...input, finish], initialDelayInMs: null, chunkDelayInMs: null });
+      vi.mocked(createLanguageModel).mockResolvedValueOnce(new MockLanguageModelV4({ doStream: { stream } }));
+      const reader = (await model.doStream({ prompt: [] })).stream.getReader();
+      parts = [];
+      for (let item = await reader.read(); !item.done; item = await reader.read()) parts.push(item.value);
+    } else parts = (await collect(input)).result.content;
+    expect(parts.filter(p => p.type === 'tool-call')).toEqual([
+      { ...call, providerExecuted: true }, { ...call, toolCallId: 'client' },
+    ]);
+  });
+
   it('retains hosted tool results, approval requests, custom content and reasoning files in order', async () => {
     const call = { type: 'tool-call', toolCallId: 'c', toolName: 'lookup', input: '{}', providerExecuted: true } as const;
     const output = { type: 'tool-result', toolCallId: 'c', toolName: 'lookup', result: 'answer' } as const;

@@ -116,9 +116,13 @@ export async function generateTextStreamingIfRequired(args: GenerateTextArgs, fo
   const attempt = new AbortController();
   const abortSignal = args.abortSignal ? AbortSignal.any([args.abortSignal, attempt.signal]) : attempt.signal;
   let firstStreamError: { error: unknown } | undefined;
+  const hosted = new Set<string>();
   const result = streamText({
     ...(args as Parameters<typeof streamText>[0]),
     abortSignal,
+    onChunk: ({ chunk }) => {
+      if (chunk.type === 'tool-input-start' && chunk.providerExecuted) hosted.add(chunk.id);
+    },
     onError: event => {
       firstStreamError ??= event;
       attempt.abort();
@@ -156,5 +160,16 @@ export async function generateTextStreamingIfRequired(args: GenerateTextArgs, fo
   if (firstStreamError) throw firstStreamError.error;
   const failure = streamFinishError(collected.finishReason, collected.finishReason === 'other' ? await result.rawFinishReason : undefined);
   if (failure) throw new Error(failure);
+  // The SDK records only completed calls in step content. It does not
+  // propagate ownership from the input start. Leave SDK objects untouched.
+  if (hosted.size) {
+    const mark = (tc: GeneratedText['toolCalls'][number]) =>
+      hosted.has(tc.toolCallId) ? { ...tc, providerExecuted: true } : tc;
+    return {
+      ...collected,
+      toolCalls: collected.toolCalls.map(mark),
+      content: collected.content?.map(part => part.type === 'tool-call' ? mark(part) : part),
+    };
+  }
   return collected;
 }
