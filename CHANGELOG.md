@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Removed
+
+- **Google Gemini CLI support.** `relay-ai gemini`, its app card in Relay UI and its guide are gone, as announced earlier. Use Antigravity CLI (`relay-ai agy`) instead. Gemini models still work in every other tool, and your providers and favorites are unchanged.
+
 ### Added
 
 - **Windows and Linux support for keeping Send available on Relay models.** Launch ChatGPT Desktop in Native + Relay mode to keep using Relay models when your ChatGPT plan runs out. This also works with Microsoft Store installations. Native models still follow your plan limits. Keep the Relay terminal open for the session.

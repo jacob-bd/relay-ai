@@ -4,7 +4,6 @@ import { createServer, type ServerResponse } from 'node:http';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { startProxyCatalog } from '../src/proxy.js';
 import { startCodexProxy } from '../src/codex-proxy.js';
-import { startGeminiProxy } from '../src/gemini-proxy.js';
 import { startCloudCodeGateway } from '../src/antigravity/cloud-code-gateway.js';
 import { startServer } from '../src/server/router.js';
 import { createModelCatalog } from '../src/server/models.js';
@@ -38,22 +37,20 @@ async function startTargets(handles: Handle[], targets: Map<string, Target>) {
   const info = { ...route, id: model, name: model, apiBaseUrl: baseURL, sourceBackend: 'local', brand: 'test', isFree: false };
   const codex = await startCodexProxy([route]);
   const claude = await startProxyCatalog([alias], model);
-  const gemini = await startGeminiProxy([alias]);
   const agy = await startCloudCodeGateway([{ ...route, catalogId: model, providerName: 'Local' }]);
   const server = await startServer({
     host, port: 0, serverPassword: null, apiKey: route.apiKey,
     catalog: createModelCatalog([info, { ...info, id: 'raw', completionsUrl }]),
     backends: { go: { baseUrl: baseURL }, zen: { baseUrl: baseURL } },
   });
-  handles.push(codex, claude, gemini, agy, server);
+  handles.push(codex, claude, agy, server);
   targets.set('Codex', { url: origin(codex) + '/v1/responses', headers: { authorization: 'Bearer proxy-local' }, body: { model, input: messages } });
   targets.set('Claude', { url: origin(claude) + '/v1/messages', headers: { 'x-api-key': claude.token }, body: { model, messages, max_tokens: 100 } });
-  targets.set('Gemini', { url: origin(gemini) + '/v1beta/models/' + model + ':', headers: { 'x-goog-api-key': gemini.token }, body: { contents } });
   targets.set('Antigravity', { url: origin(agy) + '/v1internal:', body: { model, request: { contents } } });
   targets.set('Messages API', { url: server.url + '/anthropic/v1/messages', body: { model, messages, max_tokens: 100 } });
   targets.set('Chat API', { url: server.url + '/openai/v1/chat/completions', body: { model, messages } });
   targets.set('Raw API', { url: server.url + '/openai/v1/chat/completions', body: { model: 'raw', messages } });
-  return { Codex: codex, Claude: claude, Gemini: gemini, Antigravity: agy, 'Chat API': server };
+  return { Codex: codex, Claude: claude, Antigravity: agy, 'Chat API': server };
 }
 
 afterAll(async () => {
@@ -79,7 +76,7 @@ async function readFirstMarker(res: ServerResponse, client: Promise<Response>) {
   reader.releaseLock();
 }
 
-it.each(['Codex', 'Claude', 'Gemini', 'Antigravity', 'Chat API'] as const)(
+it.each(['Codex', 'Claude', 'Antigravity', 'Chat API'] as const)(
   '%s shutdown closes active requests even if the client stays connected', async name => {
     const owned: typeof handles = [];
     const local: typeof targets = new Map();
@@ -224,7 +221,7 @@ it('allows simultaneous API stop requests', async () => {
   }
 });
 
-for (const name of ['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 'Chat API', 'Raw API']) {
+for (const name of ['Codex', 'Claude', 'Antigravity', 'Messages API', 'Chat API', 'Raw API']) {
   it.each([false, true])(name + ' cancels an abandoned generation (stream=%s)', async stream => {
     const { url, body, headers } = targets.get(name)!;
     const abort = new AbortController();
@@ -253,7 +250,7 @@ for (const name of ['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 
 
 // A provider can send a terminal SDK error and then leave its HTTP body open.
 // A normally completed downstream response must release that connection too.
-it.each(['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 'Chat API', 'Codex WS'])(
+it.each(['Codex', 'Claude', 'Antigravity', 'Messages API', 'Chat API', 'Codex WS'])(
   '%s stops the upstream after a terminal error without EOF', async name => {
     const { url, headers, body } = targets.get(name === 'Codex WS' ? 'Codex' : name)!;
     const client = name === 'Codex WS' ? new WebSocket(url.replace('http:', 'ws:'), { headers }) : undefined;

@@ -217,7 +217,7 @@ describe('native-launcher', () => {
 
 describe('free pool launch commands', () => {
   it('uses --pool for every supported tool', () => {
-    for (const app of ['claude', 'claude-app', 'codex', 'codex-app', 'gemini', 'antigravity', 'antigravity-ide', 'agy']) {
+    for (const app of ['claude', 'claude-app', 'codex', 'codex-app', 'antigravity', 'antigravity-ide', 'agy']) {
       assertLaunchCommandContains(getRelayLaunchCommand(app, { pool: true }), `relay-ai ${app} --pool`);
       // The picker sends the virtual model as a provider/model selection; it must map to the same --pool launch.
       assertLaunchCommandContains(

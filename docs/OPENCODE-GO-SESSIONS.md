@@ -28,7 +28,7 @@ inbound headers to an upstream provider, and it does not replace a valid
 explicit OpenCode header with a generated value.
 
 When none of the sources above resolves an id, per-request surfaces (the Claude
-Code proxy, `relay-ai server`, transparent proxy, Codex, Gemini, and Antigravity)
+Code proxy, `relay-ai server`, transparent proxy, Codex, and Antigravity)
 fabricate a fresh unique id for that single request. Console Go rejects any
 request without `x-opencode-session` — including a client's pre-conversation
 availability probe (e.g. Claude Desktop's model check) — so without this the
@@ -48,7 +48,6 @@ case variants.
 | `relay-ai claude` and Claude Desktop | Native Claude header or request metadata | Anthropic passthrough and SDK adapter |
 | `relay-ai server` | Native session/thread header or request metadata | Anthropic, OpenAI chat, and SDK adapter endpoints |
 | `relay-ai codex` and Codex app | Native Codex session/thread metadata or headers | Responses HTTP/SDK adapter (the native ChatGPT WebSocket passthrough does not route OpenCode Go) |
-| `relay-ai gemini` | `x-opencode-session` or a supported native session field | Gemini-to-SDK adapter |
 | `relay-ai agy` / Antigravity IDE | Explicit header or the stable `agent/<conversation>/<turn>` request prefix | Cloud Code-to-SDK adapter |
 | Embedded Core | `createRelayModel(..., { sessionId })` | Every AI SDK call made with the returned model |
 | Transparent HTTP proxy | `x-opencode-session` and Claude's native session header | Adapter forwarding path |

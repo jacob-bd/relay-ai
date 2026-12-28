@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -11,10 +11,7 @@ import {
 import { claudeAppHelpText } from '../src/claude-app.js';
 import { codexHelpText } from '../src/codex.js';
 import { codexAppHelpText, runCodexAppCommand } from '../src/codex-app.js';
-import { geminiHelpText, runGeminiCommand } from '../src/gemini.js';
 import { poolEndpointRevision } from '../src/pool/capabilities.js';
-import * as geminiLaunch from '../src/gemini/launch.js';
-import * as geminiProxy from '../src/gemini-proxy.js';
 
 describe('--pool across all supported tools', () => {
   let home: string;
@@ -44,7 +41,6 @@ describe('--pool across all supported tools', () => {
       claudeAppHelpText(),
       codexHelpText(),
       codexAppHelpText(),
-      geminiHelpText(),
       antigravityCliHelpText(),
       antigravityAppHelpText(),
       antigravityIdeHelpText(),
@@ -120,56 +116,5 @@ describe('--pool across all supported tools', () => {
     const code = await runCodexAppCommand(['--config'], { pool: true });
     expect(code).toBe(0);
     expect(log.mock.calls.flat().join('\n')).toContain('Relay Free Pool');
-  });
-
-  it('supports gemini --pool and rejects unconfigured/unverified pools', async () => {
-    vi.spyOn(geminiLaunch, 'findGeminiBinary').mockReturnValue('/usr/local/bin/gemini');
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-
-    // No pool members
-    expect(await runGeminiCommand([], false, { pool: true })).toBe(1);
-    expect(error.mock.calls.flat().join('\n')).toContain('No free pool members');
-
-    // Configured + verified member -> starts proxy with relay-free-pool route and launches gemini
-    writePoolFixture(home);
-
-    const close = vi.fn();
-    const startProxySpy = vi.spyOn(geminiProxy, 'startGeminiProxy').mockResolvedValue({
-      port: 43210,
-      token: 'tok',
-      close,
-    });
-    const launchSpy = vi.spyOn(geminiLaunch, 'launchGemini').mockResolvedValue(0);
-
-    expect(await runGeminiCommand(['-p', 'hi'], false, { pool: true })).toBe(0);
-    expect(startProxySpy).toHaveBeenCalledTimes(1);
-    const routes = startProxySpy.mock.calls[0]![0];
-    expect(routes).toHaveLength(1);
-    expect(routes[0]).toMatchObject({
-      aliasId: 'relay-free-pool',
-      providerId: 'relay-free-pool',
-      displayName: 'Relay Free Pool',
-    });
-    expect(launchSpy).toHaveBeenCalledWith(
-      '/usr/local/bin/gemini',
-      'relay-free-pool',
-      expect.objectContaining({ GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:43210' }),
-      ['-p', 'hi'],
-    );
-    expect(close).toHaveBeenCalledTimes(1);
-  });
-
-  it('uses the current window for a forced Gemini pool with an older verification on disk', async () => {
-    writePoolFixture(home);
-    const file = join(home, 'config.json');
-    const prefs = JSON.parse(readFileSync(file, 'utf8'));
-    const receipts = prefs.freePool.receipts;
-    receipts.unshift({ ...receipts[0], endpointRevision: 'a'.repeat(64), contextWindow: 1_048_576 });
-    writeFileSync(file, JSON.stringify(prefs));
-    vi.spyOn(geminiLaunch, 'findGeminiBinary').mockReturnValue('/mock/gemini');
-    vi.spyOn(geminiLaunch, 'launchGemini').mockResolvedValue(0);
-    const start = vi.spyOn(geminiProxy, 'startGeminiProxy').mockResolvedValue({ port: 43210, token: 'tok', close: vi.fn() });
-    expect(await runGeminiCommand(['-p', 'hi'], false, { pool: true })).toBe(0);
-    expect(start.mock.calls[0][0][0].contextWindow).toBe(115200);
   });
 });

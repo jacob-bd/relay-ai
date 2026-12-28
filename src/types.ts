@@ -4,7 +4,7 @@ import type { FreeStatus } from './free-models.js';
 
 export type ModelFormat = 'anthropic' | 'openai' | 'unsupported';
 
-export type StarterCommand = 'root' | 'claude' | 'claude-app' | 'codex' | 'codex-app' | 'server' | 'models' | 'pool' | 'providers' | 'gemini' | 'agy' | 'antigravity' | 'antigravity-ide' | 'ui';
+export type StarterCommand = 'root' | 'claude' | 'claude-app' | 'codex' | 'codex-app' | 'server' | 'models' | 'pool' | 'providers' | 'agy' | 'antigravity' | 'antigravity-ide' | 'ui';
 
 export interface BackendConfig {
   id: 'zen' | 'go';
@@ -145,8 +145,6 @@ export interface UserPreferences {
   lastProvider?: string;
   lastCodexProvider?: string;
   lastCodexModel?: string;
-  lastGeminiProvider?: string;
-  lastGeminiModel?: string;
   /** Last Antigravity provider/model launched, used to preselect pickers. */
   lastAntigravityProvider?: string;
   lastAntigravityModel?: string;

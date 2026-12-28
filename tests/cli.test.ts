@@ -165,7 +165,6 @@ describe('parseArgs', () => {
       ['codex-app', 'codex-app'],
       ['chatgpt', 'codex-app'],
       ['claude-app', 'claude-app'],
-      ['gemini', 'gemini'],
       ['agy', 'agy'],
       ['antigravity', 'antigravity'],
       ['antigravity-ide', 'antigravity-ide'],
@@ -579,6 +578,8 @@ describe('main routing', () => {
 
     await expect(main(['not-a-command'])).resolves.toBe(1);
     expect(error.mock.calls.flat().join('\n')).toContain('Unknown command: not-a-command');
+    await expect(main(['gemini', '-p', 'hi'])).resolves.toBe(1);
+    expect(error.mock.calls.flat().join('\n')).toContain('Gemini CLI support was removed');
     expect(log.mock.calls.flat().join('\n')).toContain('relay-ai claude');
   });
 

@@ -134,7 +134,7 @@ describe('A2Agent provider', () => {
       expect.soft(JSON.parse(log.mock.calls[0]![0]).members[0].status).toBe('Ready');
     } finally { log.mockRestore(); }
     expect.soft((await uiCall('GET', '/api/pool')).members[0].status).toBe('Ready');
-    for (const app of ['codex', 'codex-app', 'claude', 'claude-app', 'gemini', 'agy']) {
+    for (const app of ['codex', 'codex-app', 'claude', 'claude-app', 'agy']) {
       const reply = await uiCall('GET', '/api/models?appId=' + app);
       expect.soft(reply.providers[0].id, app).toBe('relay-free-pool');
     }

@@ -43,7 +43,6 @@ interface SupportedAppDefinition {
 const SUPPORTED_APPS: SupportedAppDefinition[] = [
   { id: 'claude', name: 'Claude Code CLI', type: 'cli', detectId: 'claude', relayCommand: 'claude' },
   { id: 'codex', name: 'Codex CLI', type: 'cli', detectId: 'codex', relayCommand: 'codex' },
-  { id: 'gemini', name: 'Gemini CLI', type: 'cli', detectId: 'gemini', relayCommand: 'gemini' },
   { id: 'agy', name: 'Antigravity CLI', type: 'cli', detectId: 'agy', relayCommand: 'agy' },
   {
     id: 'antigravity',
@@ -105,18 +104,6 @@ export function fallbackPathsForApp(id: string, platform: NodeJS.Platform = proc
             join(homedir(), '.npm', 'bin', 'codex'),
             '/usr/local/bin/codex',
             '/opt/homebrew/bin/codex',
-          ];
-    case 'gemini':
-      return windows
-        ? [
-            join(appData, 'npm', 'gemini.cmd'),
-            join(appData, 'npm', 'gemini'),
-          ]
-        : [
-            join(homedir(), '.local', 'bin', 'gemini'),
-            join(homedir(), '.npm', 'bin', 'gemini'),
-            '/usr/local/bin/gemini',
-            '/opt/homebrew/bin/gemini',
           ];
     case 'agy':
       return windows
@@ -327,7 +314,7 @@ function relayCliPath(): string {
 
 /** Every supported tool launch command accepts `--pool`. */
 export const POOL_LAUNCH_APPS: ReadonlySet<string> = new Set([
-  'claude', 'claude-app', 'codex', 'codex-app', 'gemini', 'antigravity', 'antigravity-ide', 'agy',
+  'claude', 'claude-app', 'codex', 'codex-app', 'antigravity', 'antigravity-ide', 'agy',
 ]);
 
 export function getRelayLaunchCommand(appId: string, options: RelayLaunchOptions = {}): string {

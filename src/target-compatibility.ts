@@ -9,7 +9,6 @@ export type RelayLaunchTarget =
   | 'claude-app'
   | 'codex'
   | 'codex-app'
-  | 'gemini'
   | 'server'
   | 'antigravity';
 

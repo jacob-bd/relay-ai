@@ -1660,7 +1660,7 @@ function handleGetApps(res: ServerResponse): void {
 /** Maps a `relay-ai ui` app card id to the launch target `target-compatibility.ts` understands. */
 /** Launch targets that can start on the Relay Free Pool, and the pool target each one is served from. */
 const POOL_TARGET_FOR_LAUNCH: Partial<Record<RelayLaunchTarget, 'claude' | 'codex' | 'antigravity' | 'core'>> = {
-  claude: 'claude', 'claude-app': 'claude', codex: 'codex', 'codex-app': 'codex', gemini: 'core', antigravity: 'antigravity',
+  claude: 'claude', 'claude-app': 'claude', codex: 'codex', 'codex-app': 'codex', antigravity: 'antigravity',
 };
 
 const APP_ID_TO_LAUNCH_TARGET: Record<string, RelayLaunchTarget> = {
@@ -1668,7 +1668,6 @@ const APP_ID_TO_LAUNCH_TARGET: Record<string, RelayLaunchTarget> = {
   'claude-app': 'claude-app',
   codex: 'codex',
   'codex-app': 'codex-app',
-  gemini: 'gemini',
   agy: 'antigravity',
   antigravity: 'antigravity',
   'antigravity-ide': 'antigravity',

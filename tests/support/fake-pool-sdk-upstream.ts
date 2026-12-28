@@ -3,7 +3,6 @@ import { createServer, type ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
 import { streamText } from 'ai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { translateGeminiRequest } from '../../src/gemini-proxy.js';
 import { translateResponsesRequest } from '../../src/codex-responses-adapter.js';
 import { translateRequest } from '../../src/sdk-adapter.js';
 import type { PoolEvent, PoolRoute } from '../../src/pool/attempt.js';
@@ -56,12 +55,11 @@ export async function startFakePoolSdkUpstream() {
   const baseURL = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
     requests,
-    routes(body: Record<string, any>, modes: UpstreamMode[], protocol: 'anthropic' | 'responses' | 'gemini' = 'anthropic'): PoolRoute[] {
+    routes(body: Record<string, any>, modes: UpstreamMode[], protocol: 'anthropic' | 'responses' = 'anthropic'): PoolRoute[] {
       return modes.map(mode => ({ id: mode + '/fixture-account/revision-1', async open(abortSignal) {
         const model = createOpenAICompatible({ name: 'fixture', apiKey: 'fake-upstream-key', baseURL: baseURL + '/' + mode + '/v1' }).chatModel('fixture-model');
         const translated = protocol === 'anthropic'
           ? translateRequest(structuredClone(body) as Parameters<typeof translateRequest>[0], '@ai-sdk/openai-compatible')
-          : protocol === 'gemini' ? translateGeminiRequest(structuredClone(body))
           : translateResponsesRequest(structuredClone(body) as Parameters<typeof translateResponsesRequest>[0], '@ai-sdk/openai-compatible');
         const { toolContext: _context, ...params } = translated as typeof translated & { toolContext?: unknown };
         const result = streamText({ model, ...params, maxRetries: 0, abortSignal, onError: () => {} } as Parameters<typeof streamText>[0]);

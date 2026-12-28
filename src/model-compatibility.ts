@@ -8,7 +8,7 @@ import {
   shouldHideByModelsDevCapabilities,
 } from './registry/models-dev.js';
 
-export type CompatibilityAgent = 'claude' | 'codex' | 'codex-app' | 'server' | 'gemini' | 'antigravity';
+export type CompatibilityAgent = 'claude' | 'codex' | 'codex-app' | 'server' | 'antigravity';
 
 export interface CompatibilityContext {
   providerId: string;

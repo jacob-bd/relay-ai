@@ -5,8 +5,6 @@ import { buildCodexAppProviderCatalogRoutes } from '../src/codex/app-provider-ro
 import { buildCodexProxyRoutesForProvider, resolveCodexRoute } from '../src/codex/routing.js';
 import { buildCodexProxyRoutesFromResolved } from '../src/codex/favorites-launch.js';
 import { startCodexProxy } from '../src/codex-proxy.js';
-import { geminiModelRoute } from '../src/gemini/backend-routes.js';
-import { startGeminiProxy } from '../src/gemini-proxy.js';
 import { buildAntigravityRoutes } from '../src/antigravity/catalog.js';
 import { startCloudCodeGateway } from '../src/antigravity/cloud-code-gateway.js';
 
@@ -70,28 +68,26 @@ it.each([[true, true], [false, true], [true, false], [false, false]])(
     const fav = { ...favorite, model: m };
     const app = await buildCodexAppProviderCatalogRoutes(p, p.apiKey, m.id);
     const routes = [resolveCodexRoute(p, m, p.apiKey), ...buildCodexProxyRoutesForProvider(p, p.apiKey),
-      app.selectedRoute, geminiModelRoute(p, m, p.apiKey), ...buildCodexProxyRoutesFromResolved([fav], new Map([[p.id, p]])),
+      app.selectedRoute, ...buildCodexProxyRoutesFromResolved([fav], new Map([[p.id, p]])),
       ...buildAntigravityRoutes([fav])];
-    expect(routes.length).toBeGreaterThanOrEqual(6);
+    expect(routes.length).toBeGreaterThanOrEqual(5);
     for (const route of routes) expect.soft(route).toMatchObject(flags);
   },
 );
 
-it.each(['Codex', 'Gemini', 'Antigravity'])('sends unary and streaming %s turns over the selected OAuth transport', async surface => {
+it.each(['Codex', 'Antigravity'])('sends unary and streaming %s turns over the selected OAuth transport', async surface => {
   // A lost flag would route to HTTP. Never let a failed assertion reach a real provider.
   const http = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('wrong transport', { status: 404 }));
   const [route] = buildAntigravityRoutes([favorite]);
   const handle = surface === 'Codex' ? await startCodexProxy(buildCodexProxyRoutesForProvider(provider, provider.apiKey))
-    : surface === 'Antigravity' ? await startCloudCodeGateway([route!])
-    : await startGeminiProxy([geminiModelRoute(provider, model, provider.apiKey)]);
+    : await startCloudCodeGateway([route!]);
   try {
     const contents = [{ role: 'user', parts: [{ text: 'hello' }] }];
     for (const stream of [false, true]) {
       const method = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
-      const path = surface === 'Codex' ? '/v1/responses'
-        : surface === 'Antigravity' ? '/v1internal:' + method : '/v1beta/models/' + model.id + ':' + method;
+      const path = surface === 'Codex' ? '/v1/responses' : '/v1internal:' + method;
       const body = surface === 'Codex' ? { model: model.id, input: 'hello', stream }
-        : surface === 'Antigravity' ? { model: route!.catalogId, request: { contents } } : { contents };
+        : { model: route!.catalogId, request: { contents } };
       const res = await localFetch('http://127.0.0.1:' + handle.port + path, {
         method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(3000),
         headers: { authorization: 'Bearer proxy-local', 'content-type': 'application/json',

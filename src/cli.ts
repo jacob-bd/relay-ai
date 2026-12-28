@@ -48,7 +48,6 @@ import { favoriteProviderDisplayName } from './favorite-provider-display.js';
 import { pickFavoriteStartModel } from './codex/favorites-launch.js';
 import { runProvidersCommand, providersHelpText } from './providers-command.js';
 import { runCodexCommand, codexHelpText } from './codex.js';
-import { runGeminiCommand, geminiHelpText } from './gemini.js';
 import { runAgyCommand, runAntigravityAppCommand, runAntigravityIdeCommand } from './antigravity.js';
 import { runCodexAppCommand, codexAppHelpText } from './codex-app.js';
 import { runClaudeAppCommand, claudeAppHelpText } from './claude-app.js';
@@ -386,37 +385,6 @@ export function parseArgs(args: string[]): ParsedArgs {
     return parsed;
   }
 
-  if (first === 'gemini') {
-    const parsed = emptyParsed('gemini');
-    for (let i = 0; i < rest.length; i += 1) {
-      const arg = rest[i]!;
-      if (arg === '--trace') {
-        parsed.trace = true;
-        continue;
-      }
-      if (arg === '--pool') {
-        parsed.pool = true;
-        continue;
-      }
-      if (arg === '--help' || arg === '-h') {
-        parsed.showHelp = true;
-        continue;
-      }
-      if (arg === '--version' || arg === '-v') {
-        parsed.showVersion = true;
-        continue;
-      }
-      const consumed = tryConsumeRelayLaunchFlag(arg, rest, i, parsed);
-      if (consumed !== null) {
-        if ('error' in consumed) return parsed;
-        i = consumed.next;
-        continue;
-      }
-      parsed.claudeArgs.push(arg);
-    }
-    return parsed;
-  }
-
   if (first === 'agy') {
     const parsed = emptyParsed('agy');
     for (let i = 0; i < rest.length; i += 1) {
@@ -509,7 +477,9 @@ export function parseArgs(args: string[]): ParsedArgs {
   if (first !== 'claude') {
     return {
       ...emptyParsed('root'),
-      error: first.startsWith('-') ? `Unknown root option: ${first}` : `Unknown command: ${first}`,
+      error: first === 'gemini'
+        ? 'Gemini CLI support was removed from relay-ai. Use Antigravity CLI instead: relay-ai agy'
+        : first.startsWith('-') ? `Unknown root option: ${first}` : `Unknown command: ${first}`,
     };
   }
 
@@ -565,7 +535,6 @@ ${pc.bold('Usage:')}
   relay-ai codex [options] [codex-flags]
   relay-ai codex-app [options]
   relay-ai chatgpt [options]
-  relay-ai gemini [options] [gemini-flags]
   relay-ai agy [options] [agy-flags]
   relay-ai antigravity [options]
   relay-ai antigravity-ide [options]
@@ -597,7 +566,6 @@ ${pc.bold('Commands:')}
   providers   Add, import, and manage your AI providers
   server      Run a foreground API gateway (OpenCode Zen / Go and local providers)
   codex       Launch OpenAI Codex CLI with registry providers
-  gemini      Launch Google Gemini CLI with registry providers
   agy         Launch Antigravity CLI with registry providers
   antigravity Launch Antigravity app with registry providers (macOS)
   antigravity-ide  Launch Antigravity IDE with registry providers (macOS)
@@ -623,7 +591,6 @@ ${pc.bold('Examples:')}
   relay-ai models
   relay-ai providers
   relay-ai codex
-  relay-ai gemini
   relay-ai agy
   relay-ai antigravity
   relay-ai antigravity-ide
@@ -778,7 +745,7 @@ ${pc.bold('Behavior:')}
   relay-ai subagents manages the Codex SubAgent (starts empty; does not sync with General Favorites).
 
 ${pc.bold('How it works:')}
-  Claude/Codex/Gemini/server use the global favorites list. The Codex SubAgent is a
+  Claude/Codex/server use the global favorites list. The Codex SubAgent is a
   separate model-only catalog used when Codex mixed mode is enabled.
   Favorites appear in supported /model switch menus.
   relay-ai agy, antigravity, and antigravity-ide use the same favorites. Antigravity
@@ -2133,22 +2100,6 @@ Options:
     });
   }
 
-  if (parsed.command === 'gemini') {
-    if (parsed.showVersion) {
-      console.log(VERSION);
-      return 0;
-    }
-    if (parsed.showHelp) {
-      console.log(geminiHelpText());
-      return 0;
-    }
-    return runGeminiCommand(parsed.claudeArgs, parsed.trace, {
-      launchProvider: parsed.launchProvider,
-      launchModel: parsed.launchModel,
-      pool: parsed.pool,
-    });
-  }
-
   if (parsed.command === 'agy') {
     if (parsed.showVersion) {
       console.log(VERSION);
@@ -2212,7 +2163,7 @@ Options:
 }
 
 const TOOL_LAUNCH_COMMANDS = new Set<ParsedArgs['command']>([
-  'claude', 'claude-app', 'codex', 'codex-app', 'gemini', 'agy', 'antigravity', 'antigravity-ide',
+  'claude', 'claude-app', 'codex', 'codex-app', 'agy', 'antigravity', 'antigravity-ide',
 ]);
 
 /** A real tool launch (not help, version or `--restore`) gets the Relay UI running beside it. */

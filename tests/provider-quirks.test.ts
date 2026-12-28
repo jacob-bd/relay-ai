@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCloudCodeGateway } from '../src/antigravity/cloud-code-gateway.js';
 import { generateResponsesResponse, streamResponsesResponse } from '../src/codex-responses-adapter.js';
-import { startGeminiProxy } from '../src/gemini-proxy.js';
 import { generateOpenAiResponse, streamOpenAiResponse, translateOpenAiRequest } from '../src/openai-adapter.js';
 import { createLanguageModel } from '../src/provider-factory.js';
 import { generateAnthropicResponse, streamAnthropicResponse, translateRequest } from '../src/sdk-adapter.js';
@@ -41,13 +40,6 @@ const clients: Record<string, (stream: boolean) => Promise<string>> = {
     let wire = '';
     if (stream) await streamOpenAiResponse(await model(), params(), 'm', chunk => { wire += chunk; });
     return stream ? wire : JSON.stringify(await generateOpenAiResponse(await model(), params(), 'm'));
-  },
-  Gemini: async stream => {
-    const proxy = await startGeminiProxy([route] as never);
-    try {
-      return await (await realFetch(`http://127.0.0.1:${proxy.port}/v1beta/models/m:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`,
-        { method: 'POST', headers: { 'x-goog-api-key': proxy.token }, body: JSON.stringify(gemini) })).text();
-    } finally { proxy.close(); }
   },
   Antigravity: async stream => {
     const gateway = await startCloudCodeGateway([route] as never);

@@ -156,8 +156,6 @@ export function loadPreferences(): UserPreferences {
     lastProvider,
     lastCodexProvider: config.lastCodexProvider,
     lastCodexModel: config.lastCodexModel,
-    lastGeminiProvider: config.lastGeminiProvider,
-    lastGeminiModel: config.lastGeminiModel,
     lastAntigravityProvider: config.lastAntigravityProvider,
     lastAntigravityModel: config.lastAntigravityModel,
     antigravityAuthTier: config.antigravityAuthTier,
@@ -177,15 +175,13 @@ export function loadPreferences(): UserPreferences {
   };
 }
 
-export function savePreferences(prefs: Partial<Pick<UserPreferences, 'lastBackend' | 'lastModel' | 'lastProvider' | 'lastCodexProvider' | 'lastCodexModel' | 'lastGeminiProvider' | 'lastGeminiModel' | 'lastAntigravityProvider' | 'lastAntigravityModel' | 'antigravityAuthTier' | 'antigravityAuthProject' | 'lastClaudeAppProvider' | 'lastClaudeAppModel' | 'lastClaudeTransparentMode' | 'recentModelsByProvider' | 'favoriteModels' | 'freePool' | 'codexSubagentModels' | 'appPathOverrides' | 'recentLaunchFolders'>>): void {
+export function savePreferences(prefs: Partial<Pick<UserPreferences, 'lastBackend' | 'lastModel' | 'lastProvider' | 'lastCodexProvider' | 'lastCodexModel' | 'lastAntigravityProvider' | 'lastAntigravityModel' | 'antigravityAuthTier' | 'antigravityAuthProject' | 'lastClaudeAppProvider' | 'lastClaudeAppModel' | 'lastClaudeTransparentMode' | 'recentModelsByProvider' | 'favoriteModels' | 'freePool' | 'codexSubagentModels' | 'appPathOverrides' | 'recentLaunchFolders'>>): void {
   const config = readConfig();
   if (prefs.lastBackend !== undefined) config.lastBackend = prefs.lastBackend;
   if (prefs.lastModel !== undefined) config.lastModel = prefs.lastModel;
   if (prefs.lastProvider !== undefined) config.lastProvider = prefs.lastProvider;
   if (prefs.lastCodexProvider !== undefined) config.lastCodexProvider = prefs.lastCodexProvider;
   if (prefs.lastCodexModel !== undefined) config.lastCodexModel = prefs.lastCodexModel;
-  if (prefs.lastGeminiProvider !== undefined) config.lastGeminiProvider = prefs.lastGeminiProvider;
-  if (prefs.lastGeminiModel !== undefined) config.lastGeminiModel = prefs.lastGeminiModel;
   if (prefs.lastAntigravityProvider !== undefined) config.lastAntigravityProvider = prefs.lastAntigravityProvider;
   if (prefs.lastAntigravityModel !== undefined) config.lastAntigravityModel = prefs.lastAntigravityModel;
   if (prefs.antigravityAuthTier !== undefined) config.antigravityAuthTier = prefs.antigravityAuthTier;
@@ -236,7 +232,7 @@ export function recordLaunchFolder(folder: string): string[] {
 }
 
 export function recordLaunchSelection(
-  agent: 'claude' | 'codex' | 'gemini',
+  agent: 'claude' | 'codex',
   providerId: string,
   modelId: string,
   prefs: UserPreferences,
@@ -246,9 +242,7 @@ export function recordLaunchSelection(
   savePreferences({
     ...(agent === 'claude'
       ? { lastProvider: providerId, lastModel: modelId }
-      : agent === 'codex'
-      ? { lastCodexProvider: providerId, lastCodexModel: modelId }
-      : { lastGeminiProvider: providerId, lastGeminiModel: modelId }),
+      : { lastCodexProvider: providerId, lastCodexModel: modelId }),
     recentModelsByProvider: { ...prefs.recentModelsByProvider, [providerId]: updatedRecent },
   });
 }

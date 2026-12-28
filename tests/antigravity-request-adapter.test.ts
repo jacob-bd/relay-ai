@@ -652,3 +652,14 @@ describe('antigravity request-adapter', () => {
     ]);
   });
 });
+
+it('filters ANY declarations before the provider limit', () => {
+  const translate = (allowedFunctionNames: string[]) => translateRequest({ model: 'test', request: {
+    contents: [], tools: [{ functionDeclarations: [{ name: 'write' }] }, { functionDeclarations: [{ name: 'read' }] }],
+    toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames } },
+  } }, { maxTools: 1 });
+  expect(Object.keys(translate(['read', 'other']).tools)).toEqual(['read']);
+  expect(translate(['read']).toolChoice).toBe('required');
+  expect(Object.keys(translate([]).tools)).toEqual(['write']);
+  expect(() => translate(['missing'])).toThrow(/allowed/i);
+});

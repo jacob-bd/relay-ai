@@ -298,7 +298,7 @@ function translateTools(
  * Translate a Cloud Code/Gemini generation request into Vercel AI SDK params.
  *
  * Handles text, images, function calls (tool-call), function responses (tool-result),
- * and tool declarations — following the same pattern as gemini-proxy.ts.
+ * and tool declarations.
  */
 export function translateRequest(
   ccReq: CloudCodeGenerateRequest,

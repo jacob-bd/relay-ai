@@ -8,8 +8,6 @@ import { startCloudCodeGateway } from '../src/antigravity/cloud-code-gateway.js'
 import { streamText } from 'ai';
 import * as env from '../src/env.js';
 import { createLanguageModel } from '../src/provider-factory.js';
-import { geminiModelRoute } from '../src/gemini/backend-routes.js';
-import { startGeminiProxy } from '../src/gemini-proxy.js';
 import { buildAntigravityPoolRoutes } from '../src/pool/antigravity.js';
 import { poolModelRevision } from '../src/pool/capabilities.js';
 import type { LocalProvider, PoolCapabilityReceipt } from '../src/types.js';
@@ -67,36 +65,23 @@ async function startMockCline() {
 
 async function startRoute(surface: string, provider: LocalProvider) {
   const contents = [{ role: 'user', parts: [{ text: 'hello' }] }];
-  if (surface.startsWith('Antigravity')) {
-    const home = mkdtempSync(join(tmpdir(), 'relay-cline-routes-'));
-    vi.stubEnv('RELAY_AI_HOME', home);
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-      rmSync(home, { recursive: true, force: true, maxRetries: 5 });
-    });
-    const high = surface === 'Antigravity high';
-    const row = poolRow(provider, high ? ['high'] : []);
-    expect(row.catalogId).toBe(high ? 'relay-free-pool-high' : 'relay-free-pool-auto');
-    expect(row.refreshToken).toBeUndefined();
-    const proxy = await startCloudCodeGateway([row]);
-    return { proxy, route: row.poolMembers![0]!, path: '/v1internal', body: { model: row.catalogId, request: { contents } } };
-  }
-
-  const model = provider.models[0]!;
-  const route = geminiModelRoute(provider, model, provider.apiKey);
-  const routes = [route];
-  if (surface === 'Gemini favorite') {
-    const other = { ...model, id: 'other', upstreamModelId: 'other' };
-    routes.unshift(geminiModelRoute({ ...provider, id: 'cline-pass', authRef: undefined }, other, 'other'));
-  }
-  const proxy = await startGeminiProxy(routes);
-  return { proxy, route, path: '/v1beta/models/' + model.id, body: { contents } };
+  const home = mkdtempSync(join(tmpdir(), 'relay-cline-routes-'));
+  vi.stubEnv('RELAY_AI_HOME', home);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const high = surface === 'Antigravity high';
+  const row = poolRow(provider, high ? ['high'] : []);
+  expect(row.catalogId).toBe(high ? 'relay-free-pool-high' : 'relay-free-pool-auto');
+  expect(row.refreshToken).toBeUndefined();
+  const proxy = await startCloudCodeGateway([row]);
+  return { proxy, route: row.poolMembers![0]!, path: '/v1internal', body: { model: row.catalogId, request: { contents } } };
 }
 
 it.each([
-  ['Gemini launch', 'new'], ['Gemini favorite', 'new'],
   ['Antigravity Auto', 'new'], ['Antigravity high', 'new'],
-  ['Gemini launch', 'old'], ['Antigravity Auto', 'old'],
+  ['Antigravity Auto', 'old'],
 ] as const)(
   '%s retries only with a different ClinePass token (refresh returns %s)', async (surface, token) => {
     const { auth, bodies, provider } = await startMockCline();
@@ -136,7 +121,6 @@ it.each(['old', 'workos:old'])('reports the rejected ClinePass token exactly as 
 it.each([{ id: 'cline-pass-2', authType: 'api' }, { id: 'openai-oauth-2', authType: 'oauth' }] as const)(
   'leaves $id $authType refresh behavior unchanged', overrides => {
     const provider = { ...account, ...overrides };
-    expect(geminiModelRoute(provider, provider.models[0]!, provider.apiKey).refreshToken).toBeUndefined();
     expect(poolRow(provider, []).poolMembers![0]!.refreshToken).toBeUndefined();
   },
 );

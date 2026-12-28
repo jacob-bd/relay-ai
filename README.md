@@ -21,11 +21,11 @@
 |:---:|:---:|:---:|:---:|:---:|:---:|
 | [![Codex Usage Limit Lock: Finally Fixed](https://img.youtube.com/vi/llFhe5QKY3c/mqdefault.jpg)](https://www.youtube.com/watch?v=llFhe5QKY3c) | [![Free AI in Claude Code, Codex, Antigravity & OpenClaw](https://img.youtube.com/vi/ShaMPXhFlRo/mqdefault.jpg)](https://www.youtube.com/watch?v=ShaMPXhFlRo) | [![Free Model Pool Demo](https://img.youtube.com/vi/bsbBMykAIfY/mqdefault.jpg)](https://youtu.be/bsbBMykAIfY) | [![Multiple Accounts Demo](https://img.youtube.com/vi/7qdC0aDQ1wc/mqdefault.jpg)](https://youtu.be/7qdC0aDQ1wc) | [![Remote Codex Demo](https://img.youtube.com/vi/KGafe-_rli0/mqdefault.jpg)](https://youtu.be/KGafe-_rli0) | [![Custom Model IDs Demo](https://img.youtube.com/vi/RjqnvFWGEM8/mqdefault.jpg)](https://youtu.be/RjqnvFWGEM8) |
 
-| **Claude Code / Cowork / Desktop** | **Codex CLI & Desktop App** | **Gemini CLI** | **UI & Antigravity** | **Server Gateway** |
-|:---:|:---:|:---:|:---:|:---:|
-| [![Claude Demo](https://img.youtube.com/vi/IvsUPHLhX0o/mqdefault.jpg)](https://youtu.be/IvsUPHLhX0o) | [![Codex Demo](https://img.youtube.com/vi/42oiOB8IAu4/mqdefault.jpg)](https://youtu.be/42oiOB8IAu4) | [![Gemini Demo](https://img.youtube.com/vi/g7JKvqOHJl4/mqdefault.jpg)](https://www.youtube.com/watch?v=g7JKvqOHJl4) | [![UI & Antigravity Demo](https://img.youtube.com/vi/8vXJ0LfpdoY/mqdefault.jpg)](https://www.youtube.com/watch?v=8vXJ0LfpdoY) | [![Server Gateway Demo](https://img.youtube.com/vi/4CEw0MQUE9I/mqdefault.jpg)](https://www.youtube.com/watch?v=4CEw0MQUE9I) |
+| **Claude Code / Cowork / Desktop** | **Codex CLI & Desktop App** | **UI & Antigravity** | **Server Gateway** |
+|:---:|:---:|:---:|:---:|
+| [![Claude Demo](https://img.youtube.com/vi/IvsUPHLhX0o/mqdefault.jpg)](https://youtu.be/IvsUPHLhX0o) | [![Codex Demo](https://img.youtube.com/vi/42oiOB8IAu4/mqdefault.jpg)](https://youtu.be/42oiOB8IAu4) | [![UI & Antigravity Demo](https://img.youtube.com/vi/8vXJ0LfpdoY/mqdefault.jpg)](https://www.youtube.com/watch?v=8vXJ0LfpdoY) | [![Server Gateway Demo](https://img.youtube.com/vi/4CEw0MQUE9I/mqdefault.jpg)](https://www.youtube.com/watch?v=4CEw0MQUE9I) |
 
-**relay-ai** is an interactive CLI — and now a **visual launcher** — that connects AI coding tools to any provider and runs local API gateways on your machine. It supports **Claude Code**, **Claude Desktop (Cowork + Code)**, the **OpenAI Codex CLI**, the **ChatGPT desktop app in Codex mode (macOS + Windows + Linux)**, **Google Gemini CLI**, and **Antigravity CLI / app / IDE**.
+**relay-ai** is an interactive CLI — and now a **visual launcher** — that connects AI coding tools to any provider and runs local API gateways on your machine. It supports **Claude Code**, **Claude Desktop (Cowork + Code)**, the **OpenAI Codex CLI**, the **ChatGPT desktop app in Codex mode (macOS + Windows + Linux)**, and **Antigravity CLI / app / IDE**.
 
 > **Deploy with Docker / AI assistants:** To run an always-on **Server + Admin UI** from this repo (`docker compose up`), read **[docs/DOCKER.md](docs/DOCKER.md)** first — it includes questions to ask the user and an exact checklist. The container is **not** full desktop Relay AI (no Claude/Codex/Antigravity app launch inside Docker).
 
@@ -39,7 +39,7 @@ Pick your backend:
 ## Prerequisites
 
 - Node.js 22+
-- A supported AI coding tool installed (e.g. [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code), [OpenAI Codex](https://www.npmjs.com/package/@openai/codex), or [Google Gemini CLI](https://www.npmjs.com/package/@google/gemini-cli))
+- A supported AI coding tool installed (e.g. [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) or [OpenAI Codex](https://www.npmjs.com/package/@openai/codex))
 - At least one provider configured via `relay-ai providers add` or `import` — **or** an [OpenCode API key](https://opencode.ai/auth) for Zen/Go cloud backends
 - [OpenCode CLI](https://opencode.ai) only if you want **one-time import** from an existing OpenCode setup (optional)
 - For **Vertex gateway:** [Google Cloud SDK](https://cloud.google.com/sdk) with `gcloud auth application-default login`, a GCP project with Vertex AI enabled, and Claude partner models enabled in that project
@@ -110,7 +110,6 @@ To fully remove the tool and all its configuration data, you can delete the conf
 | `relay-ai claude-app` | Launch Claude Desktop app with registry providers ([guide](docs/CLAUDE_DESKTOP_SETUP.md)) |
 | `relay-ai codex` | Launch OpenAI Codex CLI with registry providers ([guide](docs/CODEX.md)) |
 | `relay-ai codex-app` (alias `chatgpt`) | Launch ChatGPT desktop app in Codex mode with registry providers ([guide](docs/CODEX.md)) |
-| `relay-ai gemini` | Launch Google Gemini CLI with registry providers |
 | `relay-ai agy` | Launch Antigravity CLI with Relay models ([warning + guide](docs/ANTIGRAVITY.md)) |
 | `relay-ai antigravity` | Launch Antigravity app with Relay models, macOS ([warning + guide](docs/ANTIGRAVITY.md)) |
 | `relay-ai antigravity-ide` | Launch Antigravity IDE with Relay models, macOS ([warning + guide](docs/ANTIGRAVITY.md)) |
@@ -167,7 +166,6 @@ To fully remove the tool and all its configuration data, you can delete the conf
 | Claude Desktop (Cowork + Code) | `relay-ai claude-app` | ✅ Supported macOS + Windows + Linux ([guide](docs/CLAUDE_DESKTOP_SETUP.md)) |
 | Codex CLI | `relay-ai codex` | ✅ Supported ([guide](docs/CODEX.md)) |
 | ChatGPT desktop app (Codex mode) | `relay-ai codex-app` (alias `chatgpt`) | ✅ Supported macOS + Windows + Linux ([guide](docs/CODEX.md)) |
-| Google Gemini CLI | `relay-ai gemini` | ⚠️ Experimental, model switching is done via .model prompt |
 | Antigravity CLI | `relay-ai agy` | ✅ Supported — use a throwaway Google account ([guide](docs/ANTIGRAVITY.md)) |
 | Antigravity app | `relay-ai antigravity` | ✅ Supported macOS + Windows — use a throwaway Google account ([guide](docs/ANTIGRAVITY.md)) |
 | Antigravity IDE | `relay-ai antigravity-ide` | ✅ Supported macOS + Windows — use a throwaway Google account ([guide](docs/ANTIGRAVITY.md)) |
@@ -215,7 +213,7 @@ relay-ai ui
 
 Opens a browser-based dashboard on a random local port. From the UI you can:
 
-- **Launch any supported tool** — app cards for Claude Code CLI, Codex CLI, Gemini CLI, Antigravity CLI, Antigravity App, Antigravity IDE, Claude Code Desktop, and the ChatGPT Desktop app (Codex mode). Select a provider and model in the card, then click **Launch** — a native terminal opens with the selection pre-wired. No second picker in the terminal.
+- **Launch any supported tool** — app cards for Claude Code CLI, Codex CLI, Antigravity CLI, Antigravity App, Antigravity IDE, Claude Code Desktop, and the ChatGPT Desktop app (Codex mode). Select a provider and model in the card, then click **Launch** — a native terminal opens with the selection pre-wired. No second picker in the terminal.
 - **Keep your normal models** — on the Claude Code CLI, Codex CLI and ChatGPT Desktop cards, check **Native + Relay models** to keep your normal Claude or Codex models alongside the selected Relay model and compatible favorites. This option is not shown for Claude Desktop.
 - **Manage General Favorites** — the sidebar shows your saved favorite models with a slot indicator (Slots used X/50). Favorites launch through all supported agents, including Antigravity.
 - **Manage models** — open a provider to Test models, see each model's type and context size (with where each came from: manual, tested/measured, models.dev, estimate or name guess), set sizes or types by hand, and hide models from every picker. Custom endpoints also get **Measure context sizes**. See [Custom endpoints](docs/PROVIDERS.md#custom-endpoints).
@@ -590,20 +588,6 @@ See **[docs/CODEX.md](docs/CODEX.md)** for CLI vs app differences, file ownershi
 
 **Reasoning effort:** Capable models show Codex's native reasoning picker (low/medium/high, etc.). relay-ai maps your choice to each provider's SDK options and preserves existing `model_reasoning_effort` in Codex config. Claude Code `/effort` and the `relay-ai server` gateway use the same mapping — see the [reasoning section in docs/CODEX.md](docs/CODEX.md#reasoning-effort).
 
-### Google Gemini CLI (`relay-ai gemini`)
-
-Launch the [Google Gemini CLI](https://www.npmjs.com/package/@google/gemini-cli) with registry providers.
-
-```bash
-relay-ai gemini
-```
-
-Pick provider → pick model → Gemini prompt loop opens. Non-interactive tasks with streaming NDJSON are also fully supported:
-
-```bash
-relay-ai gemini --provider google --model gemini-2.5-flash -p "Review this file" -o stream-json
-```
-
 For agent / alef-agent integration (boot flags, NDJSON): **[docs/AI-AGENTS.md](docs/AI-AGENTS.md)** and `relay-ai --ai`.
 
 ## How it works
@@ -617,8 +601,8 @@ When OpenCode Zen is in your registry, `subscriptionFilter` controls which Zen m
 Zen, Go, OpenRouter, and Command Code gateways can expose both Chat
 Completions and Anthropic Messages. Relay uses current model metadata first, so
 newly named models are not forced into a provider-wide format. For requests
-Relay translates (OpenAI-format models, and any model used from Codex, Gemini,
-or Antigravity), an early protocol or gateway error makes Relay retry the same
+Relay translates (OpenAI-format models, and any model used from Codex or
+Antigravity), an early protocol or gateway error makes Relay retry the same
 provider/account/model once on the sibling endpoint before streaming any
 output. Successful choices are remembered for 24 hours; two failed attempts
 pause protocol retries for five minutes. Authentication, quota, context,

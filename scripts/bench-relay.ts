@@ -1,7 +1,7 @@
 // Run from the repo root after npm ci and npm run build, with no other jobs running:
 // node_modules/.bin/esbuild scripts/bench-relay.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.bench.mjs
 // node --expose-gc node_modules/.bench.mjs [timing|stress|smoke|inline] [optional comma-separated route names]
-// inline runs only the Gemini proxy with a 256 KiB synthetic file. Other modes accept a route filter.
+// inline runs only the Antigravity gateway with a 256 KiB synthetic file. Other modes accept a route filter.
 // JSON lines on stdout. One process = one trial. See STABILITY.md for the measurement protocol.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -16,7 +16,7 @@ const home = mkdtempSync(join(tmpdir(), 'relay-bench-'));
 delete process.env.OPENCODE_STARTER_HOME;
 Object.assign(process.env, { HOME: home, USERPROFILE: home, RELAY_AI_HOME: home, RELAY_AI_NO_UI: '1' });
 const mode = process.argv[2] ?? 'timing';
-const select = mode === 'inline' ? ['gemini'] : process.argv[3]?.split(',');
+const select = mode === 'inline' ? ['agy'] : process.argv[3]?.split(',');
 const report = (data: object) => console.log(JSON.stringify(data));
 const round = (n: number) => +n.toFixed(3);
 const now = () => performance.now();
@@ -64,7 +64,6 @@ async function start() {
   const { startProxyCatalog } = await import('../src/proxy.js');
   const { startServer } = await import('../src/server/router.js');
   const { createModelCatalog } = await import('../src/server/models.js');
-  const { startGeminiProxy } = await import('../src/gemini-proxy.js');
   const { startCloudCodeGateway } = await import('../src/antigravity/cloud-code-gateway.js');
   mock.listen(0, host);
   await once(mock, 'listening');
@@ -80,16 +79,13 @@ async function start() {
   const api = await startServer({ host, port: 0, serverPassword: null, apiKey,
     catalog: createModelCatalog([info, { ...info, id: 'raw', completionsUrl }]),
     backends: { zen: { baseUrl: url }, go: { baseUrl: url } } });
-  const gemini = await startGeminiProxy([alias]);
   const agy = await startCloudCodeGateway([{ ...route, catalogId: model, providerName: 'Bench' }]);
-  handles.push(codex, claude, api, gemini, agy);
+  handles.push(codex, claude, api, agy);
   const targets: Target[] = [
     { name: 'codex', url: endpoint(codex) + '/v1/responses', headers: { authorization: 'Bearer proxy-local' }, terminal: 'response.completed' },
     { name: 'claude', url: endpoint(claude) + '/v1/messages', headers: { 'x-api-key': claude.token }, terminal: 'message_stop' },
     { name: 'api', url: api.url + '/openai' + chat, terminal: '[DONE]' },
     { name: 'raw', url: api.url + '/openai' + chat, terminal: '[DONE]' },
-    { name: 'gemini', url: endpoint(gemini) + '/v1beta/models/' + model + ':streamGenerateContent?alt=sse',
-      headers: { 'x-goog-api-key': gemini.token }, terminal: 'finishReason' },
     { name: 'agy', url: endpoint(agy) + '/v1internal:streamGenerateContent', terminal: 'finishReason' },
   ];
   return { targets: targets.filter(t => !select || select.includes(t.name)),
@@ -99,7 +95,7 @@ async function start() {
 function payload(name: string, large = false) {
   if (mode === 'inline') {
     const inlineData = { mimeType: 'image/png', data: Buffer.alloc(256 * 1024, 120).toString('base64') };
-    return JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }, { inlineData }] }] });
+    return JSON.stringify({ model, request: { contents: [{ role: 'user', parts: [{ text: 'hi' }, { inlineData }] }] } });
   }
   const history = Array.from({ length: large ? 80 : 1 }, (_, i) => ({
     role: i % 2 ? 'assistant' : 'user', content: large ? 'h'.repeat(1024) : 'hi',
@@ -119,13 +115,13 @@ function payload(name: string, large = false) {
     { role: 'assistant', content: [{ type: 'tool_use', id: call.id, name: fn.name, input: {} }] },
     { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: result }] },
   ] : []], tools: tools.map(({ parameters, ...t }) => ({ ...t, input_schema: parameters })) });
-  if (name === 'gemini' || name === 'agy') {
+  if (name === 'agy') {
     const contents = history.map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] }));
     const request = { contents: [...contents, ...large ? [
       { role: 'model', parts: [{ functionCall: { name: fn.name, args: {} } }] },
       { role: 'user', parts: [{ functionResponse: { name: fn.name, response: { result } } }] },
     ] : []], tools: large ? [{ functionDeclarations: tools }] : [] };
-    return JSON.stringify(name === 'agy' ? { model, request } : request);
+    return JSON.stringify({ model, request });
   }
   return JSON.stringify({ ...base, model: name === 'raw' ? 'raw' : model, messages: [...history, ...large ? [
     { role: 'assistant', content: '', tool_calls: [call] },
