@@ -450,7 +450,6 @@ export async function writeAnthropicStream(
   let usage: AnthropicUsage = { input_tokens: estimatedInputTokens, output_tokens: 0 };
 
   const emit = (event: string, data: unknown) => write(sseChunk(event, data));
-  const fail = (message: string) => emit('error', { type: 'error', error: { type: 'api_error', message } });
   const ensureStart = () => {
     if (started) return;
     emit('message_start', {
@@ -463,8 +462,8 @@ export async function writeAnthropicStream(
     });
     started = true;
   };
-  const closeOpen = () => {
-    if (openType === 'thinking') {
+  const closeOpen = (complete = true) => {
+    if (openType === 'thinking' && (complete || pendingThinkingSig)) {
       emit('content_block_delta', {
         type: 'content_block_delta', index: blockIndex,
         delta: { type: 'signature_delta', signature: pendingThinkingSig ?? '' },
@@ -515,10 +514,29 @@ export async function writeAnthropicStream(
   // Keep streaming prose immediately. Only defer the first complete tool and
   // what follows it, preserving the positions of interleaved reasoning blocks.
   const pending: (FullStreamPart | ReturnType<typeof deferredToolUse>)[] = [];
+  const flushVisibleText = () => {
+    // Never execute deferred tool callbacks or finish unsigned thinking on
+    // failure. Detach before writing so a broken sink cannot replay the text.
+    let newBlock = true;
+    for (const item of pending.splice(0)) {
+      if (typeof item === 'function' || item.type !== 'text-delta') {
+        newBlock = true;
+      } else if (item.text) {
+        if (newBlock) closeOpen(false);
+        writeContent(item);
+        newBlock = false;
+      }
+    }
+  };
+  const fail = (message: string, type = 'api_error') => {
+    flushVisibleText();
+    emit('error', { type: 'error', error: { type, message } });
+    return false;
+  };
   const seen = new Set<string>();
   const hosted = new Set<string>();
   let incomplete = false;
-  for await (const part of fullStream) {
+  const consume = (part: FullStreamPart) => {
     switch (part.type) {
       case 'tool-input-start': {
         const id = part.id ?? part.toolCallId ?? '';
@@ -543,11 +561,7 @@ export async function writeAnthropicStream(
           pending.push(deferredToolUse(part, seen, subagentRouting, log, start));
         } catch (error) {
           if (!(error instanceof UnavailableSubagentModelError)) return fail('Invalid tool call');
-          emit('error', {
-            type: 'error',
-            error: { type: anthropicErrorType(error.statusCode), message: error.message },
-          });
-          return;
+          return fail(error.message, anthropicErrorType(error.statusCode));
         }
         break;
       }
@@ -575,17 +589,28 @@ export async function writeAnthropicStream(
         const errMsg = e?.message || (typeof part.error === 'string' ? part.error : JSON.stringify(e?.data ?? part.error)) || 'Upstream stream failed';
         const errorType = anthropicErrorType(upstreamHttpStatus(part.error, errMsg));
         log?.(() => `sdk stream error (${errorType}): ${errMsg}`);
-        emit('error', { type: 'error', error: { type: errorType, message: errMsg } });
-        return;
+        return fail(errMsg, errorType);
       }
 
       default:
         if (!pending.length) writeContent(part);
         else if (part.type.startsWith('text-') || part.type.startsWith('reasoning-')) pending.push(part);
     }
+    return true;
+  };
+  try {
+    for await (const part of fullStream) if (!consume(part)) return;
+  } catch (error) {
+    // Pool iterators throw instead of yielding an error event. Their caller
+    // handles the terminal error and must see the original cause.
+    try { flushVisibleText(); } catch { /* the client may already be gone */ }
+    throw error;
   }
 
-  if (!finished) return fail('Upstream stream ended without a finish event');
+  if (!finished) {
+    fail('Upstream stream ended without a finish event');
+    return;
+  }
   for (const item of pending) {
     if (typeof item !== 'function') { writeContent(item); continue; }
     if (incomplete) continue;

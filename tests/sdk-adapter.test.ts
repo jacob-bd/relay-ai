@@ -741,6 +741,58 @@ async function collect(
 
 describe('writeAnthropicStream', () => {
   const agent = { type: 'tool-call', toolName: 'Agent', toolCallId: 'a', input: { prompt: 'inspect' } };
+  it('preserves text but withholds tools if a pool iterator throws', async () => {
+    async function* broken() {
+      yield agent;
+      yield { type: 'text-delta', text: 'received' };
+      throw new Error('pool member failed');
+    }
+    let wire = '';
+    await expect(writeAnthropicStream(broken(), 'm', chunk => { wire += chunk; })).rejects.toThrow('pool member failed');
+    expect(wire).toContain('received');
+    expect(wire).not.toMatch(/tool_use|message_stop/);
+  });
+  it('does not finish interrupted thinking with a fabricated signature during recovery', async () => {
+    const { events, raw } = await collect([
+      { type: 'reasoning-delta', text: 'unfinished thought' }, agent,
+      { type: 'reasoning-delta', text: 'pending' },
+      { type: 'text-delta', text: 'received' }, { type: 'error', error: 'reset' },
+    ]);
+    expect(raw).toContain('received');
+    expect(raw).not.toMatch(/tool_use|signature_delta|message_stop|pending/);
+    expect(events.at(-1)?.event).toBe('error');
+  });
+
+  it('never retries a broken writer when reporting a failed batch', async () => {
+    const sink = vi.fn(() => { throw new Error('client gone'); });
+    async function* broken() {
+      yield agent;
+      yield { type: 'text-delta', text: 'received' };
+      yield { type: 'error', error: 'reset' };
+    }
+    await expect(writeAnthropicStream(broken(), 'm', sink)).rejects.toThrow('client gone');
+    expect(sink).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { type: 'error', error: 'broken' },
+    { type: 'abort', reason: 'provider reset' },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: {}, invalid: true },
+    { type: 'finish', finishReason: 'error' },
+    { type: 'text-end' },
+  ])('preserves text after a withheld tool on a failed stream (#%#)', async terminal => {
+    const registerSubagentRoute = vi.fn(() => 'unused');
+    const { events } = await collect([
+      { type: 'text-delta', text: 'before' }, agent,
+      { type: 'text-delta', text: 'after' }, { type: 'text-delta', text: ' the call' }, terminal,
+    ], 'm', { ...subagentRouting, registerSubagentRoute });
+    expect(events.flatMap(e => e.data.delta?.text ?? []).join('')).toBe('beforeafter the call');
+    expect(events.some(e => e.data.content_block?.type === 'tool_use' || e.event === 'message_stop')).toBe(false);
+    expect(registerSubagentRoute).not.toHaveBeenCalled();
+    expect(events.filter(e => e.event === 'error')).toHaveLength(1);
+    expect(events.at(-1)?.event).toBe('error');
+  });
+
   it.each([
     { type: 'abort' },
     { type: 'error', error: 'connection reset' },
