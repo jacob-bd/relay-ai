@@ -85,9 +85,11 @@ export async function probePoolEffort(
   signal: AbortSignal,
   timeoutMs = 20_000,
   onError?: (error: unknown) => void,
-): Promise<boolean> {
+): Promise<boolean | 'canceled'> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   try {
-    const abortSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+    const abortSignal = AbortSignal.any([signal, timeout]);
+    abortSignal.throwIfAborted();
     const { stream } = openSdkStream({
       model, abortSignal, maxRetries: 0, maxOutputTokens: 32,
       prompt: 'Reply with exactly OK.', providerOptions: providerOptions as never,
@@ -95,16 +97,14 @@ export async function probePoolEffort(
     let text = '';
     let finish = '';
     for await (const part of stream) {
-      if (part.type === 'error') {
-        onError?.(part.error);
-        return false;
-      }
+      if (part.type === 'error') throw part.error;
+      if (part.type === 'abort') throw new DOMException('Provider canceled the effort check', 'AbortError');
       if (part.type === 'text-delta') text += part.text;
       if (part.type === 'finish') finish = part.finishReason;
     }
-    return finish === 'stop' && text.trim().length > 0;
+    return !abortSignal.aborted && finish === 'stop' && text.trim().length > 0;
   } catch (error) {
     onError?.(error);
-    return false;
+    return !timeout.aborted && poolFailure(error).kind === 'canceled' ? 'canceled' : false;
   }
 }

@@ -4,7 +4,7 @@ vi.mock('../src/core/model.js', () => ({ createRelayModel: mocks.create }));
 vi.mock('ai', async original => ({ ...await original<typeof import('ai')>(), streamText: mocks.stream }));
 vi.mock('../src/registry/io.js', () => ({ loadRegistry: () => ({ providers: [{ id: 'groq-2', enabled: true, api: {}, modelsCache: { models: [{ id: 'test' }] } }] }) }));
 import { probeModel, testModel } from '../src/test-model.js';
-import { probePoolModel } from '../src/pool/probe.js';
+import { probePoolEffort, probePoolModel } from '../src/pool/probe.js';
 const parts = (...events: any[]) => ({ stream: (async function* () { yield* events; })() });
 beforeEach(() => { vi.clearAllMocks(); mocks.create.mockResolvedValue({}); });
 describe('context probe early stop', () => {
@@ -37,6 +37,28 @@ describe('context probe early stop', () => {
  });
 });
 describe('model reachability test', () => {
+ it.each([
+  { type: 'abort' },
+  { type: 'error', error: new DOMException('canceled', 'AbortError') },
+  { type: 'error', error: { code: 'ABORT_ERR' } },
+ ])('reports provider cancellation during an effort probe ($type)', async part => {
+  mocks.stream.mockReturnValue(parts({ type: 'text-delta', text: 'partial' }, part));
+  expect(await probePoolEffort({} as never, {}, new AbortController().signal)).toBe('canceled');
+ });
+ it('distinguishes thrown provider aborts from an unsupported effort or a local deadline', async () => {
+  const run = () => probePoolEffort({} as never, {}, new AbortController().signal, 10);
+  mocks.stream.mockImplementationOnce(() => { throw new DOMException('provider abort', 'AbortError'); });
+  expect.soft(await run()).toBe('canceled');
+  mocks.stream.mockReturnValueOnce(parts({ type: 'error', error: { statusCode: 400 } }));
+  expect(await run()).toBe(false);
+  mocks.stream.mockImplementationOnce(({ abortSignal }: { abortSignal: AbortSignal }) => ({
+   stream: (async function* () {
+    if (!abortSignal.aborted) await new Promise(resolve => abortSignal.addEventListener('abort', resolve, { once: true }));
+    yield { type: 'abort' };
+   })(),
+  }));
+  expect(await run()).toBe(false);
+ });
  it('does not count a hosted input start as client tool support', async () => {
   mocks.stream.mockImplementation(() => parts(
    { type: 'tool-input-start', id: 'c', toolName: 'relay_pool_probe', providerExecuted: true },

@@ -65,6 +65,22 @@ describe('pool command verification and health', () => {
   const member = receipt.member;
   const pass = { text: 'passed', tools: 'passed' } as const;
 
+  it('stops on provider cancellation of an effort check without re-enabling the member', async () => {
+    const store = new PoolHealthStore();
+    await store.record([scope], { kind: 'disabled', note: 'retest' });
+    savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [{ ...receipt, effortLevels: ['high'] }] } });
+    const before = loadPreferences().freePool;
+    vi.mocked(fetchProviderCatalog).mockResolvedValueOnce([
+      { ...provider, models: [{ ...model, reasoning: true, reasoningEffortLevels: ['low', 'high'] }] },
+    ]);
+    vi.mocked(probePoolModel).mockResolvedValueOnce(pass);
+    vi.mocked(probePoolEffort).mockClear().mockResolvedValueOnce('canceled');
+    await runPoolCommand(['verify', '--reasoning']);
+    expect.soft(probePoolEffort).toHaveBeenCalledOnce();
+    expect.soft(loadPreferences().freePool).toEqual(before);
+    expect((await store.disabledFor([scope]))?.note).toBe('retest');
+  });
+
   it.each([true, false])('does not let a single CLI Test replace newer evidence (ok=%s)', async ok => {
     savePreferences({ freePool: { members: [member], effort: 'auto', receipts: [] } });
     const testModel = vi.fn(async () => {

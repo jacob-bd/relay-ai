@@ -13,7 +13,7 @@ export interface EnrollDeps {
   resolveKey(provider: LocalProvider): Promise<string | null>;
   probe(model: LanguageModel, signal: AbortSignal): Promise<PoolProbeResult>;
   /** Optional: one tiny call per candidate rung. Only observed success is kept. */
-  probeEffort?(model: LanguageModel, level: string, signal: AbortSignal): Promise<boolean>;
+  probeEffort?(model: LanguageModel, level: string, signal: AbortSignal): Promise<boolean | 'canceled'>;
 }
 
 export type EnrollResult =
@@ -69,9 +69,11 @@ export async function verifyPoolMember(
       ['low', 'medium', 'high', 'xhigh', 'max'].includes(level));
     const candidates = [...new Set(declared.length > 0 ? declared : ['high'])].slice(0, 4);
     for (const level of candidates) {
-      if (await deps.probeEffort(languageModel, level, signal)) effortLevels.push(level);
+      const result = await deps.probeEffort(languageModel, level, signal);
       // A failed rung is optional. A canceled run is not a completed test.
       signal.throwIfAborted();
+      if (result === 'canceled') return { member, status: 'skipped', reason: 'probe-provider', poolFailure: { kind: 'canceled' } };
+      if (result) effortLevels.push(level);
     }
   }
   const revision = poolEndpointRevision({
