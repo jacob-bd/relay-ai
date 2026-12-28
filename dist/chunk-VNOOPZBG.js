@@ -15,7 +15,7 @@ import {
   recordPoolActivity,
   resolveLocalProviderApiKey,
   retryPoolFailure
-} from "./chunk-KSYCY6ZU.js";
+} from "./chunk-3HFV4HHD.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -38,7 +38,7 @@ import {
   runCodexCommandSync,
   sameMember,
   thinkingProviderOptions
-} from "./chunk-E4FKAXDD.js";
+} from "./chunk-TTQFWLXZ.js";
 import {
   REGISTRY_SCHEMA_VERSION,
   copilotPlanTier,
@@ -3330,7 +3330,7 @@ function currentMemberRegistry(item, context) {
   return state.registry;
 }
 async function memberModel(item, context, signal) {
-  const { createRegistryModel } = await import("./model-7MWN74FI.js");
+  const { createRegistryModel } = await import("./model-BATIQT5M.js");
   signal.throwIfAborted();
   const registry = currentMemberRegistry(item, context);
   if (!registry) return void 0;
@@ -3628,4 +3628,4 @@ export {
   parseRelayRouteId,
   loadCoreRegistry
 };
-//# sourceMappingURL=chunk-RLSMEGEG.js.map
+//# sourceMappingURL=chunk-VNOOPZBG.js.map

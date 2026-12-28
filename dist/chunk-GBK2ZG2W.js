@@ -11,7 +11,7 @@ import {
   openSdkStream,
   thinkingProviderOptions,
   upstreamHttpStatus
-} from "./chunk-E4FKAXDD.js";
+} from "./chunk-TTQFWLXZ.js";
 import {
   MAX_MODEL_CATALOG,
   encodeToolUseId,
@@ -804,4 +804,4 @@ export {
   streamAnthropicResponse,
   generateAnthropicResponse
 };
-//# sourceMappingURL=chunk-LPQRY266.js.map
+//# sourceMappingURL=chunk-GBK2ZG2W.js.map

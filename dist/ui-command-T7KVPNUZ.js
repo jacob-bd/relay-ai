@@ -4,7 +4,7 @@ import {
   invalidateUiPoolMember,
   recordUiPoolTestFailure,
   verifyUiPoolMember
-} from "./chunk-OMKN4PG4.js";
+} from "./chunk-4TEW3S7H.js";
 import {
   AA_SITE_URL,
   IntelligenceError,
@@ -48,8 +48,8 @@ import {
   subscriptionOAuthRiskLines,
   summarizeServerProviders,
   supportsClaudeTransparentMode
-} from "./chunk-T7URUG5U.js";
-import "./chunk-M2FHD2LI.js";
+} from "./chunk-P7EYKD7E.js";
+import "./chunk-5ZYHFJAX.js";
 import {
   DEFAULT_SERVER_UI_PORT,
   checkExistingServer,
@@ -60,11 +60,11 @@ import {
   removeOwnUiLock,
   writeUiLock
 } from "./chunk-K3VLZXMD.js";
-import "./chunk-LPQRY266.js";
+import "./chunk-GBK2ZG2W.js";
 import {
   modelTestGuard,
   recordCompletedTest
-} from "./chunk-IKAT3JB3.js";
+} from "./chunk-M34HVNEG.js";
 import {
   TRUST_SYSTEM_CERTS_NOTICE,
   addCustomEndpointProvider,
@@ -86,18 +86,18 @@ import {
   setModelMarkedFree,
   setModelsHidden,
   updateCustomEndpointProvider
-} from "./chunk-GJ4T5MGH.js";
+} from "./chunk-P7RUNSRU.js";
 import {
   currentCatalogReceipts,
   poolCatalogEntry
-} from "./chunk-RLSMEGEG.js";
+} from "./chunk-VNOOPZBG.js";
 import {
   blacklistAgentForTarget,
   clearPoolActivity,
   fetchProviderCatalog,
   providersForCodexSubagents,
   providersForTarget
-} from "./chunk-KSYCY6ZU.js";
+} from "./chunk-3HFV4HHD.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -127,7 +127,7 @@ import {
   setServerListenMode,
   setServerMaskGatewayIds,
   setTrustSystemCertificates
-} from "./chunk-E4FKAXDD.js";
+} from "./chunk-TTQFWLXZ.js";
 import {
   BACKENDS,
   CODEX_SUBAGENT_MODEL_CAP,
@@ -1273,7 +1273,7 @@ async function handleMeasureContextWindow(req, res) {
     if (!res.writableEnded) controller.abort();
   });
   try {
-    const { checkContextWindow } = await import("./test-model-DIBCQAVI.js");
+    const { checkContextWindow } = await import("./test-model-TWSLEOSJ.js");
     if (controller.signal.aborted || !guard.canMeasure()) {
       if (!res.destroyed) sendJson(res, 200, { ok: false, error: "Model changed during context check." });
       return;
@@ -1304,7 +1304,7 @@ async function handleManualModel(req, res, action) {
     return;
   }
   try {
-    const { addManualModel, removeManualModel } = await import("./manual-models-GJ3GOELQ.js");
+    const { addManualModel, removeManualModel } = await import("./manual-models-22H3MHCD.js");
     const result = action === "add" ? await addManualModel({
       providerId: providerId.trim(),
       modelId: modelId.trim(),
@@ -1640,7 +1640,7 @@ async function handleTestModel(req, res) {
     const initial = parseFreePool(loadPreferences().freePool);
     const startedAt = Date.now();
     const guard = modelTestGuard(member);
-    const { testModel } = await import("./test-model-DIBCQAVI.js");
+    const { testModel } = await import("./test-model-TWSLEOSJ.js");
     const result = await testModel(member.providerId, member.modelId, controller.signal);
     const sameTest = result.ok && result.toolsPassed ? guard.canProbe : guard.canRecord;
     const current = () => memberUnchanged(member, initial, loadPreferences().freePool) && sameTest();
@@ -1656,7 +1656,7 @@ async function handleTestModel(req, res) {
         if (provider && cachedModel) {
           const probeAllowed = guard.measureAllowed;
           if (probeAllowed || providerKind(provider.id) === "ollama") {
-            const { checkContextWindow } = await import("./test-model-DIBCQAVI.js");
+            const { checkContextWindow } = await import("./test-model-TWSLEOSJ.js");
             context = await checkContextWindow(provider.id, member.modelId, controller.signal, { lookupOnly: !probeAllowed });
           }
         }
@@ -2725,4 +2725,4 @@ export {
   runUiCommand,
   stopUiServer
 };
-//# sourceMappingURL=ui-command-4LYOJN7C.js.map
+//# sourceMappingURL=ui-command-T7KVPNUZ.js.map

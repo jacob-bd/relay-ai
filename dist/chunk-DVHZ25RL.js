@@ -12,11 +12,11 @@ import {
   streamOAuth,
   withReasoningProviderOptions,
   withRequestHeaders
-} from "./chunk-RLSMEGEG.js";
+} from "./chunk-VNOOPZBG.js";
 import {
   providerRefreshToken,
   reconcileCachedModelProtocol
-} from "./chunk-KSYCY6ZU.js";
+} from "./chunk-3HFV4HHD.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -27,7 +27,7 @@ import {
   isStreamOnlyModel,
   openCodeGoHeaders,
   withProviderRequestDefaults
-} from "./chunk-E4FKAXDD.js";
+} from "./chunk-TTQFWLXZ.js";
 import {
   ANTIGRAVITY_API_VERSION,
   ANTIGRAVITY_BASE_URLS,
@@ -603,4 +603,4 @@ export {
   createRelayModel,
   createRegistryModel
 };
-//# sourceMappingURL=chunk-IJYXGHXD.js.map
+//# sourceMappingURL=chunk-DVHZ25RL.js.map

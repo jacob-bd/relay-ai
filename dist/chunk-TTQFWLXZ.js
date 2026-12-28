@@ -918,6 +918,44 @@ async function generateTextStreamingIfRequired(args, forceStream = false) {
   return collected;
 }
 
+// src/thinking-binding.ts
+var BINDING_BETA = "thinking-binding-controls-2026-08-01";
+var MISMATCH = "bound to a different conversation";
+function withoutThinkingBlocks(body) {
+  return {
+    ...body,
+    messages: body.messages?.flatMap((message) => {
+      if (message.role !== "assistant" || !Array.isArray(message.content)) return [message];
+      const content = message.content.filter((block) => block?.type !== "thinking" && block?.type !== "redacted_thinking");
+      return content.length ? [{ ...message, content }] : [];
+    })
+  };
+}
+function withoutThinkingBinding(upstream = (...args) => globalThis.fetch(...args)) {
+  return async (input, init) => {
+    if (typeof init?.body !== "string") return upstream(input, init);
+    let body;
+    try {
+      body = JSON.parse(init.body);
+    } catch {
+      return upstream(input, init);
+    }
+    const headers = new Headers(init.headers);
+    let sent = init;
+    if (body.thinking && "block_binding" in body.thinking) {
+      const { block_binding: _, ...thinking } = body.thinking;
+      body = { ...body, thinking };
+      const betas = (headers.get("anthropic-beta") ?? "").split(",").map((b) => b.trim()).filter((b) => b && b !== BINDING_BETA);
+      if (betas.length) headers.set("anthropic-beta", betas.join(","));
+      else headers.delete("anthropic-beta");
+      sent = { ...init, headers, body: JSON.stringify(body) };
+    }
+    const response = await upstream(input, sent);
+    if (response.status !== 400 || !(await response.clone().text()).includes(MISMATCH)) return response;
+    return upstream(input, { ...sent, body: JSON.stringify(withoutThinkingBlocks(body)) });
+  };
+}
+
 // src/provider-factory.ts
 import { wrapLanguageModel, extractReasoningMiddleware } from "ai";
 import { createHash as createHash3 } from "crypto";
@@ -2187,8 +2225,12 @@ async function createLanguageModelSingle(spec) {
     if (spec.authType === "oauth" && spec.refreshToken) {
       anthropicOptions.fetch = createOAuthRetryFetch(apiKey, spec.refreshToken, spec.onTokenRefreshed);
     }
+    const officialApi = !root || root === "https://api.anthropic.com";
+    if (spec.authType === "oauth" || !officialApi) {
+      anthropicOptions.fetch = withoutThinkingBinding(anthropicOptions.fetch);
+    }
     anthropicOptions.fetch = activityFetch(anthropicOptions.fetch);
-    if (!root || root === "https://api.anthropic.com") {
+    if (officialApi) {
       return createAnthropic(anthropicOptions)(modelId);
     }
     const sdkBase = baseURL.endsWith("/v1") ? baseURL : `${root}/v1`;
@@ -3710,4 +3752,4 @@ export {
   upstreamHttpStatus,
   anthropicErrorType
 };
-//# sourceMappingURL=chunk-E4FKAXDD.js.map
+//# sourceMappingURL=chunk-TTQFWLXZ.js.map

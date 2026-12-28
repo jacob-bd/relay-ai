@@ -1,4 +1,5 @@
 import { activityFetch } from './stream-activity.js';
+import { withoutThinkingBinding } from './thinking-binding.js';
 // Maps an OpenCode provider's `npm` package (the field providers.ts already
 // reads) to a Vercel AI SDK LanguageModel instance. The SDK owns wire format,
 // endpoint selection, and provider quirks.
@@ -456,8 +457,12 @@ async function createLanguageModelSingle(spec: ProviderModelSpec): Promise<Langu
     if (spec.authType === 'oauth' && spec.refreshToken) {
       anthropicOptions.fetch = createOAuthRetryFetch(apiKey, spec.refreshToken, spec.onTokenRefreshed);
     }
+    const officialApi = !root || root === 'https://api.anthropic.com';
+    if (spec.authType === 'oauth' || !officialApi) {
+      anthropicOptions.fetch = withoutThinkingBinding(anthropicOptions.fetch);
+    }
     anthropicOptions.fetch = activityFetch(anthropicOptions.fetch);
-    if (!root || root === 'https://api.anthropic.com') {
+    if (officialApi) {
       return createAnthropic(anthropicOptions)(modelId);
     }
     const sdkBase = baseURL!.endsWith('/v1') ? baseURL : `${root}/v1`;

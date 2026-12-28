@@ -27,6 +27,7 @@
 - **Sign-ins are more reliable.** Expired logins refresh and retry in more places, and a refresh no longer overwrites a newer sign-in.
 - **Settings and provider edits are safer.** Simultaneous changes no longer overwrite each other, and Free Pool tests keep newer results.
 - **Claude Desktop recovery no longer gets stuck.** `relay-ai claude-app --restore` and the next launch recover after a crash and keep a copy of any file they could not verify. An unreadable settings file is left alone instead of being overwritten. Closing a session also works after Claude Desktop encrypts Relay's temporary profile.
+- **Newer Claude models work with a Claude Code sign-in again.** Sonnet 5.6 and Opus 5.6 failed in Codex and other tools with "block_binding: Extra inputs are not permitted". Relay no longer sends that setting to the sign-in or to third-party gateways.
 - **Gemini and DeepSeek tool use in Antigravity.** Gemini models such as 2.5 Flash no longer fail after their first tool call. DeepSeek no longer fails when it uses a tool without reasoning first, or in long sessions.
 - **Accounts sharing a model name stay separate.** The API server no longer sends one account's request through another.
 - **Long sessions use less memory.** Old conversation state is released.
