@@ -2,7 +2,7 @@ import { parseFreePool } from './pool/membership.js';
 import type { UserPreferences, FavoriteModel } from './types.js';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import {
-  accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync,
+  accessSync, constants, existsSync, lstatSync, mkdirSync,
   readFileSync, readlinkSync, realpathSync, renameSync,
 } from 'node:fs';
 import { writePrivateFileAtomically } from './atomic-file.js';
@@ -25,13 +25,15 @@ function ensureAppHomeMigrated(): void {
   const legacyConfig = join(getLegacyAppHome(), 'config.json');
   if (!existsSync(legacyConfig)) return;
 
-  writeConfigFile(readFileSync(legacyConfig));
-
+  const data = readFileSync(legacyConfig);
   const legacyVertex = join(getLegacyAppHome(), 'vertex-models.json');
   const vertexPath = join(getAppHome(), 'vertex-models.json');
-  if (existsSync(legacyVertex) && !existsSync(vertexPath)) {
-    copyFileSync(legacyVertex, vertexPath);
+  if (existsSync(legacyVertex) && !lstatSync(vertexPath, { throwIfNoEntry: false })) {
+    mkdirSync(getAppHome(), { recursive: true, mode: 0o700 });
+    writePrivateFileAtomically(vertexPath, readFileSync(legacyVertex));
   }
+  // The presence of config.json tells both the CLI and Core migration is complete.
+  writeConfigFile(data);
 }
 
 function ensureConfigMigrated(): void {

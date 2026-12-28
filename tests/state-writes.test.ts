@@ -87,6 +87,39 @@ describe('preferences publication', () => {
     expect(fs.existsSync(source === 'app' ? path : `${path}.migrated`)).toBe(true);
   });
 
+  it('retries a failed Vertex catalog migration before committing the new profile', () => {
+    const old = getLegacyAppHome();
+    const catalog = join(old, 'vertex-models.json');
+    const current = join(getAppHome(), 'vertex-models.json');
+    fs.mkdirSync(catalog, { recursive: true }); // simulate an unreadable legacy file
+    fs.writeFileSync(join(old, 'config.json'), '{"lastModel":"vertex-model"}');
+    expect(() => loadPreferences()).toThrow();
+    expect.soft(fs.existsSync(getConfigPath())).toBe(false);
+    fs.rmdirSync(catalog);
+    const data = '[{"id":"vertex-model","display_name":"Vertex Model"}]';
+    fs.writeFileSync(catalog, data);
+    expect(loadPreferences().lastModel).toBe('vertex-model');
+    expect(fs.readFileSync(current, 'utf8')).toBe(data);
+  });
+
+  it('preserves a newer Vertex catalog when retrying a failed preferences migration', () => {
+    const old = getLegacyAppHome();
+    fs.mkdirSync(old, { recursive: true });
+    fs.writeFileSync(join(old, 'config.json'), '{"lastModel":"existing"}');
+    fs.writeFileSync(join(old, 'vertex-models.json'), '[]');
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      if (to === getConfigPath()) throw new Error('full');
+      fs.renameSync(from, to);
+    });
+    expect(() => loadPreferences()).toThrow('full');
+    const current = join(getAppHome(), 'vertex-models.json');
+    const edited = '[{"id":"new","display_name":"New"}]';
+    fs.writeFileSync(current, edited);
+    vi.mocked(renameSync).mockImplementation(fs.renameSync);
+    expect(loadPreferences().lastModel).toBe('existing');
+    expect(fs.readFileSync(current, 'utf8')).toBe(edited);
+  });
+
   it.skipIf(process.platform === 'win32').each([true, false])('keeps a relative symlink to a target (exists=%s)', exists => {
     fs.mkdirSync(getAppHome());
     fs.chmodSync(getAppHome(), 0o750);
