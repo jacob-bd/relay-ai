@@ -54,7 +54,11 @@ type SessionLockState =
 const sessionIdPattern = /^[a-z0-9-]+$/i;
 const gatewayName = 'Relay AI Gateway';
 // If another launcher takes over, its lock cannot identify our orphan's port.
-let launchedGateway: Pick<ClaudeSessionLock, 'uuid' | 'proxyPort'> | undefined;
+let launchedGateway: {
+  uuid: string;
+  proxyPort: number;
+  backupVersion: ReturnType<typeof desktopFileVersion>;
+} | undefined;
 
 function inspectSessionLock(): SessionLockState {
   let text: string;
@@ -137,9 +141,9 @@ export function startSession(proxyPort: number, startedAt: string): ClaudeSessio
     throw error;
   }
   try {
-    backupMetaJson();
+    const backupVersion = createMetaBackup();
     writeRelayAiConfig(proxyPort, uuid);
-    launchedGateway = { uuid, proxyPort };
+    launchedGateway = { uuid, proxyPort, backupVersion };
     return lock;
   } catch (error) {
     cleanupSession(uuid);
@@ -158,11 +162,16 @@ export function isProcessAlive(pid: number): boolean {
 }
 
 export function backupMetaJson(): void {
+  createMetaBackup();
+}
+
+function createMetaBackup() {
   const metaPath = getMetaJsonPath();
   const backupPath = `${metaPath}.bak`;
   if (readMetaJson() && !existsSync(backupPath)) {
     try {
       publishExclusive(backupPath, temp => copyFileSync(metaPath, temp, constants.COPYFILE_EXCL));
+      return desktopFileVersion(backupPath);
     } catch {
       throw new Error('Cannot back up Claude Desktop _meta.json.');
     }
@@ -267,6 +276,12 @@ export function restoreMetaJson(uuid?: string, expectedLock?: ClaudeSessionLock)
     }
     if (!backup && isDeepStrictEqual(current, { appliedId: '', entries: [] })) rmSync(metaPath);
     else writeMetaJson(current);
+  } else if (backup && !isDeepStrictEqual(current, backup)) {
+    // A retry may find the gateway already unlisted and a different backup.
+    // Only the launcher can still identify its original backup in this case.
+    if (launchedGateway?.uuid !== uuid || !isDeepStrictEqual(launchedGateway.backupVersion, backupVersion)) {
+      throw new Error('Cannot verify the Claude Desktop backup.');
+    }
   }
   if (lock && sessionUnchanged(lock)) {
     // Desktop may have written a new backup while we saved the edited list.

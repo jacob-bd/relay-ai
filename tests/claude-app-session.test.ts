@@ -387,6 +387,7 @@ describe('claude-app session ownership', () => {
   it.each([true, false])('keeps a new backup after saving Desktop edits (had backup = %s)', hasBackup => {
     const meta = getMetaJsonPath();
     if (hasBackup) writeFileSync(meta, '{"appliedId":"","entries":[]}');
+    writeFileSync(getClaudeDesktopConfigJsonPath(), '{"deploymentMode":"1p"}');
     const session = startSession(11111, 'now');
     const current = JSON.parse(readFileSync(meta, 'utf8'));
     writeFileSync(meta, JSON.stringify({ ...current, custom: true }));
@@ -401,6 +402,41 @@ describe('claude-app session ownership', () => {
     expect(JSON.parse(readFileSync(meta, 'utf8'))).toEqual({ appliedId: '', entries: [], custom: true });
     expect(readFileSync(`${meta}.bak`, 'utf8')).toBe(replacement);
     expect(existsSync(join(getConfigLibraryPath(), `${session.uuid}.json`))).toBe(true);
+    expect(readSessionLock()).toEqual(session);
+    expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).deploymentMode).toBe('1p');
+
+    const edited = readFileSync(meta, 'utf8');
+    expectBlockedRecovery();
+    expect(readFileSync(`${meta}.bak`, 'utf8')).toBe(replacement);
+    expect(readFileSync(meta, 'utf8')).toBe(edited);
+    expect(existsSync(join(getConfigLibraryPath(), `${session.uuid}.json`))).toBe(true);
+    expect(readSessionLock()).toEqual(session);
+
+    renameSync(`${meta}.bak`, join(home, 'saved-backup'));
+    expect(recoverSession().recovered).toBe(true);
+    expect(readFileSync(meta, 'utf8')).toBe(edited);
+    expect(readSessionLock()).toBeNull();
+    expect(readdirSync(getConfigLibraryPath())).toEqual(['_meta.json']);
+  });
+
+  it.each(['edited', 'replaced'])('keeps a backup %s after Desktop unlisted the gateway', change => {
+    const meta = getMetaJsonPath();
+    const original = '{"appliedId":"","entries":[]}';
+    writeFileSync(meta, original);
+    const session = startSession(11111, 'now');
+    const edited = '{"appliedId":"","entries":[],"custom":true}';
+    writeFileSync(meta, edited);
+    const replacement = change === 'edited' ? '{"appliedId":"","entries":[],"keep":true}' : original;
+    if (change === 'edited') writeFileSync(`${meta}.bak`, replacement);
+    else {
+      const next = join(home, 'next');
+      writeFileSync(next, replacement);
+      renameSync(next, `${meta}.bak`);
+    }
+
+    expectBlockedRecovery();
+    expect(readFileSync(`${meta}.bak`, 'utf8')).toBe(replacement);
+    expect(readFileSync(meta, 'utf8')).toBe(edited);
     expect(readSessionLock()).toEqual(session);
   });
 
