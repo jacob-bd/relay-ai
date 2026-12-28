@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { loadPreferences, savePreferences } from '../src/config.js';
 import { getAppHome, getConfigPath, getLegacyAppHome, getLegacyConfPath, getProvidersPath } from '../src/paths.js';
-import { emptyRegistry, saveRegistry } from '../src/registry/io.js';
+import { emptyRegistry, loadRegistry, saveRegistry } from '../src/registry/io.js';
+import { removeProviderFromRegistry } from '../src/registry/crud.js';
 
 // Keep real files and descriptors. Interleave saves or fail a single operation
 // without racing worker processes or relying on timing.
@@ -119,6 +120,29 @@ describe('preferences publication', () => {
 });
 
 describe('registry publication', () => {
+  it.each([true, false])('prunes favorites only after provider removal succeeds (save fails=%s)', async fails => {
+    const saved = { providerId: 'custom-local', modelId: 'demo' };
+    const other = { providerId: 'custom-other', modelId: 'other' };
+    saveRegistry({ ...emptyRegistry(), providers: [{
+      id: saved.providerId, name: 'Local', templateId: 'custom-openai', enabled: true, authRef: 'env:FAKE',
+      api: { npm: '@ai-sdk/openai-compatible', url: 'http://127.0.0.1/v1' }, addedAt: '2026-11-01T00:00:00Z',
+    }] });
+    savePreferences({ favoriteModels: [saved], freePool: { enabled: true, members: [saved], receipts: [], effort: 'auto' } });
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      if (to === getProvidersPath()) {
+        if (fails) throw new Error('disk full');
+        savePreferences({ favoriteModels: [saved, other] });
+      }
+      fs.renameSync(from, to);
+    });
+    const removal = removeProviderFromRegistry(saved.providerId, { deleteCredential: false });
+    if (fails) await expect(removal).rejects.toThrow('disk full');
+    else await expect(removal).resolves.toMatchObject({ removed: true });
+    expect(loadRegistry().providers.some(provider => provider.id === saved.providerId)).toBe(fails);
+    expect(loadPreferences().freePool?.members).toEqual([saved]);
+    expect(loadPreferences().favoriteModels).toEqual(fails ? [saved] : [other]);
+  });
+
   it('publishes complete independent snapshots when another writer finishes just before rename', () => {
     const path = join(home, 'custom', 'registry.json');
     const first = { ...emptyRegistry(), importedAt: 'first' };
