@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ create: vi.fn(), stream: vi.fn() }));
 vi.mock('../src/core/model.js', () => ({ createRelayModel: mocks.create }));
 vi.mock('ai', async original => ({ ...await original<typeof import('ai')>(), streamText: mocks.stream }));
-vi.mock('../src/registry/io.js', () => ({ loadRegistry: () => ({ providers: [{ id: 'groq-2', enabled: true, api: {}, modelsCache: { models: [{ id: 'test' }] } }] }) }));
+vi.mock('../src/registry/io.js', () => ({ loadRegistry: () => ({ providers: [{
+  id: 'groq-2', enabled: true, api: {}, modelsCache: { models: [{ id: 'test', cost: { input: 0, output: 0 } }] },
+}] }) }));
 import { probeModel, testModel } from '../src/test-model.js';
 import { probePoolEffort, probePoolModel } from '../src/pool/probe.js';
 const parts = (...events: any[]) => ({ stream: (async function* () { yield* events; })() });

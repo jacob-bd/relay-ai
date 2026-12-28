@@ -6,7 +6,7 @@ import { poolFailure } from './pool/errors.js';
 import { tool, jsonSchema } from 'ai';
 import { createRelayModel } from './core/model.js';
 import { loadRegistry } from './registry/io.js';
-import { allowsContextProbe, modelTestGuard } from './registry/test-state.js';
+import { modelTestGuard } from './registry/test-state.js';
 import { providerKind } from './registry/provider-kind.js';
 import { resolveProviderCredential } from './env.js';
 import { getProviderModels, providerModelsById } from './registry/provider-models.js';
@@ -64,8 +64,9 @@ export function isNotChatRefusal(error: unknown): boolean {
  */
 export async function probeModel(
   providerId: string, modelId: string, signal: AbortSignal,
-  current = modelTestGuard({ providerId, modelId }).canVerify,
+  current = modelTestGuard({ providerId, modelId }).canMeasure,
 ): Promise<{ limit?: number; chat?: boolean }> {
+  if (signal.aborted || !current()) return {};
   const inspect = (error: unknown): { limit?: number; chat?: boolean } => {
     const limit = parseContextLimit(errorText(error));
     if (limit !== undefined) return { limit, chat: true };
@@ -152,10 +153,11 @@ export async function checkContextWindow(
   const provider = loadRegistry().providers.find(p => p.id === providerId);
   const cached = provider?.enabled ? providerModelsById(provider).get(modelId) : undefined;
   if (!provider || !cached) throw new Error('Model is unavailable.');
-  if (!opts?.lookupOnly && !allowsContextProbe(provider, cached)) {
+  const guard = modelTestGuard({ providerId, modelId }, [provider]);
+  if (!opts?.lookupOnly && !guard.measureAllowed) {
     throw new Error('Measuring context sizes is only available for custom endpoints and free models.');
   }
-  const current = modelTestGuard({ providerId, modelId }, [provider]).canVerify;
+  const current = opts?.lookupOnly ? guard.canVerify : guard.canMeasure;
   // lookupOnly skips the huge-output probe (which must never reach a paid model) and only reads what the server states.
   const probe = opts?.lookupOnly ? {} as { limit?: number; chat?: boolean } : await probeModel(providerId, cached.id, bounded, current);
   const measured = probe.limit ?? (providerKind(provider.id) === 'ollama' && !bounded.aborted && current()

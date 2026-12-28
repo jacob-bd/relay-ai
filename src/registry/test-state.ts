@@ -19,11 +19,6 @@ function currentFreeStatus(provider: RegistryProvider, cached: CachedModel) {
   return poolFreeStatus({ model: model!, providerId: provider.id, templateId: provider.templateId });
 }
 
-/** The context probe requests an oversized output. Paid built-ins must never receive it. */
-export function allowsContextProbe(provider: RegistryProvider, model: CachedModel): boolean {
-  return !!customEndpointKind(provider) || currentFreeStatus(provider, model) === 'verified_free';
-}
-
 /** CLI and UI ordinary Tests publish the same verdict before yielding to pool work.
  * Persist only the display fields, never the provider response or failure object. */
 export function recordCompletedTest(
@@ -83,5 +78,12 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
     if (scope === 'pool' && revision && after.revision && after.eligibility.free !== 'verified_free') return false;
     return scope === 'probe' || (before.window === after.window && before.estimated === after.estimated);
   };
-  return { canRecord: matches('result'), canRetire: matches('retire'), canProbe: matches('probe'), canVerify: matches('pool') };
+  const canVerify = matches('pool');
+  // Two equal snapshots can both be paid. Require positive authorization at
+  // capture, then check the target and eligibility again before dispatch.
+  const measureAllowed = !!before?.row && (!!customEndpointKind(before.provider) || before.eligibility.free === 'verified_free');
+  return {
+    canRecord: matches('result'), canRetire: matches('retire'), canProbe: matches('probe'), canVerify,
+    measureAllowed, canMeasure: () => measureAllowed && canVerify(),
+  };
 }

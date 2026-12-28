@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { setContextWindowOverride, setModelMarkedFree } from '../src/registry/crud.js';
-import { checkContextWindow, testModel } from '../src/test-model.js';
+import { checkContextWindow, measureContextWindow, probeModel, testModel } from '../src/test-model.js';
+import * as pricing from '../src/registry/pricing.js';
 import { createRelayModel } from '../src/core/model.js';
 import { streamText } from 'ai';
 import { runPoolCommand } from '../src/pool/command.js';
@@ -68,6 +69,36 @@ describe('Oversized probe eligibility', () => {
     models: [{ model_id: 'qwen3-14b', pricing: [{ platform: 'groq', tier: 'standard',
       input_per_1m_tokens: value, output_per_1m_tokens: value }] }],
   }));
+  it('rechecks the price when the feed changes immediately after the eligibility read', async () => {
+    const registry = loadRegistry();
+    Object.assign(registry.providers[0]!.modelsCache!.models[0]!, {
+      costSource: 'pricing-feed', cost: { input: 0, output: 0 }, freeStatus: 'verified_free', isFree: true,
+    });
+    saveRegistry(registry);
+    price(0);
+    const read = pricing.loadPricingCache;
+    vi.spyOn(pricing, 'loadPricingCache').mockImplementationOnce(() => {
+      const initial = read();
+      price(2);
+      return initial;
+    });
+    await runPoolCommand(['context', 'groq', 'qwen3-14b']);
+    expect.soft(createRelayModel).not.toHaveBeenCalled();
+    expect(streamText).not.toHaveBeenCalled();
+  });
+
+  it.each(['paid', 'unknown', 'absent'])('blocks standalone oversized requests for a %s model', async kind => {
+    const registry = loadRegistry();
+    if (kind === 'unknown') delete registry.providers[0]!.modelsCache!.models[0]!.cost;
+    if (kind === 'absent') registry.providers = [];
+    saveRegistry(registry);
+    const signal = new AbortController().signal;
+    await probeModel('groq', 'qwen3-14b', signal);
+    await measureContextWindow('groq', 'qwen3-14b', signal);
+    expect.soft(createRelayModel).not.toHaveBeenCalled();
+    expect(streamText).not.toHaveBeenCalled();
+  });
+
   it.each(['before', 'during', 'missing', 'provider'])('uses current probe pricing (%s)', async stage => {
     const registry = loadRegistry();
     Object.assign(registry.providers[0]!.modelsCache!.models[0]!, {
