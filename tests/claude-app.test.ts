@@ -72,6 +72,8 @@ vi.mock('../src/server/router.js', () => ({
   }),
 }));
 
+import { confirm } from '@clack/prompts';
+import { isClaudeAppRunning, quitClaudeAppGracefully } from '../src/claude-desktop/app-launch.js';
 import { cleanupSession, recoverSession, waitForShutdown } from '../src/claude-desktop/app-session.js';
 import { modelToServerModelInfo, runClaudeAppCommand } from '../src/claude-app.js';
 
@@ -271,6 +273,26 @@ describe('runClaudeAppCommand', () => {
 
     expect(code).toBe(1);
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('session lock is unreadable'));
+  });
+
+  it.each(['sigterm', 'sigint'] as const)('only asks to close a running app on Ctrl+C (%s)', async signal => {
+    state.providers = [appProvider('local', [appModel('m')])];
+    vi.mocked(waitForShutdown).mockResolvedValueOnce(signal);
+    vi.mocked(isClaudeAppRunning).mockReturnValue(true);
+    vi.mocked(confirm).mockResolvedValue(true);
+    try {
+      const code = await runClaudeAppCommand([], { launchProvider: 'local', launchModel: 'm' });
+      expect(code).toBe(0);
+      expect(cleanupSession).toHaveBeenCalledOnce();
+      expect(state.close).toHaveBeenCalledOnce();
+      const calls = signal === 'sigint' ? 1 : 0;
+      expect(isClaudeAppRunning).toHaveBeenCalledTimes(calls);
+      expect(confirm).toHaveBeenCalledTimes(calls);
+      expect(quitClaudeAppGracefully).toHaveBeenCalledTimes(calls);
+    } finally {
+      vi.mocked(isClaudeAppRunning).mockReset();
+      vi.mocked(confirm).mockReset();
+    }
   });
 
   it.each(['stop', 'failure', 'close error'])('restores the session and awaits its proxy on %s', async mode => {

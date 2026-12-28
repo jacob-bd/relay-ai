@@ -374,7 +374,7 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     console.log(`${pc.cyan('Press Ctrl+C to stop and restore config.')}`);
     printUiUrlLast();
 
-    await waitForShutdown();
+    const signal = await waitForShutdown();
     console.log('');
     
     // We do cleanup before prompting so that Claude gets restored ASAP
@@ -382,7 +382,7 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     cleanupSession(uuid);
     sessionActive = false;
 
-    if (isClaudeAppRunning()) {
+    if (signal === 'sigint' && isClaudeAppRunning()) {
       const shouldClose = await p.confirm({ message: 'Claude Desktop is still running. Close it?' });
       if (shouldClose && !p.isCancel(shouldClose)) {
         quitClaudeAppGracefully();
