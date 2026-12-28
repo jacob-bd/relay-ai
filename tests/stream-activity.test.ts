@@ -104,13 +104,15 @@ describe('Chat Completions SSE terminal marker', () => {
       return { reader, cancel };
     };
     const end = 'data: [DONE]\n\n';
+    const crlf = prefix.replaceAll('\n', '\r\n');
     const outputs = await Promise.all([
       run([prefix + end]), run([prefix, prefix + 'data: [DO', 'NE]\n\n']),
       run([prefix, '\ufeff' + end]), run([prefix + 'event: other\n', end]),
+      run([crlf + 'data: [DO', 'NE]\r\n\r\n' + crlf]), run([crlf + end + crlf]),
+      run(['data: other\n', end + crlf]), run([crlf, '\ufeff' + end]),
     ]);
     try {
-      await vi.waitFor(() => expect(outputs[1].cancel).toHaveBeenCalledOnce());
-      expect(outputs.map(o => o.cancel.mock.calls.length)).toEqual([1, 1, 0, 0]);
+      await vi.waitFor(() => expect(outputs.map(o => o.cancel.mock.calls.length)).toEqual([1, 1, 0, 0, 1, 1, 0, 0]));
     } finally { await Promise.all(outputs.map(o => o.reader.cancel())); }
   });
 });

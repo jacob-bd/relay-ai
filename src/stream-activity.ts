@@ -14,7 +14,23 @@ function chatDoneScanner() {
   let named = false;
   let event: 'empty' | 'done' | 'other' = 'empty';
   return (bytes: Uint8Array): boolean => {
-    for (let i = 0; i < bytes.length; i++) {
+    let i = 0;
+    // A packet often contains many complete JSON events. At an event boundary
+    // skip through the last blank line before any possible marker, retaining
+    // partial lines (including a split marker) for the state machine below.
+    if (size === 0 && !cr && !named && event === 'empty' && bytes.length > line.length) {
+      const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const marker = view.indexOf('[DONE]');
+      const limit = marker < 0 ? view.length : marker;
+      const lf = view.lastIndexOf('\n\n', limit);
+      if (lf !== -1) i = lf + 2;
+      else {
+        const crlf = view.lastIndexOf('\r\n\r\n', limit);
+        if (crlf !== -1) i = crlf + 4;
+      }
+      if (i) first = false;
+    }
+    for (; i < bytes.length; i++) {
       const byte = bytes[i];
       if (cr && byte === 10) { cr = false; continue; }
       cr = byte === 13;
