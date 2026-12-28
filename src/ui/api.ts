@@ -433,11 +433,7 @@ async function handleGetModels(
       name: p.name,
       favoriteName: favoriteProviderDisplayName(p),
       hasKey: Boolean(p.apiKey),
-      freeAccess: !p.apiKey && (() => {
-        const t = (registry.providers.find(rp => rp.id === p.id)?.templateId ?? p.id);
-        const { getTemplateById } = require('../provider-templates.js');
-        return getTemplateById(t)?.anonymousFreeModels === true;
-      })(),
+      freeAccess: !p.apiKey && getTemplateById(registryById.get(p.id)?.templateId ?? p.id)?.anonymousFreeModels === true,
       authType: p.authType ?? 'api',
       ...accountField(p),
       ...canAddAccountField(p.id, p.authType, uiMode),

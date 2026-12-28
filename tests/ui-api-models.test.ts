@@ -58,6 +58,13 @@ describe('GET /api/models appId filtering', () => {
     expect(result.body.providers[0].models).toHaveLength(2);
   });
 
+  it('lists anonymous Kilo Code models without loading a CommonJS module', async () => {
+    Object.assign(state.catalog[0], { id: 'kilo', apiKey: '' });
+    const result = await call('GET', '/api/models');
+    expect(result.code).toBe(200);
+    expect(result.body.providers[0]).toMatchObject({ id: 'kilo', freeAccess: true, hasKey: false });
+  });
+
   it('counts usable models rather than the larger raw discovery cache', async () => {
     state.registry.providers = [{ id: 'cloudflare-workers-ai', api: {},
       modelsCache: { models: Array.from({ length: 12 }, (_, i) => ({ id: `raw-${i}` })) } }];
