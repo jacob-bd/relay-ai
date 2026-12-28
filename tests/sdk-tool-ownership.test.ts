@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { simulateReadableStream } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
+import { generateAnthropicResponse, streamAnthropicResponse, translateTools } from '../src/sdk-adapter.js';
+import { generateResponsesResponse, streamResponsesResponse } from '../src/codex-responses-adapter.js';
+import { generateOpenAiResponse, streamOpenAiResponse } from '../src/openai-adapter.js';
+import { markStreamOnlyModel } from '../src/stream-only-model.js';
+
+const params = {
+  messages: [{ role: 'user' as const, content: 'test' }],
+  tools: translateTools([{ name: 'client_read', input_schema: { type: 'object' } }]),
+};
+const usage = {
+  inputTokens: { total: 7, noCache: 7, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 1, text: 1, reasoning: 0 },
+};
+const finishReason = { unified: 'tool-calls', raw: 'tool_calls' } as const;
+const hosted = {
+  type: 'tool-call', toolCallId: 'hosted', toolName: 'hosted_lookup', input: '{"secret":"internal"}',
+  providerExecuted: true, dynamic: true,
+} as const;
+const client = { type: 'tool-call', toolCallId: 'client', toolName: 'client_read', input: '{"key":"ok"}' } as const;
+
+function mixedTools(markStart: boolean, clientCall = true) {
+  // xAI can first signal provider execution at tool-call. OpenAI can signal
+  // it on tool-input-start with unmarked intervening argument deltas.
+  const chunks: LanguageModelV4StreamPart[] = [
+    { type: 'stream-start', warnings: [] },
+    { type: 'tool-input-start', id: hosted.toolCallId, toolName: hosted.toolName, providerExecuted: markStart },
+    { type: 'tool-input-delta', id: hosted.toolCallId, delta: hosted.input },
+    { type: 'tool-input-end', id: hosted.toolCallId },
+    hosted, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'found' },
+    { type: 'text-end', id: 't' }, ...(clientCall ? [client] : []), { type: 'finish', finishReason, usage },
+  ];
+  return new MockLanguageModelV4({
+    doGenerate: { content: [hosted, { type: 'text', text: 'found' }, ...(clientCall ? [client] : [])], finishReason, usage, warnings: [] },
+    doStream: { stream: simulateReadableStream({ chunks, initialDelayInMs: null, chunkDelayInMs: null }) },
+  });
+}
+
+describe.each([
+  ['Claude', generateAnthropicResponse, streamAnthropicResponse],
+  ['Codex', generateResponsesResponse, streamResponsesResponse],
+  ['Chat Completions', generateOpenAiResponse, streamOpenAiResponse],
+] as const)('%s SDK tool ownership', (name, generate, stream) => {
+  function check(wire: string) {
+    expect(wire).not.toContain('hosted');
+    expect(wire).not.toContain('internal');
+    expect(wire).toContain('found');
+    expect(wire).toContain('client_read');
+  }
+  it.each([false, true])('never delegates a provider tool to the client (marked at start %s)', async marked => {
+    const chunks: string[] = [];
+    await stream(mixedTools(marked), params, 'mock', chunk => chunks.push(chunk));
+    const wire = chunks.join('');
+    check(wire);
+    if (name === 'Codex') {
+      const events = wire.split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)));
+      const output = events.at(-1).response.output;
+      expect(output.map((item: { type: string }) => item.type)).toEqual(['message', 'function_call']);
+      for (const event of events.filter(event => event.type === 'response.output_item.done')) {
+        expect(output[event.output_index]).toEqual(event.item);
+      }
+    }
+  });
+  it.each([false, true])('keeps only client calls in a collected reply (forced stream %s)', async forced => {
+    const model = mixedTools(false);
+    check(JSON.stringify(await generate(forced ? markStreamOnlyModel(model) : model, params, 'mock')));
+  });
+  it('does not ask the client for a tool result when all calls ran upstream', async () => {
+    const chunks: string[] = [];
+    await stream(mixedTools(false, false), params, 'mock', chunk => chunks.push(chunk));
+    for (const wire of [chunks.join(''), JSON.stringify(await generate(mixedTools(false, false), params, 'mock'))]) {
+      expect(wire).toContain('found');
+      expect(wire).not.toMatch(/hosted|internal|tool_use|tool_calls|function_call/);
+    }
+  });
+});

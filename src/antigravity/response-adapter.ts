@@ -1,4 +1,4 @@
-import { isToolInput, type FullStreamPart } from '../proxy-shared.js';
+import { isProviderTool, isToolInput, type FullStreamPart } from '../proxy-shared.js';
 
 export type GeminiCall = { name: string; args: Record<string, unknown> };
 
@@ -51,13 +51,14 @@ export function mapFinishReason(reason: string): string {
   return 'OTHER';
 }
 
-type ToolPart = Pick<FullStreamPart, 'id' | 'toolCallId' | 'toolName' | 'input' | 'invalid' | 'delta'>;
+type ToolPart = Pick<FullStreamPart, 'id' | 'toolCallId' | 'toolName' | 'input' | 'invalid' | 'delta' | 'providerExecuted'>;
 export type GeminiPart = { text: string; thought?: true } | { functionCall: GeminiCall };
 
 /** Both Gemini surfaces receive SDK v7 input fragments by id and completed
  * calls by toolCallId. Publish a batch only after a successful finish. */
 export class GeminiToolCalls {
   private readonly inputs = new Map<string, { name?: string; json: string }>();
+  private readonly hosted = new Set<string>();
   private readonly seen = new Set<string>();
   private readonly calls: GeminiCall[] = [];
   private pending: GeminiPart[] = [];
@@ -89,6 +90,7 @@ export class GeminiToolCalls {
 
   start(part: ToolPart) {
     const id = part.id ?? part.toolCallId ?? '';
+    if (isProviderTool(this.hosted, id, part)) return;
     const existing = this.inputs.get(id);
     if (existing) {
       if (existing.name && part.toolName && existing.name !== part.toolName) this.invalid = 'Conflicting tool names';
@@ -97,7 +99,9 @@ export class GeminiToolCalls {
   }
 
   append(part: ToolPart) {
-    const buffer = this.inputs.get(part.id ?? part.toolCallId ?? '');
+    const id = part.id ?? part.toolCallId ?? '';
+    if (isProviderTool(this.hosted, id, part)) return;
+    const buffer = this.inputs.get(id);
     if (buffer) buffer.json += part.delta ?? '';
     else this.invalid = 'Unmatched tool arguments';
   }
@@ -106,6 +110,7 @@ export class GeminiToolCalls {
     const id = part.toolCallId ?? part.id ?? '';
     const buffer = this.inputs.get(id);
     this.inputs.delete(id);
+    if (isProviderTool(this.hosted, id, part)) return;
     const name = part.toolName ?? buffer?.name;
     if (part.invalid || !name?.trim() || !id.trim() || this.seen.has(id) || (buffer?.name && buffer.name !== name)
         || (this.allowed && !this.allowed.has(name))) {

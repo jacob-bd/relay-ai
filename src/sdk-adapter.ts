@@ -11,6 +11,7 @@ import {
   type FullStreamPart,
   grabRoundTripSignature,
   streamFinishError,
+  isProviderTool,
   isToolInput,
 } from './proxy-shared.js';
 import {
@@ -515,11 +516,13 @@ export async function writeAnthropicStream(
   // what follows it, preserving the positions of interleaved reasoning blocks.
   const pending: (FullStreamPart | ReturnType<typeof deferredToolUse>)[] = [];
   const seen = new Set<string>();
+  const hosted = new Set<string>();
   let incomplete = false;
   for await (const part of fullStream) {
     switch (part.type) {
       case 'tool-input-start': {
         const id = part.id ?? part.toolCallId ?? '';
+        if (isProviderTool(hosted, id, part)) break;
         const previous = pendingToolStarts.get(id);
         if (previous?.toolName && part.toolName && previous.toolName !== part.toolName) return fail('Invalid tool call');
         pendingToolStarts.set(id, previous ? {
@@ -533,8 +536,11 @@ export async function writeAnthropicStream(
         break;
       case 'tool-call': {
         const inputId = part.toolCallId ?? '';
+        const start = pendingToolStarts.get(inputId);
+        pendingToolStarts.delete(inputId);
+        if (isProviderTool(hosted, inputId, part)) break;
         try {
-          pending.push(deferredToolUse(part, seen, subagentRouting, log, pendingToolStarts.get(inputId)));
+          pending.push(deferredToolUse(part, seen, subagentRouting, log, start));
         } catch (error) {
           if (!(error instanceof UnavailableSubagentModelError)) return fail('Invalid tool call');
           emit('error', {
@@ -543,7 +549,6 @@ export async function writeAnthropicStream(
           });
           return;
         }
-        pendingToolStarts.delete(inputId);
         break;
       }
 
@@ -560,7 +565,7 @@ export async function writeAnthropicStream(
         if (part.totalUsage) {
           usage = toAnthropicUsage(part.totalUsage, estimatedInputTokens);
         }
-        if (!incomplete && (seen.size || part.finishReason === 'tool-calls')) finishReason = 'tool_use';
+        if (!incomplete && (seen.size || (!hosted.size && part.finishReason === 'tool-calls'))) finishReason = 'tool_use';
         else if (part.finishReason === 'length') finishReason = 'max_tokens';
         break;
       }
@@ -632,7 +637,7 @@ export async function generateAnthropicResponse(
   );
   if (finishReason === 'error') throw new Error('Upstream generation failed');
   const seen = new Set<string>();
-  const tools = truncated(finishReason) ? [] : toolCalls.map(tc =>
+  const tools = truncated(finishReason) ? [] : toolCalls.filter(tc => !tc.providerExecuted).map(tc =>
     deferredToolUse(tc as FullStreamPart, seen, subagentRouting, options?.log));
   return {
     id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: modelId,
@@ -640,7 +645,7 @@ export async function generateAnthropicResponse(
       ...(text ? [{ type: 'text', text }] : []),
       ...tools.map(create => create()),
     ],
-    stop_reason: tools.length > 0 || finishReason === 'tool-calls' ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
+    stop_reason: tools.length || (!toolCalls.length && finishReason === 'tool-calls') ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
     usage: toAnthropicUsage(usage),
   };
 }

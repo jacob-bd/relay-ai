@@ -17,6 +17,7 @@ import {
   parseDsmlToolCalls,
   streamFinishError,
   isToolInput,
+  isProviderTool,
   type FullStreamPart,
 } from './proxy-shared.js';
 import {
@@ -875,7 +876,7 @@ interface StreamingToolState {
   callId: string;
   signature?: string;
   name: string;
-  outputIndex: number;
+  outputIndex?: number;
   args: string;
   ended?: boolean;
   complete?: boolean;
@@ -1117,6 +1118,7 @@ export async function writeResponsesStream(
   let finished = false;
   const toolStates: StreamingToolState[] = [];
   const toolStatesById = new Map<string, StreamingToolState>();
+  const hosted = new Set<string>();
   let currentToolState: StreamingToolState | null = null;
   const streamStartedAt = Date.now();
   let lastProgressAt = streamStartedAt;
@@ -1253,21 +1255,14 @@ export async function writeResponsesStream(
     if (!name?.trim()) invalidTool = true;
     const kind = resolveOutputKind(name ?? '', options?.toolContext);
     const itemId = toolItemId(kind, rawId);
-    const state = rememberToolState({
+    return rememberToolState({
       itemId,
       callId: rawId,
       signature,
       name: name ?? 'unknown',
-      outputIndex: outputIndex++,
       args: '',
       kind,
     });
-    emit('response.output_item.added', {
-      type: 'response.output_item.added',
-      output_index: state.outputIndex,
-      item: buildToolItem(kind, state.name, state.callId, state.itemId),
-    });
-    return state;
   };
 
   const findToolState = (part: FullStreamPart): StreamingToolState | null => {
@@ -1276,17 +1271,25 @@ export async function writeResponsesStream(
     return currentToolState;
   };
 
-  const appendToolArgs = (state: StreamingToolState, delta: string): void => {
-    if (!delta) return;
-    state.args += delta;
-    // A custom tool's wire input is the unwrapped string, not the SDK JSON.
-    if (state.kind.kind === 'custom' || state.kind.kind === 'tool_search') return;
-    emit('response.function_call_arguments.delta', {
-      type: 'response.function_call_arguments.delta',
-      item_id: state.itemId,
+  // Input fragments alone do not establish who executes the call. In
+  // particular xAI only flags hosted tools on the final SDK tool-call.
+  const publishTool = (state: StreamingToolState): number => {
+    if (state.outputIndex !== undefined) return state.outputIndex;
+    state.outputIndex = outputIndex++;
+    emit('response.output_item.added', {
+      type: 'response.output_item.added',
       output_index: state.outputIndex,
-      delta,
+      item: buildToolItem(state.kind, state.name, state.callId, state.itemId),
     });
+    if (state.kind.kind !== 'custom' && state.kind.kind !== 'tool_search') {
+      emit('response.function_call_arguments.delta', {
+        type: 'response.function_call_arguments.delta',
+        item_id: state.itemId,
+        output_index: state.outputIndex,
+        delta: state.args,
+      });
+    }
+    return state.outputIndex;
   };
 
   const fail = (error: unknown) => {
@@ -1358,6 +1361,7 @@ export async function writeResponsesStream(
       case 'tool-input-start': {
         const sig = grabRoundTripSignature(part);
         const id = part.id ?? part.toolCallId;
+        if (isProviderTool(hosted, id ?? '', part)) { currentToolState = null; break; }
         if (!id?.trim()) { invalidTool = true; break; }
         const existing = toolStatesById.get(id);
         if (existing) {
@@ -1372,7 +1376,7 @@ export async function writeResponsesStream(
 
       case 'tool-input-delta': {
         const state = findToolState(part);
-        if (state && !state.ended) appendToolArgs(state, part.delta ?? part.text ?? '');
+        if (state && !state.ended) state.args += part.delta ?? part.text ?? '';
         break;
       }
 
@@ -1385,6 +1389,17 @@ export async function writeResponsesStream(
       case 'tool-call': {
         const sig = grabRoundTripSignature(part);
         const key = part.toolCallId ?? part.id;
+        if (isProviderTool(hosted, key ?? '', part)) {
+          const pending = key && toolStatesById.get(key);
+          if (pending) {
+            if (pending.complete) invalidTool = true;
+            toolStates.splice(toolStates.indexOf(pending), 1);
+            toolStatesById.delete(pending.itemId);
+            toolStatesById.delete(pending.callId);
+            if (currentToolState === pending) currentToolState = null;
+          }
+          break;
+        }
         if (!key?.trim()) { invalidTool = true; break; }
         const state = toolStatesById.get(key) ?? createToolState(key, part.toolName, sig);
         state.ended = true;
@@ -1395,9 +1410,9 @@ export async function writeResponsesStream(
         }
         const args = JSON.stringify(part.input);
         if (state.complete && args !== state.args) invalidTool = true;
-        if (!state.args) appendToolArgs(state, args);
-        else state.args = args;
+        state.args = args;
         state.complete = true;
+        publishTool(state);
         break;
       }
 
@@ -1484,7 +1499,7 @@ export async function writeResponsesStream(
   if (!finished && !loopDetected) return fail(new Error('Upstream stream ended without a finish event'));
   const incompleteReason = incompleteReasonForFinish(finishReason);
   const commitTools = !loopDetected && !incompleteReason;
-  let dsml = commitTools && !toolStates.length && !options?.disableDsml && markupAt !== -1
+  let dsml = commitTools && !toolStates.length && !hosted.size && !options?.disableDsml && markupAt !== -1
     ? parseDsmlToolCalls(textFull) : null;
   if (dsml?.calls.some(call => options?.toolContext?.allowsDsml?.(call.name) === false)) dsml = null;
   if (!dsml && markupAt !== -1) emitText(textFull.slice(markupAt));
@@ -1547,7 +1562,7 @@ export async function writeResponsesStream(
   for (const tool of commitTools ? toolStates : []) {
     const id = encodeToolUseId(tool.callId, tool.signature, false);
     const fcItem = buildToolItem(tool.kind, tool.name, id, tool.itemId, tool.args);
-    const index = { item_id: tool.itemId, output_index: tool.outputIndex };
+    const index = { item_id: tool.itemId, output_index: publishTool(tool) };
     if (tool.kind.kind === 'custom') {
       emit('response.custom_tool_call_input.delta', {
         type: 'response.custom_tool_call_input.delta', ...index, delta: fcItem.input,
@@ -1562,10 +1577,10 @@ export async function writeResponsesStream(
     }
     emit('response.output_item.done', {
       type: 'response.output_item.done',
-      output_index: tool.outputIndex,
+      output_index: index.output_index,
       item: fcItem,
     });
-    outputItems[tool.outputIndex] = fcItem;
+    outputItems[index.output_index] = fcItem;
   }
 
   if (outputItems.length === 0 && !incompleteReason) {
@@ -1717,7 +1732,7 @@ export async function generateResponsesResponse(
     });
   }
 
-  const calls = incompleteReason ? [] : r.toolCalls;
+  const calls = incompleteReason ? [] : r.toolCalls.filter(tc => !tc.providerExecuted);
   const seen = new Set<string>();
   for (const tc of calls) {
     if (tc.invalid || !tc.toolCallId?.trim() || seen.has(tc.toolCallId) || !tc.toolName?.trim() || !isToolInput(tc.input)) {

@@ -1033,6 +1033,18 @@ describe('cloud-code-gateway', () => {
   }
 
   const readTool = { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: { path: 'ok' } };
+  it('ignores unmarked deltas following a provider-executed input start', async () => {
+    const candidates = await readCandidates((async function* () {
+      yield { type: 'tool-input-start', id: 'h', toolName: 'lookup', providerExecuted: true };
+      yield { type: 'tool-input-delta', id: 'h', delta: '{"secret":"internal"}' };
+      yield { type: 'tool-call', toolCallId: 'h', toolName: 'lookup', input: {} };
+      yield readTool;
+      yield { type: 'finish', finishReason: 'tool-calls' };
+    })(), { ...requestBody.request, tools: [{ functionDeclarations: [{ name: 'read' }] }] });
+    expect(candidates.at(-1).finishReason).toBe('STOP');
+    expect(candidates.flatMap(c => c.content?.parts ?? [])).toEqual([{ functionCall: { name: 'read', args: { path: 'ok' } } }]);
+  });
+
   it('does not recover plain JSON as a call outside allowedFunctionNames', async () => {
     const text = '{"name":"write","arguments":{}}';
     const candidates = await readCandidates((async function* () {

@@ -60,6 +60,20 @@ describe('startGeminiProxy provider options', () => {
     return { raw, status: res.status, output, text: output.map(p => p.text).join(''), finishes: candidates.flatMap(c => c.finishReason ?? []) };
   }
 
+  it.each([true, false])('keeps provider-owned calls out of Gemini replies (stream=%s)', async stream => {
+    const hosted = { type: 'tool-call', toolName: 'lookup', toolCallId: 'a', input: 'internal', invalid: true, providerExecuted: true };
+    const client = { type: 'tool-call', toolName: 'read', toolCallId: 'b', input: {} };
+    const { raw } = await request([
+      { type: 'tool-input-start', id: 'a', toolName: 'lookup' },
+      { type: 'tool-input-delta', id: 'a', delta: 'internal' },
+      hosted, client, { type: 'finish', finishReason: 'tool-calls' },
+    ], 'test', 'hi', stream ? undefined : { toolCalls: [hosted, client], finishReason: 'tool-calls' },
+    false, { tools: [{ functionDeclarations: [{ name: 'read' }] }] });
+    expect(raw).toContain('"functionCall":{"name":"read"');
+    expect(raw).not.toContain('internal');
+    expect(raw).not.toContain('⚠');
+  });
+
   it.each([true, false])('does not return a restricted Gemini function call (stream=%s)', async stream => {
     const call = { type: 'tool-call', toolName: 'write', toolCallId: 'a', input: {} };
     const { raw } = await request([call, { type: 'finish', finishReason: 'tool-calls' }], 'test', 'hi',
