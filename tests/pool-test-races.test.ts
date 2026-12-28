@@ -176,6 +176,58 @@ it.each([true, false])('clears only the deleted account’s proof, including Tes
   expect(loadPreferences().freePool).toEqual({ enabled: true, effort: 'medium', members, receipts: [receipts[1]] });
 });
 
+function disableProvider(enabled = false) {
+  const registry = loadRegistry();
+  registry.providers[0].enabled = enabled;
+  saveRegistry(registry);
+}
+
+it.each(['bulk', 'verify', 'check', 'CLI', 'UI'])('retires failed %s evidence even with a temporary disable', async kind => {
+  savePreferences({ freePool: pool });
+  const signal = new AbortController().signal;
+  expect((await verifyUiPoolMember(member.providerId, member.modelId, signal, { evidence: verified }))?.ok).toBe(true);
+  probe.mockImplementationOnce(async () => { disableProvider(); return { text: 'failed', tools: 'failed', failure: 'invalid-output' }; });
+  test.mockImplementationOnce(async () => { disableProvider(); return { ...pass, toolsPassed: false }; });
+  if (kind === 'bulk') await runPoolCommand(['verify', '--all']);
+  if (kind === 'verify') await verifyUiPoolMember(member.providerId, member.modelId, signal);
+  if (kind === 'check') await checkUiPoolMember(member.providerId, member.modelId, signal);
+  if (kind === 'CLI') await runPoolCommand(['test', member.providerId, member.modelId]);
+  if (kind === 'UI') await uiTest();
+  expect(loadRegistry().providers[0].enabled).toBe(false);
+  disableProvider(true);
+  expect(loadPreferences().freePool?.receipts).toEqual([]);
+});
+
+it('does not invalidate evidence if the provider was already disabled before Test', async () => {
+  savePreferences({ freePool: pool });
+  expect((await verifyUiPoolMember(member.providerId, member.modelId, new AbortController().signal,
+    { evidence: verified }))?.ok).toBe(true);
+  disableProvider();
+  test.mockResolvedValueOnce({ ok: false, error: 'unavailable' });
+  await uiTest();
+  expect(loadPreferences().freePool?.receipts).toHaveLength(1);
+  expect(loadRegistry().providers[0].modelTestResults).toBeUndefined();
+});
+
+it.each(['created', 'auth', 'row'])('rejects results for a different account or raw row after %s changes', async change => {
+  const registry = loadRegistry();
+  const provider = registry.providers[0];
+  provider.api.npm = '@ai-sdk/google';
+  provider.freeModelIds = [member.modelId, 'models/' + member.modelId];
+  saveRegistry(registry);
+  savePreferences({ freePool: pool });
+  test.mockImplementationOnce(async () => {
+    if (change === 'created') provider.addedAt = '2026-12-01T00:00:00Z';
+    if (change === 'auth') provider.authType = 'oauth';
+    if (change === 'row') provider.modelsCache!.models[0].id = 'models/' + member.modelId;
+    saveRegistry(registry);
+    return pass;
+  });
+  await uiTest();
+  expect.soft(loadPreferences().freePool?.receipts).toEqual([]);
+  expect(loadRegistry().providers[0].modelTestResults).toBeUndefined();
+});
+
 it.each(['bulk', 'verify', 'check'])('retires a completed failed %s probe after eligibility changes', async kind => {
   const revoke = configureMarkedFree();
   const signal = new AbortController().signal;

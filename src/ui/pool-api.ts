@@ -182,7 +182,7 @@ export async function verifyUiPoolMember(
     if (options.evidence?.tools === 'failed') {
       signal.throwIfAborted();
       if (!memberUnchanged(member, initial, loadPreferences().freePool)
-        || !sameTest.canRecord(provider && model?.npm ? revision(provider, model) : undefined)) {
+        || !sameTest.canRetire(provider && model?.npm ? revision(provider, model) : undefined)) {
         return { ok: false, status: 'skipped', reason: 'pool-member-changed' };
       }
       invalidateUiPoolMember(providerId, modelId);

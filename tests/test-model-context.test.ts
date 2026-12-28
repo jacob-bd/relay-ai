@@ -167,13 +167,14 @@ describe('Measure context size', () => {
     expect(createRelayModel).toHaveBeenLastCalledWith('custom-gw::test', expect.anything());
   });
 
-  it('keeps a completed refusal when visibility changes, without a tool fallback request', async () => {
+  it.each(['hidden', 'disabled'])('keeps a completed refusal when %s, without a tool fallback request', async edit => {
     const stream = vi.mocked(streamText);
     stream.mockClear();
     stream.mockImplementationOnce(() => ({
       stream: (async function* () {
         const registry = loadRegistry();
-        registry.providers[0].hiddenModelIds = ['qwen3-14b'];
+        if (edit === 'disabled') registry.providers[0].enabled = false;
+        else registry.providers[0].hiddenModelIds = ['qwen3-14b'];
         saveRegistry(registry);
         yield { type: 'error', error: { statusCode: 400, responseBody: 'tool_choice=required is not supported' } };
       })(),

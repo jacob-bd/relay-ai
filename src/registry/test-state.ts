@@ -9,6 +9,7 @@ import { cachedModelToLocal } from './materialize.js';
 import { buildPricingIndex, enrichModelsForProviderPricing, loadPricingCache } from './pricing.js';
 import { providerModelsById } from './provider-models.js';
 import type { CachedModel, ModelTestResult, RegistryProvider } from './types.js';
+import { sameProviderTarget } from './validate.js';
 
 // Match the launch catalog. A zero saved from a feed may have expired since
 // discovery, even if nobody has modified the registry itself.
@@ -49,7 +50,6 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
   function read(providers = loadRegistry(undefined, { persist: false }).providers) {
     const provider = providers.find(p => p.id === providerId);
     if (!provider) return; // Catalog-only providers have no local test log.
-    if (!provider.enabled) return null;
     const cached = providerModelsById(provider).get(modelId);
     const model = cached && cachedModelToLocal(cached, provider, undefined, 'codex');
     const revision = model?.npm ? poolEndpointRevision({
@@ -57,9 +57,9 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
       upstreamModelId: model.upstreamModelId, headers: provider.api.headers,
     }) : undefined;
     return {
-      revision, result: provider.modelTestResults?.[modelId],
+      provider, row: cached?.id, revision, result: provider.modelTestResults?.[modelId],
       eligibility: {
-        template: provider.templateId,
+        enabled: provider.enabled,
         free: cached && currentFreeStatus(provider, cached),
         marked: model?.userMarkedFree === true,
         hidden: cached && provider.hiddenModelIds?.includes(cached.id) === true,
@@ -68,17 +68,21 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
     };
   }
   const before = read(initial);
-  const matches = (scope: 'result' | 'probe' | 'pool') => (revision?: string, latest?: RegistryProvider[]) => {
-    if (before === null || (revision && before?.revision && revision !== before.revision)) return false;
+  const matches = (scope: 'result' | 'probe' | 'pool' | 'retire') => (revision?: string, latest?: RegistryProvider[]) => {
+    // Only an already completed no-tools result can arrive for publication
+    // after disablement. A Test started disabled never reached the provider.
+    if (scope !== 'retire' && before?.provider.enabled === false) return false;
+    if (revision && before?.revision && revision !== before.revision) return false;
     const after = read(latest);
     if (!before || !after) return before === after;
+    if (!sameProviderTarget(before.provider, after.provider) || before.row !== after.row) return false;
     if (before.revision !== after.revision || !isDeepStrictEqual(before.result, after.result)) return false;
-    if (scope === 'result') return true;
+    if (scope === 'result' || scope === 'retire') return true;
     if (!isDeepStrictEqual(before.eligibility, after.eligibility)) return false;
     // A pool catalog (identified by its endpoint revision) may predate both
     // reads, e.g. for the last member of a bulk check.
     if (scope === 'pool' && revision && after.revision && after.eligibility.free !== 'verified_free') return false;
     return scope === 'probe' || (before.window === after.window && before.estimated === after.estimated);
   };
-  return { canRecord: matches('result'), canProbe: matches('probe'), canVerify: matches('pool') };
+  return { canRecord: matches('result'), canRetire: matches('retire'), canProbe: matches('probe'), canVerify: matches('pool') };
 }
