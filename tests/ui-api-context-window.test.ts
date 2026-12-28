@@ -40,6 +40,49 @@ describe('UI context-size route', () => {
 
   const row = async () => (await call('GET', '/api/models')).json.providers[0].models[0];
 
+  it('measures a free Google model using the upstream id and saves against the raw registry id', async () => {
+    const registry = loadRegistry();
+    const provider = registry.providers[0]!;
+    provider.id = provider.templateId = 'google';
+    provider.api = { npm: '@ai-sdk/google', url: 'http://127.0.0.1/v1beta' };
+    provider.freeModelIds = ['models/gemini-test'];
+    Object.assign(provider.modelsCache!.models[0]!, { id: 'models/gemini-test', upstreamModelId: 'models/gemini-wire' });
+    saveRegistry(registry);
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ error: { code: 400, message: 'maximum context length is 65432', status: 'INVALID_ARGUMENT' } }, { status: 400 }));
+    const response = await call('POST', '/api/providers/models/measure-context', { providerId: 'google', modelId: 'gemini-test' });
+    expect.soft(response.json).toMatchObject({ ok: true, context: { measured: 65432, saved: true } });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('/v1beta/models/gemini-wire:streamGenerateContent');
+    expect(loadRegistry().providers[0]!.contextWindowOverrides).toEqual({
+      'models/gemini-test': { contextWindow: 65432, source: 'measured' },
+    });
+  });
+
+  it('edits a Google model by its picker id without changing the registry id', async () => {
+    const registry = loadRegistry();
+    const provider = registry.providers[0]!;
+    provider.id = provider.templateId = 'google';
+    provider.api.npm = '@ai-sdk/google';
+    const raw = 'models/gemini-test';
+    provider.modelsCache!.models[0]!.id = raw;
+    saveRegistry(registry);
+    const model = { providerId: 'google', modelId: 'gemini-test' };
+    const edit = async (action: string, fields: object) =>
+      (await call('POST', '/api/providers/models/' + action, { ...model, ...fields })).json;
+    expect.soft(await row()).toMatchObject({ id: model.modelId, registryModelId: raw, contextWindowEstimate: 'name' });
+    expect.soft((await edit('context', { contextWindow: 46_000 })).ok).toBe(true);
+    expect.soft((await edit('mark-free', { free: true })).ok).toBe(true);
+    expect.soft((await edit('kind', { kind: 'chat' })).ok).toBe(true);
+    expect.soft(await row()).toMatchObject({ contextWindow: 46_000, contextWindowOverride: 'user',
+      userMarkedFree: true, kind: 'chat', kindSource: 'manual' });
+    expect.soft((await edit('hide', { hidden: true })).ok).toBe(true);
+    expect.soft(loadRegistry().providers[0]).toMatchObject({ hiddenModelIds: [raw], freeModelIds: [raw],
+      contextWindowOverrides: { [raw]: { source: 'user', contextWindow: 46_000 } } });
+    expect(await edit('hide-many', { modelIds: [model.modelId, raw], hidden: false })).toMatchObject({ changed: 1 });
+    expect(await edit('hide-many', { modelIds: [model.modelId], hidden: true })).toMatchObject({ changed: 1 });
+  });
+
   it('saves a size, shows it as custom, and resets it', async () => {
     expect((await call('POST', '/api/providers/models/context', { providerId: 'deepseek', modelId: 'chat-a', contextWindow: 128_000 })).code).toBe(200);
     expect(await row()).toMatchObject({ contextWindow: 128_000, contextWindowOverride: 'user' });

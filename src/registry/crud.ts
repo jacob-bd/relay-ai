@@ -14,7 +14,7 @@ import { loadRegistry, saveRegistry } from './io.js';
 import { findProviderNameConflict, normalizeProviderName, uniqueProviderName, validateProviderName } from './provider-name.js';
 import { providerKind } from './provider-kind.js';
 import { MODEL_KINDS, type ModelKind } from './model-kind.js';
-import { getModelDisplayNameOverride, getProviderModels, isValidContextWindow, modelIdError, normalizeModelDisplayName, MODEL_DISPLAY_NAME_MAX_LENGTH, MAX_CONTEXT_WINDOW_OVERRIDE, MIN_CONTEXT_WINDOW_OVERRIDE } from './provider-models.js';
+import { getModelDisplayNameOverride, getProviderModels, providerModelsById, isValidContextWindow, modelIdError, normalizeModelDisplayName, MODEL_DISPLAY_NAME_MAX_LENGTH, MAX_CONTEXT_WINDOW_OVERRIDE, MIN_CONTEXT_WINDOW_OVERRIDE } from './provider-models.js';
 import { refreshProviderModels } from './refresh-models.js';
 import type { ModelTestResult, RegistryProvider, RegistrySubscriptionFilter } from './types.js';
 
@@ -105,9 +105,9 @@ export function setModelHidden(providerId: string, modelId: string, hidden: bool
   const registry = loadRegistry();
   const provider = registry.providers.find(p => p.id === providerId);
   if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
-  if (!getProviderModels(provider).some(m => m.id === modelId)) {
-    return { ok: false, error: `Model not found: ${modelId}` };
-  }
+  const model = providerModelsById(provider).get(modelId);
+  if (!model) return { ok: false, error: `Model not found: ${modelId}` };
+  modelId = model.id;
   const ids = new Set(provider.hiddenModelIds ?? []);
   if (hidden) ids.add(modelId);
   else ids.delete(modelId);
@@ -140,9 +140,9 @@ export function setModelMarkedFree(providerId: string, modelId: string, free: bo
   const registry = loadRegistry();
   const provider = registry.providers.find(p => p.id === providerId);
   if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
-  if (!getProviderModels(provider).some(m => m.id === modelId)) {
-    return { ok: false, error: `Model not found: ${modelId}` };
-  }
+  const model = providerModelsById(provider).get(modelId);
+  if (!model) return { ok: false, error: `Model not found: ${modelId}` };
+  modelId = model.id;
   const ids = new Set(provider.freeModelIds ?? []);
   if (free) ids.add(modelId);
   else ids.delete(modelId);
@@ -157,11 +157,12 @@ export function setModelsHidden(providerId: string, modelIds: string[], hidden: 
   const registry = loadRegistry();
   const provider = registry.providers.find(p => p.id === providerId);
   if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
-  const known = new Set(getProviderModels(provider).map(m => m.id));
+  const known = providerModelsById(provider);
   const ids = new Set(provider.hiddenModelIds ?? []);
   let changed = 0;
-  for (const id of modelIds) {
-    if (!known.has(id) || ids.has(id) === hidden) continue;
+  for (const modelId of modelIds) {
+    const id = known.get(modelId)?.id;
+    if (!id || ids.has(id) === hidden) continue;
     if (hidden) ids.add(id);
     else ids.delete(id);
     changed++;
@@ -195,7 +196,7 @@ export function setModelKindOverride(providerId: string, modelId: string, kind: 
   const registry = loadRegistry();
   const provider = registry.providers.find(p => p.id === providerId);
   if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
-  if (!getProviderModels(provider).some(m => m.id === modelId)) return { ok: false, error: `Model not found: ${modelId}` };
+  if (!providerModelsById(provider).has(modelId)) return { ok: false, error: `Model not found: ${modelId}` };
   if (kind !== null && !MODEL_KINDS.includes(kind)) return { ok: false, error: `Unknown model type: ${kind}` };
   const kinds = { ...(provider.modelKindOverrides ?? {}) };
   if (kind === null) delete kinds[modelId];
@@ -223,9 +224,9 @@ export function setContextWindowOverride(
   const registry = loadRegistry();
   const provider = registry.providers.find(p => p.id === providerId);
   if (!provider) return { ok: false, error: `Provider not found: ${providerId}` };
-  if (!getProviderModels(provider).some(m => m.id === modelId)) {
-    return { ok: false, error: `Model not found: ${modelId}` };
-  }
+  const model = providerModelsById(provider).get(modelId);
+  if (!model) return { ok: false, error: `Model not found: ${modelId}` };
+  modelId = model.id;
   const overrides = { ...(provider.contextWindowOverrides ?? {}) };
   if (contextWindow === null) {
     delete overrides[modelId];

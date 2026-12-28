@@ -92,6 +92,38 @@ describe('Oversized probe eligibility', () => {
 });
 
 describe('Measure context size', () => {
+  it('tests a normalized Google id using its registry route and honors the stored manual window', async () => {
+    const registry = loadRegistry();
+    const provider = registry.providers[0]!;
+    provider.api.npm = '@ai-sdk/google';
+    provider.modelsCache!.models[0]!.id = 'models/gemini-test';
+    provider.contextWindowOverrides = { 'models/gemini-test': { source: 'user', contextWindow: 50_000 } };
+    saveRegistry(registry);
+    probeReply = { error: vllmError };
+    vi.mocked(createRelayModel).mockClear();
+    expect.soft(await testModel(provider.id, 'gemini-test')).toMatchObject({ ok: true });
+    expect(await checkContextWindow(provider.id, 'gemini-test')).toMatchObject({
+      previous: 50_000, measured: 40960, updated: false, keptManual: true,
+    });
+    expect(vi.mocked(createRelayModel).mock.calls.map(([route]) => route))
+      .toEqual(['custom-gw::models/gemini-test', 'custom-gw::models/gemini-test']);
+    expect(loadRegistry().providers[0]!.contextWindowOverrides).toEqual(provider.contextWindowOverrides);
+  });
+
+  it('does not strip a literal models/ prefix on other SDKs or override an exact id', async () => {
+    const registry = loadRegistry();
+    const provider = registry.providers[0]!;
+    const model = provider.modelsCache!.models[0]!;
+    model.id = 'models/test';
+    saveRegistry(registry);
+    expect(await testModel(provider.id, 'test')).toMatchObject({ ok: false });
+    model.npm = '@ai-sdk/google';
+    provider.modelsCache!.models.push({ ...model, id: 'test', npm: '@ai-sdk/openai-compatible' });
+    saveRegistry(registry);
+    expect(await testModel(provider.id, 'test')).toMatchObject({ ok: true });
+    expect(createRelayModel).toHaveBeenLastCalledWith('custom-gw::test', expect.anything());
+  });
+
   it('keeps a completed refusal when visibility changes, without a tool fallback request', async () => {
     const stream = vi.mocked(streamText);
     stream.mockClear();

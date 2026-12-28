@@ -2,6 +2,7 @@ import type { CachedModel, ManualModel, RegistryProvider } from './types.js';
 import { VERTEX_ANTHROPIC_NPM } from '../constants.js';
 import { isVertexAnthropicProvider, vertexAnthropicCachedModels } from './vertex-anthropic.js';
 import { isLocalEndpointUrl, isOllamaCloudModelId } from '../free-models.js';
+import { stripGoogleModelPrefix } from './google-model-id.js';
 import { providerKind } from './provider-kind.js';
 import { shouldHideModel } from '../model-compatibility.js';
 
@@ -71,6 +72,19 @@ export function getProviderModels(provider: RegistryProvider): CachedModel[] {
     }
   }
   return applyFreeMarks(provider, applyContextWindowOverrides(provider, [...models.values()]));
+}
+
+/** Older Google caches retain models/ in the registry while launchers show
+ * the bare id. Resolve both names to the stored row, preferring literal ids. */
+export function providerModelsById(provider: RegistryProvider): Map<string, CachedModel> {
+  const models = getProviderModels(provider);
+  const byId = new Map(models.map(model => [model.id, model]));
+  for (const model of models) {
+    if ((model.npm ?? provider.api.npm) !== '@ai-sdk/google' || model.modelFormat === 'cloud-code') continue;
+    const id = stripGoogleModelPrefix(model.id);
+    if (id && !byId.has(id)) byId.set(id, model);
+  }
+  return byId;
 }
 
 /** Keep the raw discovery cache; agent browsing/counts exclude non-chat and blocked models. */

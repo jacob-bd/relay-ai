@@ -56,7 +56,7 @@ function isFreeListEntry(model: LocalProviderModel): boolean {
 
 /** Where the shown window came from: typed by the user, measured from the server, a guess, or reported by the provider. */
 function contextSourceFor(providerId: string, model: LocalProviderModel): 'set' | 'measured' | 'estimate' | undefined {
-  const override = loadRegistry().providers.find(item => item.id === providerId)?.contextWindowOverrides?.[model.id];
+  const override = loadRegistry().providers.find(item => item.id === providerId)?.contextWindowOverrides?.[model.registryModelId ?? model.id];
   if (override?.source === 'user') return 'set';
   if (override?.source === 'measured') return 'measured';
   return model.contextWindowEstimated === true ? 'estimate' : undefined;

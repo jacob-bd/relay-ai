@@ -6,7 +6,7 @@ import { recordModelTestResult } from './crud.js';
 import { customEndpointKind } from './custom-endpoint.js';
 import { loadRegistry } from './io.js';
 import { cachedModelToLocal } from './materialize.js';
-import { getProviderModels } from './provider-models.js';
+import { providerModelsById } from './provider-models.js';
 import type { CachedModel, ModelTestResult, RegistryProvider } from './types.js';
 
 /** The context probe requests an oversized output. Paid built-ins must never receive it. */
@@ -42,8 +42,7 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
     const provider = providers.find(p => p.id === providerId);
     if (!provider) return; // Catalog-only providers have no local test log.
     if (!provider.enabled) return null;
-    const cached = getProviderModels(provider).find(m => m.id === modelId
-      || ((m.npm ?? provider.api.npm) === '@ai-sdk/google' && m.id === 'models/' + modelId));
+    const cached = providerModelsById(provider).get(modelId);
     const model = cached && cachedModelToLocal(cached, provider, undefined, 'codex');
     const revision = model?.npm ? poolEndpointRevision({
       providerId, authRef: provider.authRef, npm: model.npm, baseURL: model.apiBaseUrl,

@@ -9,7 +9,7 @@ import { loadRegistry } from './registry/io.js';
 import { allowsContextProbe, modelTestGuard } from './registry/test-state.js';
 import { providerKind } from './registry/provider-kind.js';
 import { resolveProviderCredential } from './env.js';
-import { getProviderModels } from './registry/provider-models.js';
+import { getProviderModels, providerModelsById } from './registry/provider-models.js';
 import { upstreamHttpStatus } from './codex/upstream-error.js';
 import { cachedModelToLocal } from './registry/materialize.js';
 import { setContextWindowOverride, setModelNotChat } from './registry/crud.js';
@@ -150,21 +150,21 @@ export async function checkContextWindow(
   const timeout = AbortSignal.timeout(20_000);
   const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const provider = loadRegistry().providers.find(p => p.id === providerId);
-  const cached = provider?.enabled ? getProviderModels(provider).find(m => m.id === modelId) : undefined;
+  const cached = provider?.enabled ? providerModelsById(provider).get(modelId) : undefined;
   if (!provider || !cached) throw new Error('Model is unavailable.');
   if (!opts?.lookupOnly && !allowsContextProbe(provider, cached)) {
     throw new Error('Measuring context sizes is only available for custom endpoints and free models.');
   }
   const current = modelTestGuard({ providerId, modelId }, [provider]).canVerify;
   // lookupOnly skips the huge-output probe (which must never reach a paid model) and only reads what the server states.
-  const probe = opts?.lookupOnly ? {} as { limit?: number; chat?: boolean } : await probeModel(providerId, modelId, bounded, current);
+  const probe = opts?.lookupOnly ? {} as { limit?: number; chat?: boolean } : await probeModel(providerId, cached.id, bounded, current);
   const measured = probe.limit ?? (providerKind(provider.id) === 'ollama' && !bounded.aborted && current()
     ? await ollamaContextLimit(providerId, modelId, bounded) : undefined);
   if (bounded.aborted || !current()) return { updated: false, keptManual: false };
   rememberChatResult(providerId, modelId, probe.chat);
   const notChat = probe.chat === undefined ? {} : { notChat: !probe.chat };
   const previous = cachedModelToLocal(cached, provider)?.contextWindow;
-  const keptManual = provider.contextWindowOverrides?.[modelId]?.source === 'user';
+  const keptManual = provider.contextWindowOverrides?.[cached.id]?.source === 'user';
   // A guess (not reported, typed or measured) that the server confirms is saved too, so it stops being an estimate.
   const confirmsGuess = measured !== undefined && measured === previous
     && (cached?.contextWindowSource === undefined || cached.contextWindowSource === 'models.dev');
@@ -173,7 +173,7 @@ export async function checkContextWindow(
   }
   let saved = false;
   try {
-    saved = setContextWindowOverride(providerId, modelId, measured, 'measured').ok;
+    saved = setContextWindowOverride(providerId, cached.id, measured, 'measured').ok;
   } catch {
     // Still report what the server said; the next Test can save it.
   }
@@ -188,7 +188,8 @@ export async function testModel(
   opts?: { withoutTools?: boolean; autoToolChoice?: boolean },
 ): Promise<any> {
   const provider = loadRegistry().providers.find(p => p.id === providerId);
-  if (!provider?.enabled || !getProviderModels(provider).some(m => m.id === modelId)) {
+  const cached = provider?.enabled ? providerModelsById(provider).get(modelId) : undefined;
+  if (!provider || !cached) {
     return { ok: false, error: 'Model is no longer available. Refresh this provider.' };
   }
   const { canRecord, canProbe } = modelTestGuard({ providerId, modelId }, [provider]);
@@ -196,7 +197,7 @@ export async function testModel(
   const timeout = AbortSignal.timeout(30_000);
   const abortSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
-    const model = await createRelayModel(`${providerId}::${modelId}`, { sessionId: `relay-test-${randomUUID()}` });
+    const model = await createRelayModel(`${providerId}::${cached.id}`, { sessionId: `relay-test-${randomUUID()}` });
     abortSignal.throwIfAborted();
     if (!canProbe()) throw new DOMException('Model changed during Test', 'AbortError');
     const { stream } = openSdkStream({

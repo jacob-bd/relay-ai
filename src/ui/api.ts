@@ -33,7 +33,7 @@ import { readBody, sendJson } from '../http-utils.js';
 import { loadRegistry } from '../registry/io.js';
 import { sameProviderTarget } from '../registry/validate.js';
 import { resolveModelSource } from '../registry/model-source.js';
-import { getAgentProviderModels, getModelDisplayNameOverride, getProviderModels, supportsManualModels } from '../registry/provider-models.js';
+import { getAgentProviderModels, getModelDisplayNameOverride, getProviderModels, providerModelsById, supportsManualModels } from '../registry/provider-models.js';
 import type { ManualModel } from '../registry/types.js';
 import {
   AA_SITE_URL, IntelligenceError, buildIntelligenceLookup, hasIntelligenceKey, isIntelligenceStale,
@@ -460,10 +460,10 @@ async function handleGetModels(
         claudeTransparentCompatible: supportsClaudeTransparentMode(m),
         ...(m.hidden ? { hidden: true } : {}),
         ...modelKindFields(registryById.get(p.id), m.id),
-        ...(m.contextWindow !== undefined && estimatedIdsByProvider.get(p.id)?.has(m.id)
-          ? { contextWindowEstimate: estimatedIdsByProvider.get(p.id)!.get(m.id) } : {}),
-        ...(registryById.get(p.id)?.contextWindowOverrides?.[m.id]
-          ? { contextWindowOverride: registryById.get(p.id)!.contextWindowOverrides![m.id]!.source } : {}),
+        ...(m.contextWindow !== undefined && estimatedIdsByProvider.get(p.id)?.has(m.registryModelId ?? m.id)
+          ? { contextWindowEstimate: estimatedIdsByProvider.get(p.id)!.get(m.registryModelId ?? m.id) } : {}),
+        ...(registryById.get(p.id)?.contextWindowOverrides?.[m.registryModelId ?? m.id]
+          ? { contextWindowOverride: registryById.get(p.id)!.contextWindowOverrides![m.registryModelId ?? m.id]!.source } : {}),
         ...(registryById.get(p.id)?.modelTestResults?.[m.id]
           ? { testResult: registryById.get(p.id)!.modelTestResults![m.id]! } : {}),
         ...(manualIdsByProvider.get(p.id)?.has(m.id)
@@ -712,7 +712,7 @@ async function handleMeasureContextWindow(req: IncomingMessage, res: ServerRespo
     sendJson(res, 400, { ok: false, error: 'providerId and modelId required' }); return;
   }
   const provider = loadRegistry().providers.find(p => p.id === body.providerId);
-  const cachedModel = provider?.enabled ? getProviderModels(provider).find(model => model.id === body.modelId) : undefined;
+  const cachedModel = provider?.enabled ? providerModelsById(provider).get(body.modelId) : undefined;
   if (!provider || !cachedModel) {
     sendJson(res, 400, { ok: false, error: 'Model is unavailable.' }); return;
   }
@@ -1120,13 +1120,13 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
     if (result.ok && !controller.signal.aborted && guard.canProbe()) {
       try {
         const provider = loadRegistry().providers.find(p => p.id === member.providerId);
-        const cachedModel = provider ? getProviderModels(provider).find(m => m.id === member.modelId) : undefined;
+        const cachedModel = provider ? providerModelsById(provider).get(member.modelId) : undefined;
         if (provider && cachedModel) {
           const probeAllowed = allowsContextProbe(provider, cachedModel);
           // Ollama states its sizes on a read-only lookup, so that is safe even for cloud models.
           if (probeAllowed || providerKind(provider.id) === 'ollama') {
             const { checkContextWindow } = await import('../test-model.js');
-            context = await checkContextWindow(provider.id, cachedModel.id, controller.signal, { lookupOnly: !probeAllowed });
+            context = await checkContextWindow(provider.id, member.modelId, controller.signal, { lookupOnly: !probeAllowed });
           }
         }
       } catch { /* the context check is optional */ }
