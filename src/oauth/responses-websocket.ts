@@ -245,12 +245,17 @@ function functionAddedEvent(entry: FunctionCallState): Record<string, unknown> {
   };
 }
 
+function itemStatus(entry: FunctionCallState): string {
+  return entry.upstream.status === 'incomplete' || entry.upstream.status === 'in_progress'
+    ? entry.upstream.status : 'completed';
+}
+
 function functionDoneEvent(entry: FunctionCallState, args: string): Record<string, unknown> {
   entry.done = true;
   return {
     type: 'response.output_item.done',
     output_index: entry.outputIndex,
-    item: functionItemPayload(entry, { arguments: args, status: 'completed' }),
+    item: functionItemPayload(entry, { arguments: args, status: itemStatus(entry) }),
   };
 }
 
@@ -444,7 +449,7 @@ export function normalizeResponsesLiteEvent(event: unknown, state: ResponsesLite
       if (entry.done) return [];
       const events: unknown[] = [];
       if (!entry.added) events.push(functionAddedEvent(entry));
-      events.push({ ...event, output_index: outputIndex, item: functionItemPayload(entry, { arguments: args, status: 'completed' }) });
+      events.push({ ...event, output_index: outputIndex, item: functionItemPayload(entry, { arguments: args, status: itemStatus(entry) }) });
       entry.done = true;
       return events;
     }

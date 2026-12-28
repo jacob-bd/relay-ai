@@ -233,6 +233,37 @@ function sdkValidToolFrames() {
   ];
 }
 
+function weatherTools() {
+  const execute = vi.fn(async ({ city }: { city?: string }) => city ?? 'unknown');
+  const onInputAvailable = vi.fn();
+  return { execute, onInputAvailable, tools: { getWeather: tool({ inputSchema: z.object({ city: z.string().optional() }), execute, onInputAvailable }) } };
+}
+
+function brokenBatch(kind: string) {
+  const frames = sdkValidToolFrames();
+  const first = frames.slice(0, -1);
+  const last = frames.at(-1);
+  const second = { type: 'function_call', id: 'fc_2', name: 'getWeather', call_id: 'call_2', arguments: '' };
+  const added = { type: 'response.output_item.added', output_index: 1, item: second };
+  const delta = { type: 'response.function_call_arguments.delta', output_index: 1, item_id: 'fc_2', delta: '{"city":' };
+  const done = { type: 'response.output_item.done', output_index: 1, item: {
+    ...second, status: 'completed', arguments: kind === 'blank' ? '' : '{"city":',
+  } };
+  if (kind === 'no-reason') return [...first, { type: 'response.incomplete', response: { usage: usageBlock() } }];
+  if (kind === 'renamed') return [...first, { ...added, item: { ...second, name: 'other' } },
+    { ...done, item: { ...done.item, arguments: '{}' } }, last];
+  if (kind === 'incomplete' || kind === 'null') return [...first, added, { ...done, item: { ...done.item,
+    status: kind === 'incomplete' ? 'incomplete' : 'completed', arguments: kind === 'null' ? 'null' : '{}' } }, last];
+  if (kind === 'added-only') return [...first, added, last];
+  if (kind === 'unfinished') return [...first, added, delta, last];
+  if (kind === 'partial') return [frames[0], added, delta, last];
+  if (kind === 'error') return [...first, { type: 'error', error: { message: 'provider refused' } }];
+  if (kind === 'truncated' || kind === 'unknown') return [...first, {
+    type: 'response.incomplete', response: { usage: usageBlock(), incomplete_details: { reason: kind === 'unknown' ? 'unexpected_limit' : 'max_output_tokens' } },
+  }];
+  return [...first, added, done, last];
+}
+
 describe('createRelayModel openai-oauth Luna via streamText', () => {
   let home: string;
   let prevHome: string | undefined;
@@ -663,10 +694,36 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
     const { errors, snapshot } = await runLuna([
       { type: 'error', error: { message: 'upstream refused' } },
     ]);
+    expect(errors.length).toBeGreaterThan(0);
     expect(errors.join(' ') + snapshot).toMatch(/upstream refused|error/i);
     expect(snapshot).not.toContain(ACCESS_CANARY);
     expect(lastSocket().close).toHaveBeenCalled();
   });
+
+  for (const api of ['streamText', 'generateText']) {
+    it.each(['incomplete', 'no-reason', 'null', 'renamed', 'added-only', 'unfinished', 'partial', 'malformed', 'blank', 'unknown', 'error', 'truncated'])(
+      api + ' never executes any member of a broken WS batch (%s)', async kind => {
+        const { tools, execute, onInputAvailable } = weatherTools();
+        const frames = brokenBatch(kind);
+        if (api === 'streamText') {
+          const { errors, result } = await runLuna(frames, { tools, stopWhen: isStepCount(1) });
+          if (kind === 'truncated') expect(await result.finishReason).toBe('length');
+          else expect.soft(errors.length).toBeGreaterThan(0);
+        } else {
+          const model = await createRelayModel('openai-oauth::gpt-5.6-luna');
+          const reply = generateText({ model, tools, prompt: 'weather?', maxRetries: 0, stopWhen: isStepCount(1) });
+          void reply.catch(() => {});
+          await vi.waitFor(() => expect(fakeSockets).toHaveLength(1));
+          const socket = lastSocket();
+          socket.emit('open');
+          for (const frame of frames) socket.emit('message', Buffer.from(JSON.stringify(frame)));
+          if (kind === 'truncated') expect((await reply).finishReason).toBe('length');
+          else await expect.soft(reply).rejects.toThrow();
+        }
+        expect.soft(onInputAvailable).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+      });
+  }
 
   it('forwards AbortSignal by closing the socket', async () => {
     const abort = new AbortController();
@@ -750,6 +807,64 @@ describe('createRelayModel openai-oauth Sol HTTP control', () => {
     expect(url).toContain('/responses');
     expect(url).not.toContain('wss://');
     expect(fakeSockets).toHaveLength(0);
+  });
+
+  for (const api of ['streamText', 'generateText']) {
+    it.each(['incomplete', 'no-reason', 'null', 'renamed', 'added-only', 'unfinished', 'partial', 'malformed', 'blank', 'unknown', 'truncated', 'valid'])(
+      api + ' requires complete OAuth HTTP tools before execution (%s)', async kind => {
+        const frames = kind === 'valid' ? sdkValidToolFrames() : brokenBatch(kind);
+        globalThis.fetch = vi.fn(async () => new Response(frames.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join(''),
+          { headers: { 'content-type': 'text/event-stream' } }));
+        const model = await createRelayModel('openai-oauth::gpt-5.6-sol');
+        const { tools, execute, onInputAvailable } = weatherTools();
+        const options = { model, tools, prompt: 'weather?', maxRetries: 0, stopWhen: isStepCount(1) };
+        const errors: unknown[] = [];
+        const result = api === 'generateText' ? generateText(options).then(r => r.finishReason)
+          : streamText({ ...options, onError: e => { errors.push(e.error); } }).finishReason;
+        const finish = await Promise.resolve(result).catch(e => { errors.push(e); });
+        if (kind === 'valid') {
+          expect(errors).toEqual([]);
+          expect(execute).toHaveBeenCalledOnce();
+          expect(execute.mock.calls[0][0]).toEqual({ city: 'NYC' });
+        } else {
+          if (kind === 'truncated') expect(finish).toBe('length');
+          else expect.soft(errors.length).toBeGreaterThan(0);
+          expect.soft(onInputAvailable).not.toHaveBeenCalled();
+          expect(execute).not.toHaveBeenCalled();
+        }
+      });
+  }
+
+  it('settles streamText and aborts the request if an HTTP error follows a call without EOF', async () => {
+    const caller = new AbortController();
+    let attempt: AbortSignal | null | undefined;
+    let canceled = false;
+    const errors: unknown[] = [];
+    const { tools, execute, onInputAvailable } = weatherTools();
+    globalThis.fetch = vi.fn(async (_input, init?: RequestInit) => {
+      attempt = init?.signal;
+      return new Response(new ReadableStream({
+        start(out) {
+          const events = [...sdkValidToolFrames().slice(0, -1),
+            { type: 'error', code: 'failed', message: 'upstream error', param: null, sequence_number: 5 }];
+          out.enqueue(new TextEncoder().encode(events.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join('')));
+          attempt?.addEventListener('abort', () => out.error(attempt!.reason), { once: true });
+        },
+        cancel() { canceled = true; },
+      }), { headers: { 'content-type': 'text/event-stream' } });
+    });
+    const model = await createRelayModel('openai-oauth::gpt-5.6-sol');
+    const timer = setTimeout(() => caller.abort(), 750);
+    try {
+      const request = streamText({ model, prompt: 'test', tools, abortSignal: caller.signal, maxRetries: 0,
+        onError: e => { errors.push(e.error); } });
+      await Promise.resolve(request.finishReason).catch(() => {});
+      expect(errors.length).toBeGreaterThan(0);
+      expect.soft(caller.signal.aborted).toBe(false);
+      expect(attempt?.aborted || canceled).toBe(true);
+      expect(execute).not.toHaveBeenCalled();
+      expect(onInputAvailable).not.toHaveBeenCalled();
+    } finally { clearTimeout(timer); }
   });
 
   it.each(['complete', 'truncated', 'error', 'abort'])('handles OAuth HTTP stream outcome %s in external generateText', async mode => {

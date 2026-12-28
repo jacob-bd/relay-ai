@@ -44,6 +44,78 @@ const textChunks = (text: string): LanguageModelV4StreamPart[] => [
 const messages = [{ role: 'user' as const, content: 'hi' }];
 
 describe('Core stream-only generate', () => {
+  it('streams early text immediately but keeps executable calls in order until the finish', async () => {
+    let source!: ReadableStreamDefaultController<LanguageModelV4StreamPart>;
+    const model = markStreamOnlyModel(new MockLanguageModelV4({
+      doStream: { stream: new ReadableStream({ start(out) { source = out; } }) },
+    }));
+    const core = await withPortableToolSchemas(model, '@ai-sdk/openai') as LanguageModelV4;
+    const reader = (await core.doStream({ prompt: [] })).stream.getReader();
+    const text = textChunks('intro')[2]!;
+    source.enqueue(text);
+    expect((await reader.read()).value).toEqual(text);
+    const call = { type: 'tool-call', toolCallId: 'a', toolName: 'lookup', input: '{}' } as const;
+    source.enqueue(call);
+    source.enqueue(text);
+    let released = false;
+    const pending = reader.read().then(chunk => { released = true; return chunk; });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect.soft(released).toBe(false);
+    source.enqueue(finish);
+    source.close();
+    expect((await pending).value).toEqual(call);
+    expect((await reader.read()).value).toEqual(text);
+    expect((await reader.read()).value).toEqual(finish);
+    expect((await reader.read()).done).toBe(true);
+  });
+
+  it('keeps start-only hosted ownership in the streamed model', async () => {
+    const core = await withPortableToolSchemas(streamOnlyModel([
+      { type: 'tool-input-start', id: 'h', toolName: 'host', providerExecuted: true },
+      { type: 'tool-call', toolCallId: 'h', toolName: 'host', input: '{}' },
+      finish,
+    ]), '@ai-sdk/openai') as LanguageModelV4;
+    const { stream } = await core.doStream({ prompt: [] });
+    const parts = [];
+    for await (const part of stream) parts.push(part);
+    expect(parts[1]).toMatchObject({ type: 'tool-call', providerExecuted: true });
+  });
+
+  it('preserves provider-specific strings and late hosted ownership without leaking internal raw events', async () => {
+    const core = await withPortableToolSchemas(streamOnlyModel([
+      { type: 'raw', rawValue: { type: 'response.created' } },
+      { type: 'tool-input-start', id: 'h', toolName: 'computer' },
+      { type: 'tool-call', toolCallId: 'h', toolName: 'computer_use', input: '', providerExecuted: true },
+      { type: 'tool-call', toolCallId: 'p', toolName: 'patch', input: '"hello"' },
+      finish,
+    ]), '@ai-sdk/openai') as LanguageModelV4;
+    const { stream } = await core.doStream({ prompt: [], tools: [{ type: 'provider', id: 'openai.custom', name: 'patch', args: {} }] });
+    const parts = [];
+    for await (const part of stream) parts.push(part);
+    expect(parts).toMatchObject([
+      { type: 'tool-input-start', id: 'h' },
+      { type: 'tool-call', providerExecuted: true },
+      { type: 'tool-call', toolCallId: 'p', input: '"hello"' },
+      finish,
+    ]);
+  });
+
+  it('keeps requested raw frames for callers that ask for them', async () => {
+    const raw = { type: 'raw', rawValue: { type: 'response.created' } } as const;
+    const core = await withPortableToolSchemas(streamOnlyModel([raw, finish]), '@ai-sdk/openai') as LanguageModelV4;
+    const { stream } = await core.doStream({ prompt: [], includeRawChunks: true });
+    expect((await stream.getReader().read()).value).toEqual(raw);
+  });
+
+  it.each(['duplicate', 'blank-id', 'blank-name'])('rejects an ambiguous %s collected client tool', async kind => {
+    const call = { type: 'tool-call', toolCallId: 'a', toolName: 'lookup', input: '{}' } as const;
+    const core = await withPortableToolSchemas(streamOnlyModel([
+      call, { ...call, toolCallId: kind === 'blank-id' ? ' ' : kind === 'duplicate' ? 'a' : 'b',
+        toolName: kind === 'blank-name' ? ' ' : 'lookup' }, finish,
+    ]), '@ai-sdk/openai') as LanguageModelV4;
+    await expect(core.doGenerate({ prompt: [] })).rejects.toThrow();
+  });
+
   it('cancels upstream before waiting on cleanup of an open error stream', async () => {
     const caller = new AbortController();
     const error = Object.assign(new Error('failed'), { statusCode: 502 });

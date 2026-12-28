@@ -10,7 +10,7 @@ import {
 } from '../env.js';
 import { createLanguageModel, type ProviderModelSpec } from '../provider-factory.js';
 import { isStreamOnlyModel } from '../stream-only-model.js';
-import { generateViaStream } from './collect-stream.js';
+import { generateViaStream, streamOAuth } from './collect-stream.js';
 import { providerRefreshToken } from '../provider-runtime.js';
 import type { CachedModel, ProviderRegistry, RegistryProvider } from '../registry/types.js';
 import { getProviderModels } from '../registry/provider-models.js';
@@ -34,12 +34,14 @@ import { RELAY_POOL_ROUTE_ID, createRelayPoolModel } from './pool-model.js';
 export async function withPortableToolSchemas(model: LanguageModel, npm: string | undefined): Promise<LanguageModel> {
   const { wrapLanguageModel } = await import('ai');
   type WrapArgs = Parameters<typeof wrapLanguageModel>[0];
+  const streamOnly = isStreamOnlyModel(model);
   return wrapLanguageModel({
     model: model as WrapArgs['model'],
     middleware: {
       specificationVersion: 'v4',
       // External generateText bypasses Relay’s launcher helpers. Check the marker before wrapping.
-      wrapGenerate: isStreamOnlyModel(model) ? generateViaStream : undefined,
+      wrapGenerate: streamOnly ? generateViaStream : undefined,
+      wrapStream: streamOnly ? streamOAuth : undefined,
       transformParams: async ({ params }) => {
         const tools = params.tools;
         if (!tools?.length) return params;
