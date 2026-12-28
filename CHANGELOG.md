@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.23.0] - 2026-12-28
 
 ### Removed
 
@@ -10,8 +10,24 @@
 
 - **Windows and Linux support for keeping Send available on Relay models.** Launch ChatGPT Desktop in Native + Relay mode to keep using Relay models when your ChatGPT plan runs out. This also works with Microsoft Store installations. Native models still follow your plan limits. Keep the Relay terminal open for the session.
 
+### Changed
+
+- **Less Relay overhead in Codex and Claude Code.** In local benchmarks, the delay Relay itself adds fell by 6–39% for Codex and 8–38% for Claude Code. The API server and Antigravity add about the same as before, within 1.3 ms. Model response time is not affected.
+- **Interrupted replies show an error.** A reply cut off by a dropped connection, a provider error or a missing finish signal no longer looks like a completed answer.
+- **Turning tools off is respected.** When a client disables tools for a request, Relay passes that on to providers that support it and drops any tool calls the model makes anyway.
+- **Antigravity treats JSON after text as text.** A JSON example that follows an explanation is shown instead of being run as a tool call.
+- **Unknown prices are not treated as free.** A model whose input or output price is missing no longer counts as free on that basis.
+- **Updated model catalog.** Refreshed the bundled models.dev data for pricing, context windows and reasoning levels.
+
 ### Fixed
 
+- **Stopped requests stop at the provider.** Closing or cancelling a client now ends the provider request as well. Many used to keep running in the background.
+- **Unusual tool calls reach your tool.** Blank or repeated tool IDs and unreadable arguments are repaired or handed back so the model can correct itself. At a length limit, only the cut-off call is dropped in most tools.
+- **Sign-ins are more reliable.** Expired logins refresh and retry in more places, and a refresh no longer overwrites a newer sign-in.
+- **Settings and provider edits are safer.** Simultaneous changes no longer overwrite each other, and Free Pool tests keep newer results.
+- **Claude Desktop recovery no longer gets stuck.** `relay-ai claude-app --restore` and the next launch recover after a crash and keep a copy of any file they could not verify. An unreadable settings file is left alone instead of being overwritten.
+- **Accounts sharing a model name stay separate.** The API server no longer sends one account's request through another.
+- **Long sessions use less memory.** Old conversation state is released.
 - **Codex phone and desktop handoff.** Removed Relay’s 48-hour minimum for idle conversations, which could block the other device. Codex now uses its own idle delay or your existing setting. No launch options are needed.
 
 ## [0.22.24] - 2026-12-27

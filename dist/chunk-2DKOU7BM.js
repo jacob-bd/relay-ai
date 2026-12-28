@@ -15,7 +15,7 @@ import {
   recordPoolActivity,
   resolveLocalProviderApiKey,
   retryPoolFailure
-} from "./chunk-VRSR7FGG.js";
+} from "./chunk-OZF6DCON.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -38,7 +38,7 @@ import {
   runCodexCommandSync,
   sameMember,
   thinkingProviderOptions
-} from "./chunk-PYGO7XZ6.js";
+} from "./chunk-CJIPV2ZP.js";
 import {
   REGISTRY_SCHEMA_VERSION,
   copilotPlanTier,
@@ -65,7 +65,7 @@ import {
   streamActivity,
   streamFinishError,
   stripGoogleModelPrefix
-} from "./chunk-SBBP2ELC.js";
+} from "./chunk-AENJVAOF.js";
 
 // src/core/pool-model.ts
 import { randomUUID as randomUUID2 } from "crypto";
@@ -3330,7 +3330,7 @@ function currentMemberRegistry(item, context) {
   return state.registry;
 }
 async function memberModel(item, context, signal) {
-  const { createRegistryModel } = await import("./model-3YKULOH3.js");
+  const { createRegistryModel } = await import("./model-WJIQKPM2.js");
   signal.throwIfAborted();
   const registry = currentMemberRegistry(item, context);
   if (!registry) return void 0;
@@ -3628,4 +3628,4 @@ export {
   parseRelayRouteId,
   loadCoreRegistry
 };
-//# sourceMappingURL=chunk-IVF6JBEV.js.map
+//# sourceMappingURL=chunk-2DKOU7BM.js.map

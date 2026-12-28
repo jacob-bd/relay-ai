@@ -78,10 +78,10 @@ import {
   upstreamModelId,
   waitForCodexAppQuit,
   windowsMainExecutableCandidates
-} from "./chunk-QKYQUVCR.js";
+} from "./chunk-IZDALKPP.js";
 import {
   warnDisabledPoolMembers
-} from "./chunk-3OAVTLDC.js";
+} from "./chunk-SMW6PZMT.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
@@ -89,8 +89,8 @@ import "./chunk-K3VLZXMD.js";
 import {
   addManualModel,
   removeManualModel
-} from "./chunk-O4SW4FLA.js";
-import "./chunk-CAR3HUEU.js";
+} from "./chunk-3TE4YQW2.js";
+import "./chunk-2L2V5N27.js";
 import {
   TRUST_SYSTEM_CERTS_NOTICE,
   UNTRUSTED_CERTIFICATE_CODE,
@@ -117,7 +117,7 @@ import {
   toggleProviderEnabled,
   updateCustomEndpointProvider,
   zenRegistryStub
-} from "./chunk-2XIRHS7Y.js";
+} from "./chunk-INWYOMCR.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -174,7 +174,7 @@ import {
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-IVF6JBEV.js";
+} from "./chunk-2DKOU7BM.js";
 import {
   PoolHealthStore,
   buildAntigravityRoutes,
@@ -216,7 +216,7 @@ import {
   routableModelsForTarget,
   syntheticTemplate,
   toOAuthRegistryId
-} from "./chunk-VRSR7FGG.js";
+} from "./chunk-OZF6DCON.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -253,7 +253,7 @@ import {
   thinkingProviderOptions,
   upstreamHttpStatus,
   withAnthropicThinkingDisplay
-} from "./chunk-PYGO7XZ6.js";
+} from "./chunk-CJIPV2ZP.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -349,7 +349,7 @@ import {
   vertexModelDisplayName,
   wrapToolInput,
   writeSecureLogLine
-} from "./chunk-SBBP2ELC.js";
+} from "./chunk-AENJVAOF.js";
 import {
   filterTemplates,
   getTemplateById,
@@ -3544,7 +3544,7 @@ async function runModelContextMenu(providerId, model) {
     if (choice === "test") {
       const spinner10 = p8.spinner();
       spinner10.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-NLRCWSCS.js");
+      const { testModel } = await import("./test-model-BO3UN5AS.js");
       const result = await testModel(providerId, current.id);
       spinner10.stop("");
       if (!result.ok) {
@@ -18419,7 +18419,7 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-PNDPOUWJ.js");
+      const { stopUiServer } = await import("./ui-command-OFQFOOES.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
@@ -18432,11 +18432,11 @@ Options:
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-PNDPOUWJ.js");
+    const { runUiCommand } = await import("./ui-command-OFQFOOES.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-FBNFRTEK.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-AYA4N6NI.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;
