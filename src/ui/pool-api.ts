@@ -172,20 +172,19 @@ export async function verifyUiPoolMember(
     const provider = providers.find(item => item.id === providerId);
     const model = provider?.models.find(item => item.id === modelId);
     const member = { providerId, modelId };
-    // Paid or hidden models are outside the free pool entirely: no pool work at all.
-    if (!provider || !model || poolMembershipProblem(provider, model)) return undefined;
-    const contextProblem = poolRoutingProblem(provider, model);
-    // An ordinary Test has already run. A busy verifier or an estimated
-    // context window must not keep a now-disproved tool capability alive.
+    // A failed tools Test also retires old evidence while the model is
+    // temporarily ineligible. Restoring a larger window must not revive it.
     if (options.evidence?.tools === 'failed') {
       signal.throwIfAborted();
-      if (!memberUnchanged(member, initial, loadPreferences().freePool) || !sameTest(revision(provider, model))) {
+      if (!memberUnchanged(member, initial, loadPreferences().freePool)
+        || !sameTest(provider && model?.npm ? revision(provider, model) : undefined)) {
         return { ok: false, status: 'skipped', reason: 'pool-member-changed' };
       }
       invalidateUiPoolMember(providerId, modelId);
-      return { ok: false, status: 'skipped', reason: contextProblem ? 'unverified-context-window' : 'probe-failed' };
     }
-    if (contextProblem) return { ok: false, status: 'skipped', reason: 'unverified-context-window' };
+    if (!provider || !model || poolMembershipProblem(provider, model)) return undefined;
+    if (poolRoutingProblem(provider, model)) return { ok: false, status: 'skipped', reason: 'unverified-context-window' };
+    if (options.evidence?.tools === 'failed') return { ok: false, status: 'skipped', reason: 'probe-failed' };
     const key = memberKey(member);
     if (verifying.has(key)) return { ok: false, status: 'skipped', reason: 'verification-in-progress' };
     verifying.add(key);

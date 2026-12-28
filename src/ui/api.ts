@@ -1,5 +1,5 @@
 import { memberUnchanged, parseFreePool } from '../pool/membership.js';
-import { modelTestGuard } from '../registry/test-state.js';
+import { modelTestGuard, recordCompletedTest } from '../registry/test-state.js';
 import { clearPoolActivity } from '../pool/activity.js';
 import { currentCatalogReceipts, poolCatalogEntry } from '../pool/catalog.js';
 import { handlePoolApi, verifyUiPoolMember, invalidateUiPoolMember, recordUiPoolTestFailure } from './pool-api.js';
@@ -54,7 +54,7 @@ import {
 } from '../tls-trust.js';
 import { saveNativeOAuthCredential } from '../registry/provider-auth.js';
 import { getRelayAccountUsage, readRelayAccountUsage } from '../core/usage.js';
-import { removeProviderFromRegistry, renameProvider, setContextWindowOverride, setModelHidden, setModelDisplayNameOverride, setModelKindOverride, recordModelTestResult, setModelMarkedFree, setModelsHidden } from '../registry/crud.js';
+import { removeProviderFromRegistry, renameProvider, setContextWindowOverride, setModelHidden, setModelDisplayNameOverride, setModelKindOverride, setModelMarkedFree, setModelsHidden } from '../registry/crud.js';
 import { guessModelKindFromName, MODEL_KINDS, nameKindOutranksChatTest, type ModelKind } from '../registry/model-kind.js';
 import type { RegistryProvider } from '../registry/types.js';
 import { modelsDevModelKind } from '../registry/models-dev.js';
@@ -1130,26 +1130,8 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
       if (!res.destroyed) sendJson(res, 200, { ...result, context });
       return;
     }
-    // Local log of the latest Test (skipped when the user cancelled it).
-    if (!controller.signal.aborted) {
-      try {
-        const measuredCtx = typeof context?.measured === 'number' && context.measured > 0 ? context.measured : undefined;
-        recordModelTestResult(member.providerId, member.modelId, result.ok
-          ? {
-              ok: true,
-              latencyMs: result.latencyMs,
-              toolsPassed: result.toolsPassed,
-              ...(context ? { contextConfirmed: measuredCtx !== undefined } : {}),
-              ...(measuredCtx ? { contextWindow: measuredCtx } : {}),
-            }
-          : {
-              ok: false,
-              ...(result.error ? { error: result.error } : {}),
-              ...('transient' in result && result.transient ? { transient: true } : {}),
-            });
-      } catch { /* a logging failure must never fail the Test */ }
-    }
     // Record the log before yielding to a concurrent Test at the health lock.
+    if (!controller.signal.aborted) recordCompletedTest(member, result, context);
     if (!result.ok && !controller.signal.aborted) {
       invalidateUiPoolMember(member.providerId, member.modelId);
       if (result.poolFailure) {

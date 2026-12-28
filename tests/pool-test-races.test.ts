@@ -7,7 +7,7 @@ import { runPoolCommand } from '../src/pool/command.js';
 import { disabledPoolMembers, memberEndpointRevision } from '../src/pool/disabled.js';
 import { PoolHealthStore, poolEndpointScope } from '../src/pool/health.js';
 import { fetchProviderCatalog } from '../src/provider-catalog.js';
-import { recordModelTestResult } from '../src/registry/crud.js';
+import { recordModelTestResult, setContextWindowOverride } from '../src/registry/crud.js';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { materializeRegistry } from '../src/registry/materialize.js';
 import { handleUiApiRequest } from '../src/ui/api.js';
@@ -152,6 +152,41 @@ it.each([['ui', true], ['ui', false], ['cli', true], ['cli', false]] as const)(
 );
 
 const verified = { text: 'passed', tools: 'passed' } as const;
+
+it.each(['no tools', 'failed'] as const)('an in-flight bulk pass cannot overrule a newer CLI Test (%s)', async kind => {
+  savePreferences({ freePool: pool });
+  const result = kind === 'no tools' ? { ...pass, toolsPassed: false } : { ok: false, error: 'incomplete' };
+  test.mockResolvedValueOnce(result);
+  probe.mockImplementationOnce(async () => {
+    expect(await runPoolCommand(['test', member.providerId, member.modelId])).toBe(result.ok ? 0 : 1);
+    return verified;
+  });
+  await runPoolCommand(['verify']);
+  expect(probe).toHaveBeenCalledOnce();
+  expect.soft(loadPreferences().freePool?.receipts).toEqual([]);
+  expect(loadRegistry().providers[0].modelTestResults?.[member.modelId]).toMatchObject(result);
+});
+
+it('does not record a canceled CLI Test or replace earlier evidence', async () => {
+  recordModelTestResult(member.providerId, member.modelId, pass);
+  test.mockResolvedValueOnce({ ok: false, error: 'canceled', poolFailure: { kind: 'canceled' } });
+  expect(await runPoolCommand(['test', member.providerId, member.modelId])).toBe(1);
+  expect(loadRegistry().providers[0].modelTestResults?.[member.modelId]).toMatchObject(pass);
+});
+
+it.each(['cli', 'ui'])('the %s no-tools Test retires an old receipt even below the pool window', async surface => {
+  savePreferences({ freePool: pool });
+  test.mockResolvedValueOnce(pass);
+  expect((await uiTest()).pool?.ok).toBe(true);
+  expect(loadPreferences().freePool?.receipts).toHaveLength(1);
+  expect(setContextWindowOverride(member.providerId, member.modelId, 64000, 'user').ok).toBe(true);
+  test.mockResolvedValueOnce({ ...pass, toolsPassed: false });
+  if (surface === 'cli') expect(await runPoolCommand(['test', member.providerId, member.modelId])).toBe(0);
+  else await uiTest();
+  expect(setContextWindowOverride(member.providerId, member.modelId, null, 'user').ok).toBe(true);
+  expect(loadPreferences().freePool?.receipts).toEqual([]);
+  expect(loadRegistry().providers[0].modelTestResults?.[member.modelId]?.toolsPassed).toBe(false);
+});
 
 it.each(['probe', 'later', 'health'] as const)('bulk verification respects a newer no-tools Test during %s', async phase => {
   const second = { ...member, modelId: 'second' };

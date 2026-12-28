@@ -1,10 +1,30 @@
 import { isDeepStrictEqual } from 'node:util';
 import { poolEndpointRevision } from '../pool/capabilities.js';
 import type { FavoriteModel } from '../types.js';
+import { recordModelTestResult } from './crud.js';
 import { loadRegistry } from './io.js';
 import { cachedModelToLocal } from './materialize.js';
 import { getProviderModels } from './provider-models.js';
-import type { RegistryProvider } from './types.js';
+import type { ModelTestResult, RegistryProvider } from './types.js';
+
+/** CLI and UI ordinary Tests publish the same verdict before yielding to pool work.
+ * Persist only the display fields, never the provider response or failure object. */
+export function recordCompletedTest(
+  member: FavoriteModel, result: Omit<ModelTestResult, 'at'>, context?: { measured?: number },
+): void {
+  const measured = context?.measured && context.measured > 0 ? context.measured : undefined;
+  try {
+    recordModelTestResult(member.providerId, member.modelId, result.ok ? {
+      ok: true, latencyMs: result.latencyMs, toolsPassed: result.toolsPassed,
+      ...(context ? { contextConfirmed: measured !== undefined } : {}),
+      ...(measured ? { contextWindow: measured } : {}),
+    } : {
+      ok: false,
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.transient ? { transient: true } : {}),
+    });
+  } catch { /* a logging failure must never fail the Test */ }
+}
 
 /** Snapshot only the tested endpoint and its last result. Context measurements
  * and display edits must not invalidate a test. No credentials are resolved. */
