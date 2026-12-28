@@ -249,6 +249,25 @@ function brokenBatch(kind: string) {
   const done = { type: 'response.output_item.done', output_index: 1, item: {
     ...second, status: 'completed', arguments: kind === 'blank' ? '' : '{"city":',
   } };
+  const ready = { ...second, arguments: '{"city":"NYC"}' };
+  if (kind === 'merged-id') return [...first,
+    { ...added, item: { ...second, call_id: undefined } },
+    { ...done, item: { ...ready, call_id: undefined } },
+    { type: 'response.completed', response: { usage: usageBlock(), output: [{ ...ready, call_id: 'call_weather' }] } }];
+  if (kind === 'split-id') return [frames[0],
+    { ...done, item: { ...ready, call_id: undefined } },
+    { ...done, item: { ...ready, id: undefined } },
+    { type: 'response.completed', response: { usage: usageBlock(), output: [ready] } }];
+  if (kind === 'anonymous-done') return [...first,
+    { ...done, output_index: 0, item: { ...ready, id: undefined, call_id: undefined } }, last];
+  if (kind === 'arguments-changed') return [...first, { type: 'response.function_call_arguments.done',
+    output_index: 0, item_id: 'fc_1', arguments: '{"city":"LA"}' }, last];
+  if (kind === 'failed-status') return [...first, added, { ...done, item: { ...ready, status: 'failed' } }, last];
+  if (kind === 'truncated-item') return [...first, added, { ...done, item: { ...ready, status: 'incomplete' } },
+    { type: 'response.incomplete', response: { usage: usageBlock(), incomplete_details: { reason: 'max_output_tokens' } } }];
+  if (kind === 'deferred-incomplete') return [frames[0],
+    { ...done, item: { ...ready, call_id: undefined, status: 'incomplete' } },
+    { type: 'response.completed', response: { usage: usageBlock(), output: [ready] } }];
   if (kind === 'conflicting-id' || kind === 'conflicting-arguments' || kind === 'late-incomplete') {
     const item: Record<string, unknown> = { ...frames[3]!.item };
     if (kind === 'conflicting-id') item.call_id = 'different';
@@ -768,13 +787,14 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
       });
 
     it.each(['incomplete', 'no-reason', 'null', 'renamed', 'added-only', 'unfinished', 'partial', 'malformed', 'blank', 'unknown', 'error', 'truncated',
-      'conflicting-id', 'conflicting-arguments', 'late-incomplete'])(
+      'conflicting-id', 'conflicting-arguments', 'late-incomplete', 'merged-id', 'split-id', 'anonymous-done',
+      'arguments-changed', 'failed-status', 'deferred-incomplete', 'truncated-item'])(
       api + ' never executes any member of a broken WS batch (%s)', async kind => {
         const { tools, execute, onInputAvailable } = weatherTools();
         const frames = brokenBatch(kind);
         if (api === 'streamText') {
           const { errors, result } = await runLuna(frames, { tools, stopWhen: isStepCount(1) });
-          if (kind === 'truncated') expect(await result.finishReason).toBe('length');
+          if (kind === 'truncated' || kind === 'truncated-item') expect(await result.finishReason).toBe('length');
           else expect.soft(errors.length).toBeGreaterThan(0);
         } else {
           const model = await createRelayModel('openai-oauth::gpt-5.6-luna');
@@ -784,7 +804,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
           const socket = lastSocket();
           socket.emit('open');
           for (const frame of frames) socket.emit('message', Buffer.from(JSON.stringify(frame)));
-          if (kind === 'truncated') expect((await reply).finishReason).toBe('length');
+          if (kind === 'truncated' || kind === 'truncated-item') expect((await reply).finishReason).toBe('length');
           else await expect.soft(reply).rejects.toThrow();
         }
         expect.soft(onInputAvailable).not.toHaveBeenCalled();

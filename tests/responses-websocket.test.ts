@@ -241,6 +241,17 @@ describe('createResponsesWebSocketFetch', () => {
 });
 
 describe('normalizeResponsesLiteEvent', () => {
+  it('keeps fallback identifiers distinct from later provider call ids', () => {
+    const state = createResponsesLiteNormalizeState();
+    const item = { type: 'function_call', name: 'check', arguments: '{}' };
+    const events = normalizeResponsesLiteEvent({ type: 'response.completed', response: {
+      output: [item, { ...item, name: 'other', id: 'fc_b', call_id: 'call_2' }],
+    } }, state) as { type: string; item?: { call_id: string } }[];
+    const ids = events.filter(e => e.type === 'response.output_item.done').map(e => e.item!.call_id);
+    expect(ids[1]).toBe('call_2');
+    expect(new Set(ids).size).toBe(2);
+  });
+
   it('does not discard recovered text when a final call has no arguments', () => {
     const state = createResponsesLiteNormalizeState();
     const events = normalizeResponsesLiteEvent({ type: 'response.completed', response: { output: [

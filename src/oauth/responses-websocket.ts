@@ -105,6 +105,7 @@ interface FunctionCallState {
   done: boolean;
   /** Already paired with an item in the final output array. */
   inOutput?: boolean;
+  rejected?: boolean;
 }
 
 interface MessageState {
@@ -122,6 +123,7 @@ export interface ResponsesLiteNormalizeState {
   lastOutputIndex: number;
   messages: MessageState[];
   functionCalls: FunctionCallState[];
+  finalCallIds?: Set<string>;
   /** Last function call touched — the only anchor a delta with no identity has. */
   lastFunctionCall?: FunctionCallState;
 }
@@ -178,8 +180,10 @@ function resolveFunctionCall(
   const compatible = (entry: FunctionCallState) =>
     !(callId && entry.sourceCallId && entry.sourceCallId !== callId)
     && !(itemId && entry.sourceItemId && entry.sourceItemId !== itemId);
-  let match = callId ? calls.find(c => c.sourceCallId === callId) : undefined;
-  if (!match && itemId) match = calls.find(c => c.sourceItemId === itemId);
+  const byCall = callId ? calls.find(c => c.sourceCallId === callId) : undefined;
+  const byItem = itemId ? calls.find(c => c.sourceItemId === itemId) : undefined;
+  if (byCall && byItem && byCall !== byItem) return undefined;
+  let match = byCall ?? byItem;
   if (match && !compatible(match)) return undefined;
   if (!match && phase !== 'added') {
     if (phase === 'completed') {
@@ -201,6 +205,10 @@ function resolveFunctionCall(
           if (active(calls[i])) { match = calls[i]; break; }
         }
       }
+      // A second sparse done without a new start may be a replay. Do not
+      // synthesize a second action unless the two have distinct identities.
+      if (!match && phase === 'done' && calls.some(c => c.doneSeen && compatible(c)
+        && (outputIndex === undefined || c.outputIndex === outputIndex))) return undefined;
     }
   }
   if (match) {
@@ -235,11 +243,7 @@ function absorbFunctionItem(entry: FunctionCallState, item: Record<string, unkno
   if (name) entry.name = name;
   // `added` carries `arguments: ''` as a placeholder — only done/completed items
   // are authoritative about the final argument string.
-  if (authoritative) {
-    entry.upstreamArgs = asString(item.arguments) ?? entry.upstreamArgs;
-    // An added frame's in_progress status says nothing about completion.
-    entry.upstream.status = item.status;
-  }
+  if (authoritative) entry.upstreamArgs = asString(item.arguments) ?? entry.upstreamArgs;
 }
 
 /** The argument string to complete this call with, or undefined if unknowable. */
@@ -271,18 +275,13 @@ function functionAddedEvent(entry: FunctionCallState): Record<string, unknown> {
   };
 }
 
-function itemStatus(entry: FunctionCallState): string {
-  return entry.upstream.status === 'incomplete' || entry.upstream.status === 'in_progress'
-    ? entry.upstream.status : 'completed';
-}
-
 function functionDoneEvent(entry: FunctionCallState, args: string): Record<string, unknown> {
   entry.done = true;
   entry.upstreamArgs = args;
   return {
     type: 'response.output_item.done',
     output_index: entry.outputIndex,
-    item: functionItemPayload(entry, { arguments: args, status: itemStatus(entry) }),
+    item: functionItemPayload(entry, { arguments: args, status: 'completed' }),
   };
 }
 
@@ -291,8 +290,13 @@ function functionDoneEvent(entry: FunctionCallState, args: string): Record<strin
  * identity and arguments. Returns nothing when the call is already complete —
  * that is what keeps `response.completed` recovery from duplicating a tool call.
  */
-function completeFunctionCall(entry: FunctionCallState, args: string): unknown[] {
+function completeFunctionCall(entry: FunctionCallState, args: string, state: ResponsesLiteNormalizeState): unknown[] {
   if (entry.done) return [];
+  if (!entry.sourceCallId) {
+    while (state.finalCallIds?.has(entry.callId) || state.functionCalls.some(c => c !== entry && c.callId === entry.callId)) {
+      entry.callId = nextId(state, 'call');
+    }
+  }
   const events: unknown[] = [];
   if (!entry.added) events.push(functionAddedEvent(entry));
   if (!entry.deltaForwarded && args.length > 0) {
@@ -390,6 +394,14 @@ function incompleteCall(entry?: FunctionCallState) {
   } });
 }
 
+// Accept equivalent JSON and let a complete final snapshot repair a fragment.
+function contradictsInput(entry: FunctionCallState, input: unknown): boolean {
+  const previous = entry.upstreamArgs;
+  if (!previous || typeof input !== 'string' || !input || input === previous) return false;
+  try { return !isDeepStrictEqual(JSON.parse(input), JSON.parse(previous)); }
+  catch { return entry.done; }
+}
+
 function functionEvents(
   state: ResponsesLiteNormalizeState, event: Record<string, unknown>,
   item: Record<string, unknown>, outputIndex: number | undefined,
@@ -401,17 +413,13 @@ function functionEvents(
   if (!entry) return [incompleteCall()];
   if (phase === 'completed') entry.inOutput = true;
   if (entry.name && asString(item.name) && item.name !== entry.name) return [incompleteCall(entry)];
-  if (phase === 'completed' && item.status != null && item.status !== 'completed') return [incompleteCall(entry)];
-  if (entry.done) {
-    // Once emitted, an action cannot be revised. Allow equivalent JSON.
-    const args = asString(item.arguments);
-    if (args && args !== entry.upstreamArgs) {
-      try {
-        if (!isDeepStrictEqual(JSON.parse(args), JSON.parse(entry.upstreamArgs!))) return [incompleteCall(entry)];
-      } catch { return [incompleteCall(entry)]; }
-    }
-    return [];
+  if (phase !== 'added' && ((item.status != null && item.status !== 'completed') || contradictsInput(entry, item.arguments))) {
+    // Delay failure until a nominal success. An incomplete response may
+    // still have a legitimate reason such as the output token limit.
+    entry.rejected = true;
+    entry.doneSeen = true;
   }
+  if (entry.done || entry.rejected) return [];
   absorbFunctionItem(entry, item, phase !== 'added');
   state.lastFunctionCall = entry;
   state.lastOutputIndex = entry.outputIndex;
@@ -425,7 +433,7 @@ function functionEvents(
   if (!entry.name || (!entry.sourceCallId && phase !== 'completed')) return [];
   const args = resolveFunctionArgs(entry);
   if (!args) return [];
-  if (phase === 'completed') return completeFunctionCall(entry, args);
+  if (phase === 'completed') return completeFunctionCall(entry, args, state);
   const events: unknown[] = [];
   if (!entry.added) events.push(functionAddedEvent(entry));
   events.push({ ...event, ...functionDoneEvent(entry, args) });
@@ -437,6 +445,9 @@ function recoverFromCompletedOutput(
 ): unknown[] {
   const recovered: unknown[] = [];
   if (Array.isArray(response.output)) {
+    for (const item of response.output) {
+      if (isRecord(item) && typeof item.call_id === 'string') (state.finalCallIds ??= new Set()).add(item.call_id);
+    }
     response.output.forEach((item, index) => {
       if (!isRecord(item)) return;
       if (item.type === 'message') {
@@ -448,10 +459,11 @@ function recoverFromCompletedOutput(
   }
   if (!complete) return recovered;
   for (const entry of state.functionCalls) {
+    if (entry.rejected) return [...recovered, incompleteCall(entry)];
     if (entry.done) continue;
     const args = entry.doneSeen && entry.name && resolveFunctionArgs(entry);
     if (!args) return [...recovered, incompleteCall(entry)];
-    recovered.push(...completeFunctionCall(entry, args));
+    recovered.push(...completeFunctionCall(entry, args, state));
   }
   return recovered;
 }
@@ -498,6 +510,10 @@ export function normalizeResponsesLiteEvent(event: unknown, state: ResponsesLite
       outputIndex: typeof event.output_index === 'number' ? event.output_index : undefined,
     }, 'arguments');
     if (!entry) return [incompleteCall()];
+    if (event.type === 'response.function_call_arguments.done' && contradictsInput(entry, event.arguments)) {
+      entry.rejected = true;
+      return [];
+    }
     if (entry.done) return [];
     state.lastFunctionCall = entry;
     state.lastOutputIndex = entry.outputIndex;
