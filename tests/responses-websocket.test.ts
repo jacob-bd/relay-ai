@@ -241,6 +241,34 @@ describe('createResponsesWebSocketFetch', () => {
 });
 
 describe('normalizeResponsesLiteEvent', () => {
+  it('tracks the index of each open message independently of subsequent items', () => {
+    const state = createResponsesLiteNormalizeState();
+    for (const [output_index, id] of ['a', 'b'].entries()) {
+      normalizeResponsesLiteEvent({ type: 'response.output_item.added', output_index, item: { type: 'message', id } }, state);
+      const events = normalizeResponsesLiteEvent({ type: 'response.output_text.delta', output_index, delta: id }, state);
+      expect(events).toMatchObject([{ item_id: id, delta: id }]);
+    }
+    normalizeResponsesLiteEvent({ type: 'response.output_item.added', output_index: 2, item: { type: 'reasoning', id: 'r' } }, state);
+    expect(normalizeResponsesLiteEvent({ type: 'response.completed' }, state)).toMatchObject([
+      { type: 'response.output_item.done', output_index: 0, item: { id: 'a' } },
+      { type: 'response.output_item.done', output_index: 1, item: { id: 'b' } },
+      { type: 'response.completed' },
+    ]);
+  });
+
+  it('appends only missing final text without adding a second block for a known id', () => {
+    const state = createResponsesLiteNormalizeState();
+    normalizeResponsesLiteEvent({ type: 'response.output_item.added', output_index: 2, item: { type: 'message', id: 'm' } }, state);
+    normalizeResponsesLiteEvent({ type: 'response.output_text.delta', item_id: 'm', delta: 'he' }, state);
+    const item = { type: 'message', id: 'm', text: 'hello' };
+    expect(normalizeResponsesLiteEvent({ type: 'response.output_item.done', item }, state)).toMatchObject([
+      { type: 'response.output_text.delta', item_id: 'm', delta: 'llo' },
+      { type: 'response.output_item.done', output_index: 2, item: { id: 'm' } },
+    ]);
+    expect(normalizeResponsesLiteEvent({ type: 'response.completed', response: { output: [item] } }, state))
+      .toMatchObject([{ type: 'response.completed' }]);
+  });
+
   it('fills item_id on text deltas that the SDK would otherwise drop', () => {
     const state = createResponsesLiteNormalizeState();
     const events = normalizeResponsesLiteEvent({ type: 'response.output_text.delta', delta: 'hi' }, state);

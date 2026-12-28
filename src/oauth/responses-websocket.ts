@@ -101,13 +101,19 @@ interface FunctionCallState {
   done: boolean;
 }
 
+interface MessageState {
+  id: string;
+  upstreamId?: string;
+  index: number;
+  text: string;
+  done: boolean;
+}
+
 export interface ResponsesLiteNormalizeState {
   nextId: number;
-  lastMessageItemId?: string;
+  lastMessage?: MessageState;
   lastOutputIndex: number;
-  textDeltaForwarded: boolean;
-  messageAddedIds: Set<string>;
-  messageDoneIds: Set<string>;
+  messages: MessageState[];
   functionCalls: FunctionCallState[];
   /** Last function call touched — the only anchor a delta with no identity has. */
   lastFunctionCall?: FunctionCallState;
@@ -117,9 +123,7 @@ export function createResponsesLiteNormalizeState(): ResponsesLiteNormalizeState
   return {
     nextId: 1,
     lastOutputIndex: 0,
-    textDeltaForwarded: false,
-    messageAddedIds: new Set(),
-    messageDoneIds: new Set(),
+    messages: [],
     functionCalls: [],
   };
 }
@@ -284,19 +288,59 @@ function messageText(item: Record<string, unknown>): string {
   return out;
 }
 
-function synthesizeMessage(item: Record<string, unknown>, outputIndex: number, state: ResponsesLiteNormalizeState): unknown[] {
-  const text = messageText(item);
-  if (!text) return [];
-  const id = asString(item.id) ?? nextId(state, 'msg');
-  state.lastMessageItemId = id;
-  state.textDeltaForwarded = true;
-  state.messageAddedIds.add(id);
-  state.messageDoneIds.add(id);
-  return [
-    { type: 'response.output_item.added', output_index: outputIndex, item: { type: 'message', id } },
-    { type: 'response.output_text.delta', item_id: id, delta: text },
-    { type: 'response.output_item.done', output_index: outputIndex, item: { type: 'message', id } },
-  ];
+// A progress message is not evidence that the final answer was streamed.
+// Keep the id already exposed to the SDK even if a real id arrives late.
+function messageEvents(
+  state: ResponsesLiteNormalizeState, event: Record<string, unknown>,
+  item: Record<string, unknown>, index?: number,
+): unknown[] {
+  const added = event.type === 'response.output_item.added';
+  const delta = event.type === 'response.output_text.delta';
+  const upstreamId = asString(delta ? event.item_id : item.id);
+  let text = delta || added ? '' : messageText(item);
+  let message = upstreamId ? state.messages.find(m => m.upstreamId === upstreamId) : undefined;
+  if (!message && !added) {
+    const candidate = index === undefined ? state.lastMessage : state.messages.find(m => m.index === index && !m.done)
+      ?? (!delta && state.messages.find(m => m.index === index && m.text && text.startsWith(m.text)));
+    if (candidate && (!upstreamId || !candidate.upstreamId)
+      && (!text || text.startsWith(candidate.text))) {
+      message = candidate;
+      message.upstreamId ??= upstreamId;
+    }
+  }
+  const events: unknown[] = [];
+  // Some snapshots extend an already closed block. The SDK cannot accept
+  // deltas for a closed id, so send just the new suffix in a fresh block.
+  if (message?.done) {
+    if (!text.startsWith(message.text) || text.length <= message.text.length) return [];
+    text = text.slice(message.text.length);
+    message.text += text;
+    message = undefined;
+  }
+  if (!message) {
+    if (!added && !delta && !text) return [];
+    let id = upstreamId ?? nextId(state, 'msg');
+    while (state.messages.some(m => m.id === id)) id = nextId(state, 'msg');
+    message = { id, upstreamId, index: index ?? state.lastOutputIndex, text: '', done: false };
+    state.messages.push(message);
+    events.push({ ...(added ? event : {}), type: 'response.output_item.added', output_index: message.index,
+      item: added ? { ...item, id } : { type: 'message', id } });
+  }
+  state.lastMessage = message;
+  state.lastOutputIndex = message.index;
+  if (delta) {
+    const chunk = typeof event.delta === 'string' ? event.delta : '';
+    message.text += chunk;
+    events.push({ ...event, item_id: message.id, delta: chunk });
+  } else if (!added) {
+    if (text.length > message.text.length && text.startsWith(message.text)) {
+      events.push({ type: 'response.output_text.delta', item_id: message.id, delta: text.slice(message.text.length) });
+      message.text = text;
+    }
+    message.done = true;
+    events.push({ ...event, type: 'response.output_item.done', output_index: message.index, item: { ...item, id: message.id } });
+  }
+  return events;
 }
 
 function synthesizeFunctionCall(item: Record<string, unknown>, outputIndex: number, state: ResponsesLiteNormalizeState): unknown[] {
@@ -324,8 +368,8 @@ function recoverFromCompletedOutput(response: Record<string, unknown>, state: Re
   if (Array.isArray(response.output)) {
     response.output.forEach((item, index) => {
       if (!isRecord(item) || typeof item.type !== 'string') return;
-      if (item.type === 'message' && !state.textDeltaForwarded) {
-        recovered.push(...synthesizeMessage(item, index, state));
+      if (item.type === 'message') {
+        recovered.push(...messageEvents(state, {}, item, index));
       } else if (item.type === 'function_call') {
         recovered.push(...synthesizeFunctionCall(item, index, state));
       }
@@ -364,12 +408,7 @@ export function normalizeResponsesLiteEvent(event: unknown, state: ResponsesLite
   if (event.type === 'response.output_item.added' && isRecord(event.item)) {
     const outputIndex = typeof event.output_index === 'number' ? event.output_index : state.lastOutputIndex;
     state.lastOutputIndex = outputIndex;
-    if (event.item.type === 'message') {
-      const id = asString(event.item.id) ?? nextId(state, 'msg');
-      state.lastMessageItemId = id;
-      state.messageAddedIds.add(id);
-      return [{ ...event, output_index: outputIndex, item: { ...event.item, id } }];
-    }
+    if (event.item.type === 'message') return messageEvents(state, event, event.item, outputIndex);
     if (event.item.type === 'function_call') {
       const entry = resolveFunctionCall(state, {
         itemId: asString(event.item.id),
@@ -410,29 +449,13 @@ export function normalizeResponsesLiteEvent(event: unknown, state: ResponsesLite
       return events;
     }
     if (event.item.type === 'message') {
-      const id = asString(event.item.id) ?? state.lastMessageItemId ?? nextId(state, 'msg');
-      state.lastMessageItemId = id;
-      state.messageDoneIds.add(id);
-      return [{ ...event, output_index: outputIndex, item: { ...event.item, id } }];
+      return messageEvents(state, event, event.item, typeof event.output_index === 'number' ? event.output_index : undefined);
     }
     return [{ ...event, output_index: outputIndex }];
   }
 
   if (event.type === 'response.output_text.delta') {
-    const itemId = asString(event.item_id) ?? state.lastMessageItemId ?? nextId(state, 'msg');
-    state.lastMessageItemId = itemId;
-    state.textDeltaForwarded = true;
-    const events: unknown[] = [];
-    if (!state.messageAddedIds.has(itemId)) {
-      events.push({
-        type: 'response.output_item.added',
-        output_index: state.lastOutputIndex,
-        item: { type: 'message', id: itemId },
-      });
-      state.messageAddedIds.add(itemId);
-    }
-    events.push({ ...event, item_id: itemId, delta: typeof event.delta === 'string' ? event.delta : '' });
-    return events;
+    return messageEvents(state, event, {}, typeof event.output_index === 'number' ? event.output_index : undefined);
   }
 
   if (event.type === 'response.function_call_arguments.delta') {
@@ -451,13 +474,11 @@ export function normalizeResponsesLiteEvent(event: unknown, state: ResponsesLite
   if (event.type === 'response.completed' || event.type === 'response.incomplete') {
     const response = isRecord(event.response) ? event.response : {};
     const recovered = recoverFromCompletedOutput(response, state);
-    if (state.lastMessageItemId && state.textDeltaForwarded && !state.messageDoneIds.has(state.lastMessageItemId)) {
-      recovered.push({
-        type: 'response.output_item.done',
-        output_index: state.lastOutputIndex,
-        item: { type: 'message', id: state.lastMessageItemId },
-      });
-      state.messageDoneIds.add(state.lastMessageItemId);
+    for (const message of state.messages) {
+      if (message.done) continue;
+      recovered.push({ type: 'response.output_item.done', output_index: message.index,
+        item: { type: 'message', id: message.id } });
+      message.done = true;
     }
     return [...recovered, event];
   }

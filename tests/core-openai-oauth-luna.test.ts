@@ -462,6 +462,54 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
     expect(text).toBe('buffered-final');
   });
 
+  it.each(['buffered', 'progress', 'no-id', 'empty', 'partial', 'repeated', 'done'])(
+    'preserves each assistant message once with %s frames', async mode => {
+      const first = mode === 'repeated' ? 'answer' : 'progress';
+      const message = (id: string, text: string) => ({ type: 'message', id, content: [{ type: 'output_text', text }] });
+      const items = [message('progress', first), message('final', 'answer')];
+      const frames: unknown[] = [sdkValidTextFrames('')[0]];
+      if (mode === 'done') {
+        frames.push({ type: 'response.output_item.done', output_index: 0, item: items[0] });
+        items.shift();
+      } else if (mode !== 'buffered') {
+        frames.push({ type: 'response.output_text.delta', output_index: 0, item_id: mode === 'no-id' ? undefined : 'progress',
+          delta: mode === 'empty' ? '' : mode === 'partial' ? 'pro' : first });
+      }
+      frames.push({ type: 'response.completed', response: { usage: usageBlock(), output: items } });
+      const { text, errors, result } = await runLuna(frames);
+      expect.soft(errors).toEqual([]);
+      expect.soft(text).toBe(first + 'answer');
+      expect((await result.steps).flatMap(step => step.content).filter(part => part.type === 'text')
+        .map(part => part.text)).toEqual([first, 'answer']);
+    });
+
+  it('recovers a final answer after a completed progress message for generateText', async () => {
+    const model = await createRelayModel('openai-oauth::gpt-5.6-luna');
+    const reply = generateText({ model, prompt: 'test', maxRetries: 0 });
+    void reply.catch(() => {});
+    await vi.waitFor(() => expect(fakeSockets).toHaveLength(1));
+    const socket = lastSocket();
+    socket.emit('open');
+    for (const frame of [...sdkValidTextFrames('progress').slice(0, -1), completedOnlyTextFrames('answer').at(-1)]) {
+      socket.emit('message', Buffer.from(JSON.stringify(frame)));
+    }
+    expect((await reply).text).toBe('progressanswer');
+  });
+
+  it.each(['anonymous', 'empty-done', 'partial-done'])('reconciles a final snapshot after %s', async stage => {
+    const id = stage === 'anonymous' ? undefined : 'item';
+    const message = { type: 'message', id };
+    const { text, errors } = await runLuna([
+      sdkValidTextFrames('')[0],
+      { type: 'response.output_item.added', output_index: 0, item: message },
+      { type: 'response.output_text.delta', item_id: id, delta: stage === 'anonymous' ? 'answer' : 'a' },
+      { type: 'response.output_item.done', output_index: 0, item: { ...message, text: stage === 'partial-done' ? 'ans' : undefined } },
+      { type: 'response.completed', response: { usage: usageBlock(), output: [{ ...message, text: 'answer' }] } },
+    ]);
+    expect(errors).toEqual([]);
+    expect(text).toBe('answer');
+  });
+
   it.each(['text', 'tool'])('collects an authenticated WebSocket %s turn for external generateText', async kind => {
     const model = await createRelayModel('openai-oauth::gpt-5.6-luna', { reasoning: 'high', sessionId: 'one' });
     const result = generateText({
