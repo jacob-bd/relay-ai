@@ -32,20 +32,20 @@ export function formatClineRuntimeCredential(
 /**
  * Wrap the SDK fetch used by ClinePass OAuth routes.
  *
- * WorkOS access tokens are stored without the runtime marker. ClinePass
+ * WorkOS access tokens are normally stored without the runtime marker. ClinePass
  * requires `workos:` on the wire, and an expired token gets one retry after
  * the caller refreshes it. The request is cloned so a POST body can safely be
  * sent a second time, and the wrapper never retries more than once.
  */
 export function createClinePassOAuthFetch(
-  initialRuntimeCredential: string,
+  initialToken: string,
   refreshToken: () => Promise<string | null>,
   onTokenRefreshed?: (rawToken: string) => void,
   fetchImpl: typeof globalThis.fetch = globalThis.fetch,
 ): typeof globalThis.fetch {
   return createOAuthRetryFetch(
-    initialRuntimeCredential.replace(/^workos:/i, ''),
-    refreshToken, onTokenRefreshed, fetchImpl,
+    // Keep the stored spelling: refresh compares it with the saved credential.
+    initialToken, refreshToken, onTokenRefreshed, fetchImpl,
     token => formatClineRuntimeCredential('cline-pass', 'oauth', token),
   );
 }

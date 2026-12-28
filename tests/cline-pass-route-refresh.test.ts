@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { startCloudCodeGateway } from '../src/antigravity/cloud-code-gateway.js';
+import { streamText } from 'ai';
 import * as env from '../src/env.js';
+import { createLanguageModel } from '../src/provider-factory.js';
 import { geminiModelRoute } from '../src/gemini/backend-routes.js';
 import { startGeminiProxy } from '../src/gemini-proxy.js';
 import { buildAntigravityPoolRoutes } from '../src/pool/antigravity.js';
@@ -118,6 +120,18 @@ it.each([
     }
   },
 );
+
+it.each(['old', 'workos:old'])('reports the rejected ClinePass token exactly as stored (%s)', async stored => {
+  const { auth, provider } = await startMockCline();
+  const refreshToken = vi.fn(async () => 'new');
+  const model = await createLanguageModel({
+    npm: '@ai-sdk/openai-compatible', modelId: 'example', apiKey: stored, baseURL: provider.models[0]!.apiBaseUrl,
+    providerId: provider.id, authType: 'oauth', refreshToken,
+  });
+  expect(await streamText({ model, prompt: 'hello', maxRetries: 0 }).text).toBe('refreshed reply');
+  expect(refreshToken.mock.calls).toEqual([[stored]]);
+  expect(auth).toEqual(['Bearer workos:old', 'Bearer workos:new']);
+});
 
 it.each([{ id: 'cline-pass-2', authType: 'api' }, { id: 'openai-oauth-2', authType: 'oauth' }] as const)(
   'leaves $id $authType refresh behavior unchanged', overrides => {

@@ -480,7 +480,7 @@ async function createLanguageModelSingle(spec: ProviderModelSpec): Promise<Langu
       ...(isClinePassOAuth(spec.providerId, spec.authType) && spec.refreshToken
         ? {
             fetch: createClinePassOAuthFetch(
-              runtimeApiKey,
+              wireApiKey(apiKey),
               spec.refreshToken,
               spec.onTokenRefreshed,
             ),
