@@ -500,6 +500,26 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
     expect(text).toBe('buffered-final');
   });
 
+  it.each(['usage', 'echo', 'shift', 'shift-closed', 'repeat', 'suffix'])(
+    'keeps an anonymous answer after progress exactly once (%s)', async mode => {
+      const progress = { type: 'message', id: 'first', text: 'progress' };
+      const answer = { type: 'message', id: 'late', text: mode === 'repeat' ? 'progress' : 'answer' };
+      const shifted = mode.startsWith('shift');
+      const output = mode === 'usage' ? [] : shifted ? [answer] : [progress, answer];
+      const frames: unknown[] = [sdkValidTextFrames('')[0],
+        { type: 'response.output_item.done', output_index: 0, item: progress },
+        { type: 'response.output_text.delta', output_index: shifted ? 1 : undefined,
+          delta: mode === 'suffix' ? 'ans' : answer.text }];
+      if (mode === 'shift-closed') frames.push({ type: 'response.output_item.done', output_index: 1,
+        item: { type: 'message', text: answer.text } });
+      frames.push({ type: 'response.completed', response: { output, usage: usageBlock() } });
+      const { errors, text, result } = await runLuna(frames);
+      expect(errors).toEqual([]);
+      expect.soft(text).toBe(progress.text + answer.text);
+      expect((await result.steps).flatMap(step => step.content).filter(part => part.type === 'text')
+        .map(part => part.text)).toEqual([progress.text, answer.text]);
+    });
+
   it.each(['buffered', 'progress', 'no-id', 'empty', 'partial', 'repeated', 'done'])(
     'preserves each assistant message once with %s frames', async mode => {
       const first = mode === 'repeated' ? 'answer' : 'progress';

@@ -241,6 +241,17 @@ describe('createResponsesWebSocketFetch', () => {
 });
 
 describe('normalizeResponsesLiteEvent', () => {
+  it('does not discard recovered text when a final call has no arguments', () => {
+    const state = createResponsesLiteNormalizeState();
+    const events = normalizeResponsesLiteEvent({ type: 'response.completed', response: { output: [
+      { type: 'message', text: 'answer' }, { type: 'function_call', name: 'check', call_id: 'x' },
+    ] } }, state);
+    expect(events).toMatchObject([
+      { type: 'response.output_item.added' }, { type: 'response.output_text.delta', delta: 'answer' },
+      { type: 'response.output_item.done' }, { type: 'error' }, { type: 'response.completed' },
+    ]);
+  });
+
   it('keeps independent anonymous items when the final list contains identical calls', () => {
     const state = createResponsesLiteNormalizeState();
     const item = { type: 'function_call', name: 'check', arguments: '{}' };

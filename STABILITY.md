@@ -5,8 +5,8 @@ The branch `codex/stability-20261227` starts at `376a800` on macOS arm64, Node 2
 ## Progress
 
 - The initial typecheck passed. Three tests expected the installed Antigravity IDE to have a profile even in an empty home. Creating an empty temporary `Library/Application Support/Antigravity IDE/User` directory satisfied that fixture. No test or assertion was changed. A full rerun passed typecheck, 3,511 tests with three existing skips (45.60 s), CLI build and Core build. The build reproduced tracked dist exactly.
-- Twenty-six groups passed typecheck, tests and builds. Group 26 ran 4,546 tests with three existing skips. Twenty-one independent worker branches are integrated. Frozen benchmark worktree codex/stability-measure-20261227 has its own install at c902e10.
-- Workers integrated. Both plan-evidence28 attempts hit quota. Fresh challenge_evidence28 is checking group26_review leads. The lead is testing account and probe eligibility, then missed stream cases, performance, cleanup, benchmarks and full reviews.
+- Twenty-seven groups passed typecheck, tests and builds. Group 27 ran 4,572 tests with three existing skips. Twenty-one independent worker branches are integrated. Frozen benchmark worktree codex/stability-measure-20261227 has its own install at c902e10.
+- Both group27 attempts hit quota. Fresh group27_review is checking state and refresh changes. The lead is testing stream recovery and cancellation, then account and probe eligibility, performance, cleanup, benchmarks and full reviews.
 
 ## Measurement protocol
 
@@ -287,3 +287,4 @@ Rejected so far. Ordinary Claude lock reads are at launch, debug trace writes ar
 - The fresh group26 reviewer caught a directory-only symlink whose trailing slash was lost before atomic rename. Reproduced four overwrites or unintended file creations, including nested links, a dot suffix and a chain beyond the OS resolution limit. Preserve the original path for the access check. Passed 158 config and registry tests on macOS.
 - Reviewed routehooks_fix a408de1. Confirmed group24_review and challenge_route27 findings with six failing cases. Real proxies and SDK now retry a rejected WorkOS credential once with the selected account's new token, never the unchanged token. Retained API and unrelated OAuth behavior. Passed 187 tests and strict compile. No real account used.
 - Reproduced a pre-existing group26_review finding. If the optional Vertex copy failed, a new config suppressed every retry and Core fell back to built-ins. Stage the catalog first and leave a newer destination alone on retry. Passed 100 relevant tests and strict test compile. Separate file saves are not a transaction.
+- Confirmed four failures from group26_review and challenge_evidence28. A progress message absorbed anonymous text, a shifted final answer appeared twice, and a malformed sibling erased buffered prose. Keep one-to-one message matches across compacted output and preserve recovered text on error. Passed 170 tests and strict compilation.

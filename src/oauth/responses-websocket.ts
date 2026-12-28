@@ -113,6 +113,7 @@ interface MessageState {
   index: number;
   text: string;
   done: boolean;
+  inOutput?: boolean;
 }
 
 export interface ResponsesLiteNormalizeState {
@@ -327,22 +328,29 @@ function messageEvents(
 ): unknown[] {
   const added = event.type === 'response.output_item.added';
   const delta = event.type === 'response.output_text.delta';
+  const final = event.type === undefined;
   const upstreamId = asString(delta ? event.item_id : item.id);
   let text = delta || added ? '' : messageText(item);
   let message = upstreamId ? state.messages.find(m => m.upstreamId === upstreamId) : undefined;
   if (!message && !added) {
-    const candidate = index === undefined ? state.lastMessage : state.messages.find(m => m.index === index && !m.done)
-      ?? (!delta && state.messages.find(m => m.index === index && m.text && text.startsWith(m.text)));
-    if (candidate && (!upstreamId || !candidate.upstreamId)
-      && (!text || text.startsWith(candidate.text))) {
-      message = candidate;
-      message.upstreamId ??= upstreamId;
+    const fits = (m: MessageState) => !m.inOutput && (!upstreamId || !m.upstreamId)
+      && (!text || text.startsWith(m.text)) && (!m.done || (!delta && !!text));
+    if (index === undefined) {
+      if (state.lastMessage && fits(state.lastMessage)) message = state.lastMessage;
+    } else {
+      message = state.messages.find(m => !m.done && m.index === index && fits(m))
+        ?? state.messages.find(m => m.index === index && fits(m));
     }
+    // Terminal output can omit earlier items, changing the index of an
+    // anonymous block. Pair it only once, even when two messages repeat.
+    if (!message && final && text) message = state.messages.find(m => !m.upstreamId && m.text && fits(m));
+    if (message) message.upstreamId ??= upstreamId;
   }
   const events: unknown[] = [];
   // Some snapshots extend an already closed block. The SDK cannot accept
   // deltas for a closed id, so send just the new suffix in a fresh block.
   if (message?.done) {
+    if (final) message.inOutput = true;
     if (!text.startsWith(message.text) || text.length <= message.text.length) return [];
     text = text.slice(message.text.length);
     message.text += text;
@@ -358,6 +366,7 @@ function messageEvents(
       item: added ? { ...item, id } : { type: 'message', id } });
   }
   state.lastMessage = message;
+  if (final) message.inOutput = true;
   state.lastOutputIndex = message.index;
   if (delta) {
     const chunk = typeof event.delta === 'string' ? event.delta : '';
@@ -441,7 +450,7 @@ function recoverFromCompletedOutput(
   for (const entry of state.functionCalls) {
     if (entry.done) continue;
     const args = entry.doneSeen && entry.name && resolveFunctionArgs(entry);
-    if (!args) return [incompleteCall(entry)];
+    if (!args) return [...recovered, incompleteCall(entry)];
     recovered.push(...completeFunctionCall(entry, args));
   }
   return recovered;
