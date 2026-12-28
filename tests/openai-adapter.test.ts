@@ -258,7 +258,7 @@ describe('streamOpenAiResponse consolidated tool-call handling', () => {
 
   it('rejects an invalid unary tool call', async () => {
     vi.doMock('ai', () => ({
-      generateText: async () => ({ toolCalls: [{ ...call, invalid: true }], finishReason: 'tool-calls', usage: {} }), streamText: vi.fn(),
+      generateText: async () => ({ toolCalls: [{ ...call, input: '{"cut":', invalid: true }], finishReason: 'tool-calls', usage: {} }), streamText: vi.fn(),
     }));
     const { generateOpenAiResponse } = await import('../src/openai-adapter.js');
     await expect(generateOpenAiResponse({} as never, { messages: [] }, 'model')).rejects.toThrow(/tool/i);

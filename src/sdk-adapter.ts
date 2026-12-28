@@ -14,6 +14,7 @@ import {
   isProviderTool,
   withoutToolCalls,
   isToolInput,
+  isTruncated,
 } from './proxy-shared.js';
 import {
   deepMergeProviderOptions,
@@ -415,7 +416,7 @@ function deferredToolUse(
   start?: FullStreamPart,
 ) {
   const { toolName: name, toolCallId: id, input } = part;
-  if (part.invalid || !id?.trim() || seen.has(id) || !name?.trim() || !isToolInput(input)
+  if (!id?.trim() || seen.has(id) || !name?.trim() || !isToolInput(input)
     || (start?.toolName && start.toolName !== name)) throw new Error('Invalid tool call');
   seen.add(id);
   const agent = routing && name === 'Agent' ? normalizeClaudeAgentInput(input, routing) : undefined;
@@ -425,10 +426,6 @@ function deferredToolUse(
     if (agent) logSubagentDecision(log, agent.decision);
     return { type: 'tool_use', id: part.getToolUseId?.() ?? encodeToolUseId(id, signature), name, input: stripNullInputs(args) };
   };
-}
-
-function truncated(reason?: string): boolean {
-  return reason === 'length' || reason === 'content-filter';
 }
 
 export async function writeAnthropicStream(
@@ -571,7 +568,7 @@ export async function writeAnthropicStream(
       case 'finish': {
         const failure = streamFinishError(part.finishReason, part.rawFinishReason);
         if (failure) return fail(failure);
-        incomplete = truncated(part.finishReason);
+        incomplete = isTruncated(part.finishReason);
         if (pendingToolStarts.size && !incomplete) {
           return fail('Upstream stream ended with incomplete tool arguments');
         }
@@ -667,7 +664,7 @@ export async function generateAnthropicResponse(
   let hosted = false;
   for (const part of generatedParts(result)) {
     if (part.type === 'text' && part.text) content.push({ type: 'text', text: part.text });
-    if (part.type !== 'tool-call' || truncated(finishReason) || params.toolChoice === 'none') continue;
+    if (part.type !== 'tool-call' || isTruncated(finishReason) || params.toolChoice === 'none') continue;
     if (part.providerExecuted) { hosted = true; continue; }
     content.push(deferredToolUse(part as FullStreamPart, seen, subagentRouting, options?.log));
   }

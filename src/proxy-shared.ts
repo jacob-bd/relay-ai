@@ -32,7 +32,9 @@ export type FullStreamPart = {
 };
 
 // The SDK can return truncated JSON as a string on an invalid call. Object.entries
-// would turn it into a dictionary of character offsets.
+// would turn it into a dictionary of character offsets. Check this instead of
+// `invalid`, which the SDK also sets when a model names a tool outside the request.
+// The client must receive that call: it answers "no such tool" and the model recovers.
 export function isToolInput(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -53,9 +55,15 @@ export async function* withoutToolCalls<T extends { type: string; finishReason?:
 }
 
 /** AI SDK emits 'other' without a raw reason when a stream ends before the provider's finish. */
+/** The provider stopped early, so its last tool call may be cut off. */
+export function isTruncated(reason?: string): boolean {
+  return reason === 'length' || reason === 'content-filter';
+}
+
 export function streamFinishError(reason?: string, rawReason?: string): string | undefined {
   if (reason === 'error') return 'Upstream stream failed';
-  if (reason === 'other' && !rawReason) return 'Upstream stream ended without a provider finish';
+  // Only undefined means the provider never finished. Some servers finish with "".
+  if (reason === 'other' && rawReason == null) return 'Upstream stream ended without a provider finish';
   return undefined;
 }
 

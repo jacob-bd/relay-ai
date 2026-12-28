@@ -1440,7 +1440,7 @@ export async function writeResponsesStream(
         const state = toolStatesById.get(key) ?? createToolState(key, part.toolName, sig);
         state.ended = true;
         state.signature ??= sig;
-        if (part.invalid || !isToolInput(part.input) || (part.toolName && state.name !== part.toolName)) {
+        if (!isToolInput(part.input) || (part.toolName && state.name !== part.toolName)) {
           invalidTool = true;
           break;
         }
@@ -1776,7 +1776,7 @@ export async function generateResponsesResponse(
     }
     if (incompleteReason || part.providerExecuted || toolContext?.toolsDisabled || sdkParams.toolChoice === 'none') continue;
     const tc = part;
-    if (tc.invalid || !tc.toolCallId?.trim() || seen.has(tc.toolCallId) || !tc.toolName?.trim() || !isToolInput(tc.input)) {
+    if (!tc.toolCallId?.trim() || seen.has(tc.toolCallId) || !tc.toolName?.trim() || !isToolInput(tc.input)) {
       throw new Error('Invalid tool call');
     }
     seen.add(tc.toolCallId);

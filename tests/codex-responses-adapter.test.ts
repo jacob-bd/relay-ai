@@ -1429,7 +1429,7 @@ describe('Responses incomplete finishes', () => {
   it.each([
     { type: 'tool-input-delta', id: 'b', delta: '{"cmd":' },
     { type: 'tool-input-delta', id: 'b', delta: '[]' },
-    { type: 'tool-call', toolCallId: 'b', toolName: 'Bash', input: {}, invalid: true },
+    { type: 'tool-call', toolCallId: 'b', toolName: 'Bash', input: '{"cut":', invalid: true },
   ])('validates the entire tool batch before completing even the first call (#%#)', async bad => {
     const events = await toolEvents([
       { type: 'tool-call', toolCallId: 'a', toolName: 'Write', input: { file: 'a' } },
@@ -1557,7 +1557,7 @@ describe('Responses incomplete finishes', () => {
 describe('generateResponsesResponse', () => {
   it.each([
     { toolCallId: 'signed-1' }, { toolCallId: '  ' }, { toolCallId: undefined },
-    { toolCallId: 'bad', invalid: true },
+    { toolCallId: 'bad', input: '{"cut":', invalid: true },
   ])('validates the entire collected batch before retaining signatures (%j)', async extra => {
     vi.resetModules();
     const toolCalls = [
@@ -1575,7 +1575,7 @@ describe('generateResponsesResponse', () => {
       expect(splitToolUseId('signed-1').thoughtSignature).toBeUndefined();
     } finally { vi.doUnmock('ai'); vi.resetModules(); }
   });
-  it('rejects an invalid nonstreaming tool even with parseable input', async () => {
+  it('passes a call to a tool outside the request to Codex, which rejects it itself', async () => {
     const { generateResponsesResponse } = await import('../src/codex-responses-adapter.js');
     const model = new MockLanguageModelV4({ doGenerate: {
       content: [{ type: 'tool-call', toolCallId: 'call', toolName: 'unavailable', input: '{}' }],
@@ -1583,7 +1583,8 @@ describe('generateResponsesResponse', () => {
       usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
       warnings: [],
     } });
-    await expect(generateResponsesResponse(model, { messages: [{ role: 'user', content: 'hi' }] }, 'test')).rejects.toThrow(/tool/i);
+    expect((await generateResponsesResponse(model, { messages: [{ role: 'user', content: 'hi' }] }, 'test')).output)
+      .toMatchObject([{ type: 'function_call', name: 'unavailable', arguments: '{}' }]);
   });
   it('preserves a unary token-limit finish', async () => {
     vi.resetModules();

@@ -156,7 +156,7 @@ describe('startGeminiProxy provider options', () => {
   it.each([
     { type: 'error', error: new Error('interrupted') }, { type: 'abort', reason: 'cancelled' },
     { type: 'text-end' }, { type: 'finish', finishReason: 'other' },
-    { type: 'tool-call', toolCallId: 'b', toolName: 'bad', input: {}, invalid: true },
+    { type: 'tool-call', toolCallId: 'b', toolName: 'bad', input: '{"cut":', invalid: true },
   ])('ends a broken Gemini turn with one warning and no tool on $type', async last => {
     const result = await request([
       { type: 'reasoning', text: 'why' }, { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: {} },

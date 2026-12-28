@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { generateText, streamText } from 'ai';
 import { streamFinishError } from './proxy-shared.js';
 
@@ -42,7 +43,39 @@ export function openSdkStream(options: Parameters<typeof streamText>[0]) {
   // provider error (including response data) to the terminal.
   const result = streamText({ onError: () => {}, ...options, abortSignal });
   guardEagerStreamPromises(result);
-  return { result, stream: cancelOnReturn(result.stream, attempt) };
+  return { result, stream: cancelOnReturn(withToolCallIds(result.stream), attempt) };
+}
+
+type ToolPart = { type?: string; id?: string; toolCallId?: string };
+
+/** Some local servers send every tool call with a blank id. The client needs one to answer it. */
+function withToolCallIds<T>(stream: AsyncIterable<T>): AsyncIterable<T> {
+  return {
+    [Symbol.asyncIterator]() {
+      const iterator = stream[Symbol.asyncIterator]();
+      let open: string | undefined;
+      const fill = (value: T): T => {
+        const part = value as ToolPart;
+        if (part?.type === 'tool-call' && part.toolCallId === '') {
+          const toolCallId = open ?? `call_${randomUUID()}`;
+          open = undefined;
+          return { ...value, toolCallId };
+        }
+        if (part?.type?.startsWith('tool-input-') && part.id === '') {
+          if (part.type === 'tool-input-start') open = `call_${randomUUID()}`;
+          return { ...value, id: open };
+        }
+        return value;
+      };
+      return {
+        async next() {
+          const next = await iterator.next();
+          return next.done ? next : { done: false as const, value: fill(next.value) };
+        },
+        return: () => iterator.return?.() ?? Promise.resolve({ done: true as const, value: undefined }),
+      };
+    },
+  };
 }
 
 function cancelOnReturn<T>(stream: AsyncIterable<T>, attempt: AbortController): AsyncIterable<T> {

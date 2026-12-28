@@ -69,7 +69,7 @@ describe('SDK finish evidence', () => {
 });
 
 describe('generateAnthropicResponse with the real SDK stream collector', () => {
-  it('does not turn an SDK-invalid tool with parseable arguments into a Claude tool_use', async () => {
+  it('passes a call to a tool outside the request to Claude, which rejects it itself', async () => {
     const chunks: LanguageModelV4StreamPart[] = [
       { type: 'stream-start', warnings: [] },
       { type: 'tool-call', toolCallId: 'x', toolName: 'Unavailable', input: '{}' },
@@ -78,10 +78,10 @@ describe('generateAnthropicResponse with the real SDK stream collector', () => {
     ];
     let raw = '';
     await streamAnthropicResponse(streamingModel(chunks), params, 'm', c => { raw += c; });
-    expect(raw).toContain('event: error');
-    expect(raw).not.toMatch(/tool_use|message_stop/);
-    await expect(generateAnthropicResponse(streamingModel(chunks), params, 'm', { forceStream: true }))
-      .rejects.toThrow(/tool/i);
+    expect(raw).not.toContain('event: error');
+    expect(raw).toMatch(/"type":"tool_use","id":"x","name":"Unavailable"/);
+    expect((await generateAnthropicResponse(streamingModel(chunks), params, 'm', { forceStream: true })).content)
+      .toMatchObject([{ type: 'tool_use', name: 'Unavailable' }]);
   });
 
   it('rejects partial text when the SDK resolves its result promises after an error', async () => {

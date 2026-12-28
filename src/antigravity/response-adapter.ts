@@ -112,7 +112,7 @@ export class GeminiToolCalls {
     this.inputs.delete(id);
     if (isProviderTool(this.hosted, id, part)) return;
     const name = part.toolName ?? buffer?.name;
-    if (part.invalid || !name?.trim() || !id.trim() || this.seen.has(id) || (buffer?.name && buffer.name !== name)
+    if (!name?.trim() || !id.trim() || this.seen.has(id) || (buffer?.name && buffer.name !== name)
         || (this.allowed && !this.allowed.has(name))) {
       this.invalid = 'Invalid or duplicate tool call';
       return;

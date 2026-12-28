@@ -1,6 +1,6 @@
 import { tool, jsonSchema } from 'ai';
 import type { LanguageModel, ModelMessage } from 'ai';
-import { isToolInput, parseToolArguments, isProviderTool, streamFinishError, withoutToolCalls, type FullStreamPart } from './proxy-shared.js';
+import { isToolInput, isTruncated, parseToolArguments, isProviderTool, streamFinishError, withoutToolCalls, type FullStreamPart } from './proxy-shared.js';
 import type { SdkCallParams } from './sdk-adapter.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
 import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
@@ -189,7 +189,7 @@ function formatChatTool(call: ChatTool, seen: Set<string>) {
   const { toolCallId: id, toolName: name } = call;
   // Older SDKs use .args. Never replace broken JSON with an empty command.
   const input = call.input === undefined ? call.args : call.input;
-  if (call.invalid || !id?.trim() || seen.has(id) || !name?.trim() || !isToolInput(input)) {
+  if (!id?.trim() || seen.has(id) || !name?.trim() || !isToolInput(input)) {
     throw new Error('Invalid or incomplete tool call');
   }
   seen.add(id);
@@ -253,7 +253,7 @@ export async function generateOpenAiResponse(
   let reason = toOpenAiFinishReason(result.finishReason);
   if (params.toolChoice === 'none') {
     if (reason === 'tool_calls') reason = 'stop';
-  } else if (result.toolCalls?.length && ['stop', 'tool-calls'].includes(result.finishReason)) {
+  } else if (result.toolCalls?.length && result.finishReason !== 'error' && !isTruncated(result.finishReason)) {
     const seen = new Set<string>();
     const calls: ChatTool[] = result.toolCalls.filter((tc: ChatTool) => !tc.providerExecuted);
     if (calls.length) message.tool_calls = calls.map(tc => formatChatTool(tc, seen));
@@ -336,7 +336,7 @@ export async function streamOpenAiResponse(
         if (failure) return fail(failure);
         let calls;
         try {
-          calls = p.finishReason === 'tool-calls' || p.finishReason === 'stop' ? batch.finish() : [];
+          calls = isTruncated(p.finishReason) ? [] : batch.finish();
         } catch {
           return fail('Invalid or incomplete tool call');
         }

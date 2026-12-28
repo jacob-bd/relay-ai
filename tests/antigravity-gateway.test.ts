@@ -1130,7 +1130,7 @@ describe('cloud-code-gateway', () => {
         if (ending === 'abort' || ending === 'error') yield { type: ending, error: new Error('stalled') };
         if (ending === 'eof') return;
         if (ending === 'duplicate') yield readTool;
-        if (ending === 'malformed') yield { ...readTool, toolCallId: 'b', invalid: true };
+        if (ending === 'malformed') yield { ...readTool, toolCallId: 'b', input: '{"cut":', invalid: true };
         if (ending === 'unfinished') yield { type: 'tool-input-start', id: 'b', toolName: 'Read' };
         yield { type: 'finish', finishReason: ['length', 'other'].includes(ending) ? ending : 'tool-calls' };
       })());
@@ -1161,7 +1161,7 @@ describe('cloud-code-gateway', () => {
   it.each(['length', 'error', 'invalid'])('checks the unary tool batch and finish (%s)', async reason => {
     vi.mocked(generateText).mockResolvedValueOnce({
       text: 'reply', finishReason: reason === 'invalid' ? 'stop' : reason,
-      toolCalls: [{ ...readTool, invalid: reason === 'invalid' }],
+      toolCalls: [reason === 'invalid' ? { ...readTool, input: '{"cut":', invalid: true } : readTool],
     } as never);
     const res = await postJson(await start(), '/v1internal:generateContent', requestBody);
     expect(res.status).toBe(reason === 'length' ? 200 : 500);

@@ -777,7 +777,7 @@ describe('writeAnthropicStream', () => {
   it.each([
     { type: 'error', error: 'broken' },
     { type: 'abort', reason: 'provider reset' },
-    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: {}, invalid: true },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: '{"cut":', invalid: true },
     { type: 'finish', finishReason: 'error' },
     { type: 'text-end' },
   ])('preserves text after a withheld tool on a failed stream (#%#)', async terminal => {
@@ -796,7 +796,7 @@ describe('writeAnthropicStream', () => {
   it.each([
     { type: 'abort' },
     { type: 'error', error: 'connection reset' },
-    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: {}, invalid: true },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: '{"cut":', invalid: true },
     { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: {} },
     { type: 'tool-call', toolName: 'Agent', toolCallId: 'b', input: { model: 'unavailable' } },
     { type: 'text-delta', text: 'EOF' },
