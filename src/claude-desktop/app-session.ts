@@ -3,6 +3,7 @@ import {
   copyFileSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -14,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   applyDeploymentMode3p,
+  buildRelayAiConfig,
   getClaudeDesktopHome,
   getMetaJsonPath,
   getConfigLibraryPath,
@@ -23,6 +25,7 @@ import {
   writeMetaJson,
   writeRelayAiConfig,
   type DeploymentMode,
+  type MetaJson,
 } from './app-config.js';
 
 export interface ClaudeSessionLock {
@@ -49,6 +52,7 @@ type SessionLockState =
   | { status: 'valid'; lock: ClaudeSessionLock };
 
 const sessionIdPattern = /^[a-z0-9-]+$/i;
+const gatewayName = 'Relay AI Gateway';
 
 function inspectSessionLock(): SessionLockState {
   let text: string;
@@ -58,18 +62,20 @@ function inspectSessionLock(): SessionLockState {
   }
   try {
     const parsed = JSON.parse(text) as ClaudeSessionLock;
+    if (!parsed || typeof parsed !== 'object') return { status: 'corrupt' };
     if (
       typeof parsed.pid === 'number'
       && typeof parsed.startedAt === 'string'
-      && typeof parsed.uuid === 'string'
+      && typeof parsed.uuid === 'string' && sessionIdPattern.test(parsed.uuid)
       && typeof parsed.proxyPort === 'number'
     ) {
       const mode = parsed.previousDeploymentMode;
       if (mode != null && mode !== '1p' && mode !== '3p') return { status: 'blocked' };
-      if (!sessionIdPattern.test(parsed.uuid)) {
-        return { status: isProcessAlive(parsed.pid) ? 'blocked' : 'corrupt' };
-      }
       return { status: 'valid', lock: parsed };
+    }
+    // Even an incomplete lock can hold the only record of an unpinned mode (null).
+    if (Object.hasOwn(parsed, 'previousDeploymentMode') || (typeof parsed.pid === 'number' && isProcessAlive(parsed.pid))) {
+      return { status: 'blocked' };
     }
   } catch { /* ignore */ }
   return { status: 'corrupt' };
@@ -160,6 +166,29 @@ export function backupMetaJson(): void {
   }
 }
 
+// Without a usable lock, only undo the exact change writeRelayAiConfig makes.
+// The inferred id is never used to read or remove a profile file.
+function onlyGatewayAdded(backup: MetaJson, current: MetaJson): boolean {
+  const id = current.appliedId;
+  return sessionIdPattern.test(id) && id !== backup.appliedId
+    && !backup.entries.some(entry => entry.id === id)
+    && isDeepStrictEqual(current, {
+      ...backup, appliedId: id, entries: [...backup.entries, { id, name: gatewayName }],
+    });
+}
+
+// A renamed gateway can still be identified by its contents and session port.
+function matchesGatewayConfig(lock: ClaudeSessionLock): boolean {
+  const path = join(getConfigLibraryPath(), `${lock.uuid}.json`);
+  try {
+    if (!lstatSync(path).isFile()) return false;
+    const config: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    const expected = buildRelayAiConfig(lock.proxyPort);
+    const { coworkEgressAllowedHosts: _, ...legacy } = expected;
+    return isDeepStrictEqual(config, expected) || isDeepStrictEqual(config, legacy);
+  } catch { return false; }
+}
+
 export function restoreMetaJson(uuid?: string): void {
   const metaPath = getMetaJsonPath();
   const backupPath = `${metaPath}.bak`;
@@ -174,8 +203,16 @@ export function restoreMetaJson(uuid?: string): void {
   if (uuid && (backup?.appliedId === uuid || backup?.entries.some(entry => entry.id === uuid))) {
     throw new Error('Claude Desktop session conflicts with an existing profile.');
   }
+  if (!backup && state.status === 'valid' && state.lock.pid !== process.pid
+    && current?.entries.some(entry => entry.id === uuid && entry.name !== gatewayName)) {
+    if (!matchesGatewayConfig(state.lock) || !isDeepStrictEqual(readSessionLock(), state.lock)) {
+      throw new Error('Cannot verify the Claude Desktop gateway profile.');
+    }
+  }
   if (!uuid || !current) {
-    // Legacy --restore can have only a backup after a missing or corrupt lock.
+    if (backup && current && !isDeepStrictEqual(current, backup) && !onlyGatewayAdded(backup, current)) {
+      throw new Error('Cannot identify the Claude Desktop changes made by Relay.');
+    }
     if (backup) renameSync(backupPath, metaPath);
     return;
   }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -187,20 +187,80 @@ describe('claude-app session ownership', () => {
     expect(existsSync(getSessionLockPath())).toBe(true);
   });
 
-  it('does not delete a profile that predates a conflicting recovery record', () => {
+  function expectBlockedRecovery(): void {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try { expect(recoverSession()).toMatchObject({ blocked: true, recovered: false }); }
+    finally { log.mockRestore(); }
+  }
+
+  it.each([true, false])('does not delete a profile that conflicts with a recovery record (backup = %s)', hasBackup => {
     const original = JSON.stringify({ appliedId: 'user', entries: [{ id: 'user', name: 'Home' }] });
     const profile = join(getConfigLibraryPath(), 'user.json');
     writeFileSync(profile, '{"preferences":true}');
     writeFileSync(getMetaJsonPath(), original);
-    backupMetaJson();
+    if (hasBackup) backupMetaJson();
     writeSessionLock({ pid: 0, startedAt: 'then', uuid: 'user', proxyPort: 11111 });
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try { expect(recoverSession()).toMatchObject({ blocked: true, recovered: false }); }
-    finally { log.mockRestore(); }
+    expectBlockedRecovery();
     expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(original);
-    expect(readFileSync(getMetaJsonPath() + '.bak', 'utf8')).toBe(original);
+    if (hasBackup) expect(readFileSync(getMetaJsonPath() + '.bak', 'utf8')).toBe(original);
     expect(readFileSync(profile, 'utf8')).toBe('{"preferences":true}');
     expect(existsSync(getSessionLockPath())).toBe(true);
+  });
+
+  it.each([false, true])('recognizes a renamed gateway without a backup (legacy = %s)', legacy => {
+    const uuid = writeRelayAiConfig(11111);
+    const path = join(getConfigLibraryPath(), `${uuid}.json`);
+    if (legacy) {
+      const config = JSON.parse(readFileSync(path, 'utf8'));
+      delete config.coworkEgressAllowedHosts;
+      writeFileSync(path, JSON.stringify(config));
+    }
+    const user = { id: 'new', name: 'Work' };
+    writeFileSync(getMetaJsonPath(), JSON.stringify({ appliedId: user.id, entries: [{ id: uuid, name: 'Renamed' }, user] }));
+    writeSessionLock({ pid: 0, startedAt: 'then', uuid, proxyPort: 11111 });
+    expect(recoverSession().recovered).toBe(true);
+    expect(JSON.parse(readFileSync(getMetaJsonPath(), 'utf8'))).toEqual({ appliedId: user.id, entries: [user] });
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('leaves a new session untouched if it starts while verifying a renamed gateway', () => {
+    const uuid = writeRelayAiConfig(11111);
+    const profile = join(getConfigLibraryPath(), `${uuid}.json`);
+    writeFileSync(getMetaJsonPath(), JSON.stringify({ appliedId: uuid, entries: [{ id: uuid, name: 'Renamed' }] }));
+    writeSessionLock({ pid: 0, startedAt: 'then', uuid, proxyPort: 11111 });
+    const next = { pid: process.ppid, startedAt: 'now', uuid: 'next', proxyPort: 22222 };
+    const updated = JSON.stringify({ appliedId: next.uuid, entries: [{ id: next.uuid, name: 'Relay AI Gateway' }] });
+    const read = vi.mocked(readFileSync).getMockImplementation()!;
+    vi.mocked(readFileSync).mockImplementation(((file: string, ...options: []) => {
+      if (file === profile) {
+        writeFileSync(getSessionLockPath(), JSON.stringify(next));
+        writeFileSync(getMetaJsonPath(), updated);
+      }
+      return read(file, ...options);
+    }) as typeof readFileSync);
+    expectBlockedRecovery();
+    expect(readSessionLock()).toEqual(next);
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(updated);
+  });
+
+  it('never follows a profile link to resolve a conflicting lock', () => {
+    const uuid = writeRelayAiConfig(11111);
+    const profile = join(getConfigLibraryPath(), 'user.json');
+    if (process.platform === 'win32') {
+      // Directory junctions do not require the Windows symlink privilege.
+      const target = join(home, 'target');
+      mkdirSync(target);
+      symlinkSync(target, profile, 'junction');
+    } else {
+      symlinkSync(join(getConfigLibraryPath(), `${uuid}.json`), profile);
+    }
+    const original = JSON.stringify({ appliedId: 'user', entries: [{ id: 'user', name: 'Home' }] });
+    writeFileSync(getMetaJsonPath(), original);
+    writeSessionLock({ pid: 0, startedAt: 'then', uuid: 'user', proxyPort: 11111 });
+    expectBlockedRecovery();
+    expect(vi.mocked(readFileSync).mock.calls.some(([path]) => path === profile)).toBe(false);
+    expect(readFileSync(getMetaJsonPath(), 'utf8')).toBe(original);
+    expect(existsSync(profile)).toBe(true);
   });
 
   it('safely clears a corrupt session id without touching the referenced file', () => {
@@ -211,6 +271,60 @@ describe('claude-app session ownership', () => {
     expect(recoverSession().recovered).toBe(true);
     expect(existsSync(getSessionLockPath())).toBe(false);
     expect(existsSync(file)).toBe(true);
+  });
+
+  describe('recovery without a usable session id', () => {
+    const dead = { pid: 0, startedAt: 'then', uuid: 'old.id', proxyPort: 11111 };
+    const user = { id: 'user', name: 'Home', label: 'keep' };
+    const gateway = { id: 'relay', name: 'Relay AI Gateway' };
+    const original = { appliedId: user.id, entries: [user], custom: true };
+    const applied = { ...original, appliedId: gateway.id, entries: [user, gateway] };
+
+    it.each([
+      { reason: 'deleted profile', lock: JSON.stringify(dead), current: { ...applied, entries: [gateway] } },
+      { reason: 'added profile', lock: '{', current: { ...applied, entries: [user, { id: 'new', name: 'Work' }, gateway] } },
+      { reason: 'edited settings', lock: null, current: { ...applied, custom: false } },
+      { reason: 'different selection', lock: null, current: { ...applied, appliedId: user.id } },
+      { reason: 'duplicate id', lock: '{', current: { ...original, entries: [user, { ...gateway, id: user.id }] } },
+      { reason: 'custom gateway', lock: '{', current: { ...applied, entries: [user, { ...gateway, label: 'mine' }] } },
+    ])('preserves Desktop files and recovery state after detecting $reason', ({ lock, current }) => {
+      const meta = getMetaJsonPath();
+      writeFileSync(meta, JSON.stringify(current));
+      writeFileSync(`${meta}.bak`, JSON.stringify(original));
+      if (lock) writeFileSync(getSessionLockPath(), lock);
+
+      expectBlockedRecovery();
+      expect(readFileSync(meta, 'utf8')).toBe(JSON.stringify(current));
+      expect(readFileSync(`${meta}.bak`, 'utf8')).toBe(JSON.stringify(original));
+      if (lock) expect(readFileSync(getSessionLockPath(), 'utf8')).toBe(lock);
+    });
+
+    it.each([
+      { ...dead, previousDeploymentMode: '1p' },
+      { ...dead, previousDeploymentMode: null },
+      { pid: 0, previousDeploymentMode: null },
+      { pid: process.ppid, uuid: 'old.id' },
+    ])('keeps an invalid lock with restore information or a live owner (%j)', lock => {
+      writeFileSync(getSessionLockPath(), JSON.stringify(lock));
+      writeFileSync(getClaudeDesktopConfigJsonPath(), '{"deploymentMode":"3p"}');
+      const result = recoverSession();
+      expect(existsSync(getSessionLockPath())).toBe(true);
+      expect(readFileSync(getSessionLockPath(), 'utf8')).toBe(JSON.stringify(lock));
+      expect(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).toBe('{"deploymentMode":"3p"}');
+      expect(result).toMatchObject({ recovered: false, blocked: true });
+    });
+
+    it.each([null, original, applied])('recovers a backup with only Relay changes (%j)', current => {
+      const meta = getMetaJsonPath();
+      const profile = join(getConfigLibraryPath(), `${gateway.id}.json`);
+      writeFileSync(profile, '{"keep":true}');
+      if (current) writeFileSync(meta, JSON.stringify(current));
+      writeFileSync(`${meta}.bak`, JSON.stringify(original));
+      expect(recoverSession().recovered).toBe(true);
+      expect(readFileSync(meta, 'utf8')).toBe(JSON.stringify(original));
+      expect(existsSync(`${meta}.bak`)).toBe(false);
+      expect(readFileSync(profile, 'utf8')).toBe('{"keep":true}');
+    });
   });
 
   it.each([false, true])('preserves a live lock on a read error (after corrupt read = %s)', async corruptFirst => {
