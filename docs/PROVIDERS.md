@@ -174,6 +174,12 @@ Run `relay-ai providers add trustedrouter` or select **TrustedRouter** under **P
 
 Relay uses the base URL `https://api.trustedrouter.com/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` is public, so a mistyped key shows up on the first request rather than when you add the provider. Every model ID has a vendor prefix, such as `anthropic/claude-sonnet-5.6`, `openai/gpt-6.2-sol` or `deepseek/deepseek-v4-flash`, so Claude Code keeps TrustedRouter's Claude models separate from an Anthropic account. The list also includes image, video, speech and embedding models, which Relay cannot use for chat. See the [TrustedRouter documentation](https://trustedrouter.com/docs?utm_source=relay-ai).
 
+### Vooqi API (伍六七API)
+
+Run `relay-ai providers add vooqi` or select **Vooqi API (伍六七API)** under **Providers & Keys** in `relay-ai ui`. Enter a GPT-group API key from [Vooqi API](https://vooqi.xyz/). Vooqi is a paid third-party gateway using prepaid credit.
+
+This preset uses the OpenAI-compatible base URL `https://vooqi.xyz/v1` for model discovery (`/models`) and chat (`/chat/completions`). Available model IDs depend on the key permissions; use the IDs returned by the model list. Vooqi's Claude-group keys use a separate protocol and are not suitable for this preset. See the [Vooqi integration guide](https://vooqi.xyz/docs/guide.md).
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`
