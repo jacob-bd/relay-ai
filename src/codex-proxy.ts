@@ -2194,6 +2194,7 @@ export async function startCodexProxy(
         close: () => {
           process.off('unhandledRejection', onRejection);
           server.close();
+          server.closeAllConnections();
           for (const socket of upgraded) socket.destroy();
         },
       });

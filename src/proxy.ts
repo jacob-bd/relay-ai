@@ -592,6 +592,7 @@ export function startProxyCatalog(
           process.off('unhandledRejection', onRejection);
           process.off('uncaughtException', onException);
           server.close();
+          server.closeAllConnections();
         },
       });
     });

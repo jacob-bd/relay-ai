@@ -135,13 +135,17 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
     throw new Error('Server did not bind to a TCP port');
   }
 
+  let stopping: Promise<void> | undefined;
   return {
     host: options.host,
     port: address.port,
     url: `http://${options.host}:${address.port}`,
     server,
-    close: () => new Promise<void>((resolve, reject) => {
+    close: () => stopping ??= new Promise<void>((resolve, reject) => {
       server.close(err => (err ? reject(err) : resolve()));
+      // Explicit Stop must also cancel unfinished responses, which can otherwise
+      // keep the close callback waiting on an upstream that never replies.
+      server.closeAllConnections();
     }),
   };
 }

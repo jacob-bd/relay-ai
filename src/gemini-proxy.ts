@@ -596,6 +596,7 @@ export async function startGeminiProxy(
         close: () => {
           cleanup();
           server.close();
+          server.closeAllConnections();
         },
       });
     });

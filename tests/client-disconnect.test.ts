@@ -14,13 +14,19 @@ const host = '127.0.0.1';
 const model = 'anthropic-test';
 const messages = [{ role: 'user', content: 'hello' }];
 const contents = [{ role: 'user', parts: [{ text: 'hello' }] }];
-const handles: { close(): void | Promise<void> }[] = [];
+type Handle = { close(): void | Promise<void> };
+type Target = { url: string; headers?: Record<string, string>; body: object };
+const handles: Handle[] = [];
 const upstream = createServer(req => req.resume());
-const targets = new Map<string, { url: string; headers?: Record<string, string>; body: object }>();
+const targets = new Map<string, Target>();
 
 beforeAll(async () => {
   upstream.listen(0, host);
   await once(upstream, 'listening');
+  await startTargets(handles, targets);
+});
+
+async function startTargets(handles: Handle[], targets: Map<string, Target>) {
   const origin = (s: { port: number }) => 'http://' + host + ':' + s.port;
   const baseURL = origin(upstream.address() as { port: number }) + '/v1';
   const completionsUrl = baseURL + '/chat/completions';
@@ -47,7 +53,8 @@ beforeAll(async () => {
   targets.set('Messages API', { url: server.url + '/anthropic/v1/messages', body: { model, messages, max_tokens: 100 } });
   targets.set('Chat API', { url: server.url + '/openai/v1/chat/completions', body: { model, messages } });
   targets.set('Raw API', { url: server.url + '/openai/v1/chat/completions', body: { model: 'raw', messages } });
-});
+  return { Codex: codex, Claude: claude, Gemini: gemini, Antigravity: agy, 'Chat API': server };
+}
 
 afterAll(async () => {
   upstream.closeAllConnections();
@@ -71,6 +78,42 @@ async function readFirstMarker(res: ServerResponse, client: Promise<Response>) {
   }
   reader.releaseLock();
 }
+
+it.each(['Codex', 'Claude', 'Gemini', 'Antigravity', 'Chat API'] as const)(
+  '%s shutdown closes active requests even if the client stays connected', async name => {
+    const owned: typeof handles = [];
+    const local: typeof targets = new Map();
+    const selected = (await startTargets(owned, local))[name];
+    const { url, headers, body } = local.get(name)!;
+    const abort = new AbortController();
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(4000)]);
+    const request = once(upstream, 'request', { signal: AbortSignal.timeout(3000) });
+    const client = fetch(url + (url.endsWith(':') ? 'streamGenerateContent?alt=sse' : ''), {
+      method: 'POST', signal,
+      headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ ...body, stream: true }),
+    });
+    let stopping: Promise<void> | undefined;
+    try {
+      const [, res] = await request as [unknown, ServerResponse];
+      await readFirstMarker(res, client);
+      const closed = once(res, 'close', { signal: AbortSignal.timeout(900) });
+      const reader = (await client).body!.getReader();
+      const interrupted = (async () => {
+        while (!(await reader.read()).done) { /* drain any final buffered frames */ }
+      })().then(() => false, () => true);
+      stopping = Promise.resolve(selected.close());
+      await Promise.all([closed, stopping]);
+      expect(res.writableFinished).toBe(false);
+      expect(await interrupted).toBe(true);
+      expect(signal.aborted).toBe(false);
+    } finally {
+      abort.abort();
+      await client.catch(() => {});
+      upstream.closeAllConnections();
+      await Promise.all(owned.map(h => h === selected && stopping ? stopping : h.close()));
+    }
+  },
+);
 
 it.each(['Chat API', 'Messages API'])('%s reports a provider reset after the first text', async name => {
   const { url, body, headers } = targets.get(name)!;
@@ -96,6 +139,16 @@ it.each(['Chat API', 'Messages API'])('%s reports a provider reset after the fir
     return;
   }
   expect(tail).toMatch(/event: error|relay-ai upstream error/);
+});
+
+it('allows simultaneous API stop requests', async () => {
+  const owned: Handle[] = [];
+  const gateway = (await startTargets(owned, new Map()))['Chat API'];
+  try {
+    await Promise.all([gateway.close(), gateway.close()]);
+  } finally {
+    await Promise.all(owned.filter(h => h !== gateway).map(h => h.close()));
+  }
 });
 
 for (const name of ['Codex', 'Claude', 'Gemini', 'Antigravity', 'Messages API', 'Chat API', 'Raw API']) {
