@@ -5,8 +5,59 @@ The branch `codex/stability-20261227` starts at `376a800` on macOS arm64, Node 2
 ## Progress
 
 - The initial typecheck passed. Three tests expected the installed Antigravity IDE to have a profile even in an empty home. Creating an empty temporary `Library/Application Support/Antigravity IDE/User` directory satisfied that fixture. No test or assertion was changed. A full rerun passed typecheck, 3,511 tests with three existing skips (45.60 s), CLI build and Core build. The build reproduced tracked dist exactly.
-- Twenty-seven groups passed typecheck, tests and builds. Group 27 ran 4,572 tests with three existing skips. Twenty-one independent worker branches are integrated. Frozen benchmark worktree codex/stability-measure-20261227 has its own install at c902e10.
-- Both group27 attempts hit quota. Fresh group27_review is checking state and refresh changes. The lead is testing stream recovery and cancellation, then account and probe eligibility, performance, cleanup, benchmarks and full reviews.
+- Twenty-one independent worker branches are integrated. The final code at `e2fb52f` passed typecheck, 4,694 tests with three existing skips, and a clean build in a separate clone. `dist/` is unchanged on the branch and is rebuilt at release.
+- Not tested: Windows, Linux and live provider accounts.
+
+## Final compatibility check
+
+The pass made several reply checks stricter, and some of them ended turns that used to work. The last stage compared the original code with the new code and treated every such case as a blocker.
+
+- 4,266 replies went through the real local servers of both versions, with outside network access blocked. The requests Relay sent to providers were identical in that comparison. The remaining replies that used to finish and now end with an error are dropped connections, provider errors and streams with no finish signal.
+- Fixed from that comparison: tool names outside the request, blank, null or unreadable arguments, blank or reused tool ids, odd finish reasons, and whole calls in a reply that hit its length limit. Unreadable arguments go back to the client so the model can correct itself. Only a cut-off call is dropped. An explicit function allowlist is still enforced. `tests/provider-quirks.test.ts` covers all five client protocols, streamed and collected, through the real SDK.
+- Four read-only Antigravity reviews of `5fb4889` then found cases the comparison did not cover. Fixed after checking each against the original: compaction summaries with odd or length finishes, tool lists missing when a client turns tools off, whole Cloud Code calls at a length limit, a JSON tool call after a blank delta, free models with null cache prices, context measurement for free provider access and numbered NVIDIA accounts, unflagged Copilot rows, and Claude Desktop settings that are symlinked or null.
+- Claude Desktop recovery refused to continue when it could not verify a file, which blocked every later launch. `--restore` and the next launch now recover and keep the affected files as `*.relay-saved-*`.
+- The original test suite against the new code has 42 failures. They were traced to outdated mocks and fixtures, plus one test that recorded a since-fixed bug where two accounts sharing a model name were mixed up.
+- Deliberate differences. When a client turns tools off, the choice now reaches providers that support it, and calls made anyway are dropped. Antigravity no longer runs a JSON example that follows prose as a tool call. An unreadable Claude Desktop settings file is left alone instead of overwritten. A null input or output price no longer counts as free.
+- Left out: the unfinished test on `codex/draft-http-tool-evidence`.
+
+## Final measurements at e2fb52f
+
+Five alternating runs per version on an otherwise quiet machine, using the protocol below. Values are the median added milliseconds to the end of the reply, with the range in brackets.
+
+| Route | Workload | Original | Final | Change |
+|---|---|---:|---:|---:|
+| codex | 1 | 0.95 [0.90,0.96] | 0.77 [0.77,0.83] | -18% |
+| codex | 10 | 7.26 [7.09,7.41] | 5.48 [5.22,5.66] | -24% |
+| codex | 50 | 31.52 [28.94,34.88] | 20.76 [20.47,24.45] | -34% |
+| codex | large | 2.01 [1.98,2.03] | 1.88 [1.79,1.88] | -6% |
+| codex | chunks | 11.32 [10.91,12.70] | 6.86 [6.67,7.05] | -39% |
+| claude | 1 | 0.60 [0.58,0.63] | 0.45 [0.45,0.47] | -25% |
+| claude | 10 | 5.07 [4.85,5.43] | 4.10 [3.70,4.73] | -19% |
+| claude | 50 | 24.39 [23.77,26.92] | 20.55 [20.16,21.09] | -16% |
+| claude | large | 1.85 [1.80,1.94] | 1.70 [1.68,1.71] | -8% |
+| claude | chunks | 9.14 [8.92,9.43] | 5.69 [5.67,5.94] | -38% |
+| api | 1 | 0.40 [0.39,0.41] | 0.43 [0.43,0.44] | +8% |
+| api | 10 | 3.32 [3.20,3.34] | 3.53 [3.40,3.57] | +7% |
+| api | 50 | 18.37 [18.16,18.92] | 19.64 [17.74,20.50] | +7% |
+| api | large | 1.36 [1.35,1.38] | 1.37 [1.35,1.47] | +0% |
+| api | chunks | 5.76 [5.62,6.08] | 5.81 [5.67,6.14] | +1% |
+| raw | 1 | 0.09 [0.09,0.09] | 0.10 [0.10,0.10] | +12% |
+| raw | 10 | 0.67 [0.66,0.72] | 0.72 [0.70,0.76] | +7% |
+| raw | 50 | 3.23 [3.07,3.31] | 3.40 [3.27,3.46] | +5% |
+| raw | large | 0.62 [0.61,0.67] | 0.63 [0.62,0.64] | +0% |
+| raw | chunks | 0.38 [0.35,0.39] | 0.40 [0.39,0.43] | +5% |
+| gemini | 1 | 0.45 [0.44,0.46] | 0.47 [0.46,0.47] | +4% |
+| gemini | 10 | 3.40 [3.26,3.43] | 3.54 [3.49,3.95] | +4% |
+| gemini | 50 | 18.99 [18.33,19.49] | 19.19 [18.07,20.28] | +1% |
+| gemini | large | 1.96 [1.90,1.99] | 1.67 [1.65,1.69] | -15% |
+| gemini | chunks | 6.00 [5.76,6.25] | 6.15 [5.89,6.21] | +2% |
+| agy | 1 | 0.41 [0.40,0.42] | 0.43 [0.42,0.48] | +6% |
+| agy | 10 | 3.62 [3.55,3.78] | 3.82 [3.67,4.33] | +6% |
+| agy | 50 | 18.76 [18.31,19.08] | 19.53 [18.31,19.83] | +4% |
+| agy | large | 1.49 [1.48,1.49] | 1.57 [1.55,1.65] | +5% |
+| agy | chunks | 6.14 [5.81,6.29] | 6.25 [5.99,6.36] | +2% |
+
+Codex and Claude Code improved. The API, raw, Gemini and Antigravity routes mostly add a few percent, at most 1.3 ms at 50 concurrent streams. Startup is unchanged at about 185 ms. In one stress run each, heap after shutdown fell from 52.3 to 45.0 MiB, and upstream requests stopped after a client disconnect rose from 20 to 120 of 120.
 
 ## Measurement protocol
 
