@@ -64,6 +64,17 @@ describe('UI gateway lifecycle', () => {
     gateway = await import('../src/ui/server-control.js');
   });
 
+  it('does not bind a listener it cannot track when building the model table fails', async () => {
+    const row = catalog.models[0];
+    load.mockResolvedValueOnce({ ...catalog, models: [row, { ...row, id: 'missing-name', name: undefined as never }] });
+    const result = await gateway.startGatewayServer(request);
+    expect(result.ok).toBe(false);
+    expect(listen).not.toHaveBeenCalled();
+    expect((await gateway.getServerStatus()).running).toBe(false);
+    expect((await gateway.startGatewayServer(request)).ok).toBe(true);
+    expect((await gateway.stopGatewayServer()).stopped).toBe(true);
+  });
+
   it('can stop and restart before the first catalog loads without binding the stale catalog', async () => {
     const loading = pauseOnce(load);
     const start = gateway.startGatewayServer(request);

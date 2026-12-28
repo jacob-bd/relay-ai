@@ -329,10 +329,23 @@ async function doStartGatewayServer(
   const host = req.listenMode === 'network' ? '0.0.0.0' : '127.0.0.1';
   const gateway = req.maskGatewayIds ? { maskGatewayIds: true as const } : undefined;
 
-  let handle: ServerHandle;
   attempt.binding = true;
   try {
-    handle = await startServer({
+    // Derive status before binding. A bad catalog must not strand a listener.
+    const prepared = {
+      serverPassword,
+      config: {
+        favoritesOnly: req.favoritesOnly,
+        freeModelsOnly: req.freeModelsOnly,
+        exposedProviders: req.exposedProviders,
+        maskGatewayIds: req.maskGatewayIds,
+        listenMode: req.listenMode,
+        autostart: req.autostart ?? resolveServerAutostart(),
+      },
+      providerSummary: summarizeServerProviders(models),
+      modelRows: buildModelRows(models, gateway),
+    };
+    const handle = await startServer({
       host,
       port: 17645,
       apiKey,
@@ -343,6 +356,7 @@ async function doStartGatewayServer(
       ...(poolSetup ? { pool: poolSetup.options } : {}),
       debugLogPath: getServerDebugLogPath(),
     });
+    running = { handle, ...prepared };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     const message = code === 'EADDRINUSE'
@@ -352,21 +366,6 @@ async function doStartGatewayServer(
   } finally {
     attempt.binding = false;
   }
-
-  running = {
-    handle,
-    serverPassword,
-    config: {
-      favoritesOnly: req.favoritesOnly,
-      freeModelsOnly: req.freeModelsOnly,
-      exposedProviders: req.exposedProviders,
-      maskGatewayIds: req.maskGatewayIds,
-      listenMode: req.listenMode,
-      autostart: req.autostart ?? resolveServerAutostart(),
-    },
-    providerSummary: summarizeServerProviders(models),
-    modelRows: buildModelRows(models, gateway),
-  };
 
   // A listen already in progress cannot be canceled. Leave its handle for Stop.
   if (isCanceled()) return canceled;
