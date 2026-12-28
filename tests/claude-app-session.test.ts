@@ -341,6 +341,69 @@ describe('claude-app session ownership', () => {
     expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).deploymentMode).toBe('1p');
   });
 
+  it.each(['replaced', 'created'])('keeps a backup %s while verifying the gateway', change => {
+    const meta = getMetaJsonPath();
+    const original = '{"appliedId":"","entries":[]}';
+    if (change === 'replaced') writeFileSync(meta, original);
+    writeFileSync(getClaudeDesktopConfigJsonPath(), '{"deploymentMode":"1p"}');
+    const session = startSession(11111, 'now');
+    const active = readFileSync(meta, 'utf8');
+    const profile = join(getConfigLibraryPath(), `${session.uuid}.json`);
+    // A different file with identical bytes is still a replacement.
+    const next = join(home, 'next');
+    writeFileSync(next, original);
+    beforeRead(profile, vi.fn().mockImplementationOnce(() => renameSync(next, `${meta}.bak`)));
+
+    expectBlockedRecovery();
+    expect(readFileSync(meta, 'utf8')).toBe(active);
+    expect(readFileSync(`${meta}.bak`, 'utf8')).toBe(original);
+    expect(existsSync(profile)).toBe(true);
+    expect(readSessionLock()).toEqual(session);
+    expect(JSON.parse(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).deploymentMode).toBe('1p');
+    expect(recoverSession().recovered).toBe(true);
+    expect(readFileSync(meta, 'utf8')).toBe(original);
+  });
+
+  it.skipIf(process.platform === 'win32')('never promotes a backup swapped for a symlink during recovery', () => {
+    const meta = getMetaJsonPath();
+    const original = '{"appliedId":"","entries":[]}';
+    writeFileSync(meta, original);
+    const session = startSession(11111, 'now');
+    const active = readFileSync(meta, 'utf8');
+    const target = join(home, 'target');
+    writeFileSync(target, original);
+    beforeRead(meta, vi.fn().mockImplementationOnce(() => {
+      rmSync(`${meta}.bak`);
+      symlinkSync(target, `${meta}.bak`);
+    }));
+
+    expectBlockedRecovery();
+    expect(readFileSync(meta, 'utf8')).toBe(active);
+    expect(existsSync(`${meta}.bak`)).toBe(true);
+    expect(readFileSync(target, 'utf8')).toBe(original);
+    expect(readSessionLock()).toEqual(session);
+  });
+
+  it.each([true, false])('keeps a new backup after saving Desktop edits (had backup = %s)', hasBackup => {
+    const meta = getMetaJsonPath();
+    if (hasBackup) writeFileSync(meta, '{"appliedId":"","entries":[]}');
+    const session = startSession(11111, 'now');
+    const current = JSON.parse(readFileSync(meta, 'utf8'));
+    writeFileSync(meta, JSON.stringify({ ...current, custom: true }));
+    const replacement = '{"appliedId":"user","entries":[{"id":"user","name":"Work"}]}';
+    const rename = vi.mocked(renameSync).getMockImplementation()!;
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      rename(from, to);
+      if (to === meta) writeFileSync(`${meta}.bak`, replacement);
+    });
+
+    expectBlockedCleanup(session.uuid);
+    expect(JSON.parse(readFileSync(meta, 'utf8'))).toEqual({ appliedId: '', entries: [], custom: true });
+    expect(readFileSync(`${meta}.bak`, 'utf8')).toBe(replacement);
+    expect(existsSync(join(getConfigLibraryPath(), `${session.uuid}.json`))).toBe(true);
+    expect(readSessionLock()).toEqual(session);
+  });
+
   it.each(['before', 'after'])('keeps a profile edited during the metadata read %s restore', when => {
     const meta = getMetaJsonPath();
     const original = '{"appliedId":"","entries":[]}';
@@ -544,6 +607,20 @@ describe('claude-app session ownership', () => {
       expect(readFileSync(getSessionLockPath(), 'utf8')).toBe(JSON.stringify(lock));
       expect(readFileSync(getClaudeDesktopConfigJsonPath(), 'utf8')).toBe('{"deploymentMode":"3p"}');
       expect(result).toMatchObject({ recovered: false, blocked: true });
+    });
+
+    it('keeps an edited backup when recovering a corrupt lock', () => {
+      const meta = getMetaJsonPath();
+      writeFileSync(meta, JSON.stringify(applied));
+      writeFileSync(`${meta}.bak`, JSON.stringify(original));
+      writeFileSync(getSessionLockPath(), '{');
+      const updated = JSON.stringify({ ...original, custom: false });
+      beforeRead(meta, vi.fn().mockImplementationOnce(() => writeFileSync(`${meta}.bak`, updated)));
+
+      expectBlockedRecovery();
+      expect(readFileSync(meta, 'utf8')).toBe(JSON.stringify(applied));
+      expect(readFileSync(`${meta}.bak`, 'utf8')).toBe(updated);
+      expect(readFileSync(getSessionLockPath(), 'utf8')).toBe('{');
     });
 
     it.each([null, original, applied])('recovers a backup with only Relay changes (%j)', current => {

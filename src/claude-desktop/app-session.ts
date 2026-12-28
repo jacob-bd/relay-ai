@@ -189,6 +189,12 @@ function desktopFileVersion(path: string) {
   throw new Error('Cannot verify the Claude Desktop files.');
 }
 
+function verifyDesktopFileVersion(path: string, version: ReturnType<typeof desktopFileVersion>): void {
+  if (!isDeepStrictEqual(version, desktopFileVersion(path))) {
+    throw new Error('Claude Desktop files changed during recovery.');
+  }
+}
+
 // Names and backup entries cannot prove that an existing file is still ours.
 function verifiedGateway({ uuid, proxyPort }: Pick<ClaudeSessionLock, 'uuid' | 'proxyPort'>) {
   const path = join(getConfigLibraryPath(), `${uuid}.json`);
@@ -211,10 +217,8 @@ function readGatewayAndMeta(owner: SessionLockState, gateway?: Pick<ClaudeSessio
   const version = desktopFileVersion(metaPath);
   const meta = readMetaJson();
   if (!isDeepStrictEqual(inspectSessionLock(), owner)) throw new Error('Claude Desktop session changed.');
-  if (!isDeepStrictEqual(version, desktopFileVersion(metaPath))
-    || (profile && !isDeepStrictEqual(profile.version, desktopFileVersion(profile.path)))) {
-    throw new Error('Claude Desktop files changed during recovery.');
-  }
+  verifyDesktopFileVersion(metaPath, version);
+  if (profile) verifyDesktopFileVersion(profile.path, profile.version);
   return { path: profile?.version ? profile.path : undefined, meta };
 }
 
@@ -225,7 +229,8 @@ function sessionUnchanged(lock: ClaudeSessionLock | null): boolean {
 export function restoreMetaJson(uuid?: string, expectedLock?: ClaudeSessionLock): void {
   const metaPath = getMetaJsonPath();
   const backupPath = `${metaPath}.bak`;
-  const backup = readMetaJson(backupPath);
+  const backupVersion = desktopFileVersion(backupPath);
+  const backup = backupVersion ? readMetaJson(backupPath) : null;
   const state = inspectSessionLock();
   const lock = state.status === 'valid' ? state.lock : undefined;
   if (state.status === 'blocked' || lock?.uuid !== uuid || (expectedLock && !isDeepStrictEqual(lock, expectedLock))) {
@@ -236,6 +241,7 @@ export function restoreMetaJson(uuid?: string, expectedLock?: ClaudeSessionLock)
     throw new Error('Claude Desktop session conflicts with an existing profile.');
   }
   const { path, meta: current } = readGatewayAndMeta(state, lock);
+  verifyDesktopFileVersion(backupPath, backupVersion);
   if (lock && !path && current?.entries.some(entry => entry.id === uuid && entry.name !== gatewayName)) {
     throw new Error('Cannot verify the Claude Desktop gateway profile.');
   }
@@ -262,7 +268,11 @@ export function restoreMetaJson(uuid?: string, expectedLock?: ClaudeSessionLock)
     if (!backup && isDeepStrictEqual(current, { appliedId: '', entries: [] })) rmSync(metaPath);
     else writeMetaJson(current);
   }
-  if (backup && lock && sessionUnchanged(lock)) rmSync(backupPath);
+  if (lock && sessionUnchanged(lock)) {
+    // Desktop may have written a new backup while we saved the edited list.
+    verifyDesktopFileVersion(backupPath, backupVersion);
+    if (backup) rmSync(backupPath);
+  }
 }
 
 // Restore independent files even if one fails. Keep the recovery record
