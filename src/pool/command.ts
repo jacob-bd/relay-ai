@@ -383,10 +383,12 @@ export async function runPoolCommand(args: string[]): Promise<number> {
               )
               : undefined,
           });
+          if (controller.signal.aborted) break;
           if (result.status === 'verified') {
-            verifiedCount++;
             // A failed Test can disable even a member with no previous receipt to invalidate.
             const disabled = await disabledPoolMembers(providers, { members: [member] });
+            if (controller.signal.aborted) break;
+            verifiedCount++;
             if (isDeepStrictEqual(disabled.get(key), disabledNow.get(key))
               && memberUnchanged(member, pool, loadPreferences().freePool)) {
               changes.push({ member, receipt: result.receipt });
@@ -422,11 +424,15 @@ export async function runPoolCommand(args: string[]): Promise<number> {
             }
           }
         }
+      } catch (error) {
+        // Keep completed checks when the in-flight member throws on cancellation.
+        if (!controller.signal.aborted) throw error;
       } finally {
         process.off('SIGINT', onSignal);
         process.off('SIGTERM', onSignal);
       }
       saveVerificationChanges(pool, changes);
+      if (controller.signal.aborted) return 1;
       const parts = [`${verifiedCount} verified`];
       if (transientCount > 0) parts.push(`${transientCount} temporary/rate-limited`);
       if (disabledCount > 0) parts.push(`${disabledCount} disabled`);

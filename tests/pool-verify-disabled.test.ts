@@ -6,7 +6,7 @@ import { runPoolCommand } from '../src/pool/command.js';
 import { savePreferences, loadPreferences } from '../src/config.js';
 import { PoolHealthStore, poolEndpointScope } from '../src/pool/health.js';
 import { poolEndpointRevision } from '../src/pool/capabilities.js';
-import { probePoolModel } from '../src/pool/probe.js';
+import { probePoolEffort, probePoolModel } from '../src/pool/probe.js';
 import { fetchProviderCatalog } from '../src/provider-catalog.js';
 import type { LocalProvider } from '../src/types.js';
 
@@ -64,6 +64,56 @@ describe('pool command verification and health', () => {
     reasoningAccounting: 'inside-output' as const, effortLevels: [], billingSafe: true };
   const member = receipt.member;
   const pass = { text: 'passed', tools: 'passed' } as const;
+
+  it.each(['base', 'first effort', 'last effort', 'health lookup'])(
+    'keeps prior results and stops the interrupted check during %s', async phase => {
+      const first = { ...member, providerId: 'first' };
+      const saved = { ...receipt, effortLevels: ['high'], expiresAt: Number.MAX_SAFE_INTEGER,
+        targets: ['codex' as const, 'antigravity' as const, 'core' as const] };
+      const store = new PoolHealthStore();
+      await store.record([scope], { kind: 'disabled', note: 'retest needed' });
+      savePreferences({ freePool: { members: [first, member], effort: 'auto', receipts: [saved] } });
+      vi.mocked(fetchProviderCatalog).mockResolvedValueOnce([
+        { ...provider, id: first.providerId },
+        { ...provider, models: [{ ...model, reasoning: true, reasoningEffortLevels: ['low', 'high'] }] },
+      ]);
+      // Invoke only the command's own handler. Never signal the test process.
+      const existing = process.listeners('SIGINT');
+      const cancel = () => {
+        const handler = process.listeners('SIGINT').find(fn => !existing.includes(fn));
+        if (!handler) throw new Error('Missing command signal handler');
+        handler('SIGINT');
+      };
+      vi.mocked(probePoolModel).mockResolvedValueOnce(pass).mockImplementationOnce(async (_, signal) => {
+        if (phase === 'base') { cancel(); signal.throwIfAborted(); }
+        if (phase === 'health lookup') {
+          const read = PoolHealthStore.prototype.disabledFor;
+          vi.spyOn(PoolHealthStore.prototype, 'disabledFor').mockImplementationOnce(async function (this: PoolHealthStore, scopes) {
+            cancel();
+            return read.call(this, scopes);
+          });
+        }
+        return pass;
+      });
+      let efforts = 0;
+      vi.mocked(probePoolEffort).mockImplementation(async () => {
+        efforts++;
+        if (phase === 'first effort' || (phase === 'last effort' && efforts === 2)) cancel();
+        return phase !== 'first effort';
+      });
+      try {
+        expect(await runPoolCommand(['verify', '--reasoning'])).toBe(1);
+        const receipts = loadPreferences().freePool!.receipts;
+        expect(receipts.some(item => item.member.providerId === first.providerId)).toBe(true);
+        expect(receipts.find(item => item.member.providerId === member.providerId)).toEqual(saved);
+        expect((await store.disabledFor([scope]))?.note).toBe('retest needed');
+        expect(efforts).toBe(phase === 'base' ? 0 : phase === 'first effort' ? 1 : 2);
+        expect(process.listeners('SIGINT')).toEqual(existing);
+      } finally {
+        vi.mocked(probePoolEffort).mockReset();
+      }
+    },
+  );
 
   it('merges a new result into the latest priorities, settings and other test results', async () => {
     const other = { providerId: 'another-account', modelId: member.modelId };

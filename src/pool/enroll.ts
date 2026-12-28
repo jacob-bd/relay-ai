@@ -45,10 +45,14 @@ export async function verifyPoolMember(
     // Provider-granted free access can still incur overage without an explicit rule.
     return { member, status: 'skipped', reason: 'billing-safeguard-unverified' };
   }
+  signal.throwIfAborted();
   const apiKey = await deps.resolveKey(provider);
+  signal.throwIfAborted();
   if (!apiKey) return { member, status: 'skipped', reason: 'missing-credential' };
   const languageModel = await deps.createModel(provider, model, apiKey);
+  signal.throwIfAborted();
   const probe = await deps.probe(languageModel, signal);
+  signal.throwIfAborted();
   if (probe.text !== 'passed' || probe.tools !== 'passed') {
     return {
       member,
@@ -66,6 +70,8 @@ export async function verifyPoolMember(
     const candidates = [...new Set(declared.length > 0 ? declared : ['high'])].slice(0, 4);
     for (const level of candidates) {
       if (await deps.probeEffort(languageModel, level, signal)) effortLevels.push(level);
+      // A failed rung is optional. A canceled run is not a completed test.
+      signal.throwIfAborted();
     }
   }
   const revision = poolEndpointRevision({
