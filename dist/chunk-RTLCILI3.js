@@ -11,7 +11,7 @@ import {
   poolModelRevision,
   resolveEndpoint,
   upstreamHttpStatus
-} from "./chunk-TTQFWLXZ.js";
+} from "./chunk-L273YAVI.js";
 import {
   BACKENDS,
   CLINE_PASS_LEGACY_DEFAULT_CONTEXT_WINDOW,
@@ -51,10 +51,10 @@ import {
   resolveProviderOAuthProviderData,
   shouldHideModel,
   streamFinishError
-} from "./chunk-6Q7XEG3O.js";
+} from "./chunk-EDC36NET.js";
 import {
   getTemplateById
-} from "./chunk-75RZD75S.js";
+} from "./chunk-P5OTL6IU.js";
 import {
   getAppHome,
   getLogsPath
@@ -2659,4 +2659,4 @@ export {
   poolDiagnostic,
   verifyConfiguredPoolMember
 };
-//# sourceMappingURL=chunk-3HFV4HHD.js.map
+//# sourceMappingURL=chunk-RTLCILI3.js.map

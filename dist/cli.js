@@ -78,10 +78,10 @@ import {
   upstreamModelId,
   waitForCodexAppQuit,
   windowsMainExecutableCandidates
-} from "./chunk-P7EYKD7E.js";
+} from "./chunk-5MJT7B7E.js";
 import {
   warnDisabledPoolMembers
-} from "./chunk-5ZYHFJAX.js";
+} from "./chunk-JNMLH6EO.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
@@ -89,8 +89,8 @@ import "./chunk-K3VLZXMD.js";
 import {
   addManualModel,
   removeManualModel
-} from "./chunk-XMSCVIN5.js";
-import "./chunk-GBK2ZG2W.js";
+} from "./chunk-QPFZF3J4.js";
+import "./chunk-GDNIIZV3.js";
 import {
   TRUST_SYSTEM_CERTS_NOTICE,
   UNTRUSTED_CERTIFICATE_CODE,
@@ -117,7 +117,7 @@ import {
   toggleProviderEnabled,
   updateCustomEndpointProvider,
   zenRegistryStub
-} from "./chunk-P7RUNSRU.js";
+} from "./chunk-RMJZPCNV.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -174,7 +174,7 @@ import {
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-VNOOPZBG.js";
+} from "./chunk-LN44DYF2.js";
 import {
   PoolHealthStore,
   buildAntigravityRoutes,
@@ -216,7 +216,7 @@ import {
   routableModelsForTarget,
   syntheticTemplate,
   toOAuthRegistryId
-} from "./chunk-3HFV4HHD.js";
+} from "./chunk-RTLCILI3.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -253,7 +253,7 @@ import {
   thinkingProviderOptions,
   upstreamHttpStatus,
   withAnthropicThinkingDisplay
-} from "./chunk-TTQFWLXZ.js";
+} from "./chunk-L273YAVI.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -350,7 +350,7 @@ import {
   vertexModelDisplayName,
   wrapToolInput,
   writeSecureLogLine
-} from "./chunk-6Q7XEG3O.js";
+} from "./chunk-EDC36NET.js";
 import {
   filterTemplates,
   getTemplateById,
@@ -359,7 +359,7 @@ import {
   listSupportedTemplates,
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
-} from "./chunk-75RZD75S.js";
+} from "./chunk-P5OTL6IU.js";
 import {
   DEFAULT_VERTEX_MODELS,
   hasApplicationDefaultCredentials,
@@ -2886,13 +2886,11 @@ async function runTemplateAddFlow(templateId, opts = {}) {
     }
     return 0;
   }
-  if (template.signupUrl) {
-    printPanel(fmtProvider(template.name), [
-      `${pc4.white("Get an API key at:")} ${fmtUrl(template.signupUrl)}`
-    ]);
-  }
+  const setupLines = [];
+  if (template.signupUrl) setupLines.push(`${pc4.white("Get an API key at:")} ${fmtUrl(template.signupUrl)}`);
+  if (template.setupNote) setupLines.push(pc4.white(template.setupNote));
+  if (setupLines.length) printPanel(fmtProvider(template.name), setupLines);
   if (template.noApiKey) {
-    if (template.setupNote) printPanel(fmtProvider(template.name), [pc4.white(template.setupNote)]);
     const spinner11 = p8.spinner();
     spinner11.start(`Checking ${template.name} setup and which models your project can use...`);
     const result2 = await addProviderFromTemplate(template, template.id);
@@ -3545,7 +3543,7 @@ async function runModelContextMenu(providerId, model) {
     if (choice === "test") {
       const spinner10 = p8.spinner();
       spinner10.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-TWSLEOSJ.js");
+      const { testModel } = await import("./test-model-VEJZHQOW.js");
       const result = await testModel(providerId, current.id);
       spinner10.stop("");
       if (!result.ok) {
@@ -18439,7 +18437,7 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-T7KVPNUZ.js");
+      const { stopUiServer } = await import("./ui-command-BY2AP3RN.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
@@ -18452,11 +18450,11 @@ Options:
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-T7KVPNUZ.js");
+    const { runUiCommand } = await import("./ui-command-BY2AP3RN.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-NL67NSNV.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-5M67KENW.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;

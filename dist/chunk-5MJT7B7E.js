@@ -8,7 +8,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-GBK2ZG2W.js";
+} from "./chunk-GDNIIZV3.js";
 import {
   COMMANDCODE_BASE_URL,
   addOpencodeCloudFromApiKey,
@@ -19,7 +19,7 @@ import {
   filterVertexModelsByAccess,
   refreshProviderModels,
   validateClinePassApiKey
-} from "./chunk-P7RUNSRU.js";
+} from "./chunk-RMJZPCNV.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -36,7 +36,7 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-VNOOPZBG.js";
+} from "./chunk-LN44DYF2.js";
 import {
   PoolHealthStore,
   createPoolLanguageModel,
@@ -54,7 +54,7 @@ import {
   resolveLocalProviderApiKey,
   retryPoolFailure,
   toOAuthRegistryId
-} from "./chunk-3HFV4HHD.js";
+} from "./chunk-RTLCILI3.js";
 import {
   anthropicErrorType,
   createLanguageModel,
@@ -87,7 +87,7 @@ import {
   setServerListenMode,
   setServerMaskGatewayIds,
   upstreamHttpStatus
-} from "./chunk-TTQFWLXZ.js";
+} from "./chunk-L273YAVI.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -175,11 +175,11 @@ import {
   withoutToolCalls,
   wrapToolInput,
   writeSecureLogLine
-} from "./chunk-6Q7XEG3O.js";
+} from "./chunk-EDC36NET.js";
 import {
   getTemplateById,
   supportsAdditionalApiAccounts
-} from "./chunk-75RZD75S.js";
+} from "./chunk-P5OTL6IU.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
@@ -4661,8 +4661,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-BATIQT5M.js"),
-      import("./pool-model-73XLUNYD.js")
+      import("./model-2YQC6WHP.js"),
+      import("./pool-model-L5GAU73W.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     if (signal.aborted) return;
@@ -7746,4 +7746,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-P7EYKD7E.js.map
+//# sourceMappingURL=chunk-5MJT7B7E.js.map

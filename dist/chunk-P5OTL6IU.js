@@ -197,6 +197,18 @@ var PROVIDER_TEMPLATES = [
     supported: true
   },
   {
+    id: "vooqi",
+    name: "Vooqi API (\u4F0D\u516D\u4E03API)",
+    shortName: "Vooqi",
+    authType: "api",
+    npm: "@ai-sdk/openai-compatible",
+    defaultBaseUrl: "https://vooqi.xyz/v1",
+    signupUrl: "https://vooqi.xyz/",
+    setupNote: "Paid third-party gateway. Use a GPT-group API key. Models vary by key.",
+    modelSource: "api-list",
+    supported: true
+  },
+  {
     id: "deepseek",
     name: "DeepSeek",
     authType: "api",
@@ -584,4 +596,4 @@ export {
   getTemplateById,
   filterTemplates
 };
-//# sourceMappingURL=chunk-75RZD75S.js.map
+//# sourceMappingURL=chunk-P5OTL6IU.js.map
