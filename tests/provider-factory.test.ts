@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { streamText } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import {
@@ -21,7 +21,7 @@ import {
   wrapGoogleThinkingLevelFetch,
 } from '../src/provider-factory.js';
 import { VERTEX_ANTHROPIC_NPM } from '../src/constants.js';
-import { clearRememberedProtocols } from '../src/gateway-protocol.js';
+import { clearRememberedProtocols, protocolCacheKey, protocolCooldownActive, rememberProtocol } from '../src/gateway-protocol.js';
 
 describe('resolveProviderNpm', () => {
   it('routes the legacy Venice package through openai-compatible', () => {
@@ -533,6 +533,119 @@ describe('effortProviderOptions + deepMergeProviderOptions', () => {
     expect(effortProviderOptions(VERTEX_ANTHROPIC_NPM, 'medium', 'claude-sonnet-4-6')).toEqual({
       anthropic: { effort: 'medium', thinking: { type: 'adaptive' } },
     });
+  });
+});
+
+describe('dual-protocol cancellation', () => {
+  const spec = {
+    npm: '@ai-sdk/openai-compatible', modelId: 'union-alpha', apiKey: 'test-key',
+    providerId: 'go', baseURL: 'https://opencode.ai/zen/go/v1',
+  };
+  const key = protocolCacheKey({ ...spec, protocol: 'openai', alternativeURL: spec.baseURL + '/messages' });
+  const headers = { 'content-type': 'text/event-stream' };
+  const failure = () => new Response('{"error":{"message":"Internal server error"}}', { status: 500 });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearRememberedProtocols();
+  });
+
+  it('does not drain an entire answer ahead of a paused consumer', async () => {
+    let sent = 0;
+    const upstream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(Buffer.from('data: {"choices":[{"index":0,"delta":{"content":"ok"}}]}\n\n'));
+        if (++sent === 300) controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', async () => new Response(upstream, { headers }));
+    const model = await createLanguageModel(spec) as MockLanguageModelV4;
+    const { stream } = await model.doStream({ prompt: [] });
+    const reader = stream.getReader();
+    await reader.read();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(sent).toBeLessThan(300);
+    await reader.cancel();
+  });
+
+  it.each(['doGenerate', 'doStream'] as const)('does not retry a late 500 after %s is aborted', async method => {
+    const abort = new AbortController();
+    const request = vi.fn(async () => {
+      abort.abort();
+      return failure();
+    });
+    vi.stubGlobal('fetch', request);
+    const model = await createLanguageModel(spec) as MockLanguageModelV4;
+    await expect(model[method]({ prompt: [], abortSignal: abort.signal })).rejects.toThrow();
+    expect(request).toHaveBeenCalledOnce();
+    expect(protocolCooldownActive(key)).toBe(false);
+  });
+
+  it('aborts a stalled prelude even when the upstream ignores the signal', async () => {
+    const cancelled = vi.fn();
+    const upstream = new ReadableStream<Uint8Array>({ cancel: cancelled });
+    const request = vi.fn(async () => new Response(upstream, { headers }));
+    vi.stubGlobal('fetch', request);
+    const abort = new AbortController();
+    const model = await createLanguageModel(spec) as MockLanguageModelV4;
+    const { stream } = await model.doStream({ prompt: [], abortSignal: abort.signal });
+    const read = stream.getReader().read();
+    abort.abort();
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+    expect(request).toHaveBeenCalledOnce();
+    expect(protocolCooldownActive(key)).toBe(false);
+  });
+
+  it.each(['a 500', 'an empty stream'])('cancels the active fallback after %s without poisoning later calls', async mode => {
+    const cancelled = vi.fn();
+    const alternate = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(Buffer.from('event: message_start\ndata: {"type":"message_start","message":{"id":"a","type":"message","model":"union-alpha","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}\n\n'));
+      },
+      cancel: cancelled,
+    });
+    const empty = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(mode === 'an empty stream' ? new Response(empty, { headers }) : failure())
+      .mockResolvedValueOnce(new Response(alternate, { headers }));
+    vi.stubGlobal('fetch', request);
+    const model = await createLanguageModel(spec) as MockLanguageModelV4;
+    const result = await model.doStream({ prompt: [] });
+    const reader = result.stream.getReader();
+    expect((await reader.read()).done).toBe(false);
+    expect(request).toHaveBeenCalledTimes(2);
+    await reader.cancel();
+    await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+    expect(protocolCooldownActive(key)).toBe(false);
+  });
+
+  it.each(['openai', 'anthropic'] as const)('aborts a fallback waiting for headers after an empty %s reply', async order => {
+    const empty = order === 'openai'
+      ? 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+      : 'event: message_start\ndata: {"type":"message_start","message":{"id":"a","type":"message","model":"union-alpha","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}\n\n'
+        + 'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":0}}\n\n'
+        + 'event: message_stop\ndata: {"type":"message_stop"}\n\n';
+    const started = Promise.withResolvers<AbortSignal | null | undefined>();
+    const pending = Promise.withResolvers<Response>();
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(empty, { headers }))
+      .mockImplementationOnce(async (_, init) => {
+        started.resolve(init?.signal);
+        return pending.promise;
+      });
+    vi.stubGlobal('fetch', request);
+    rememberProtocol(key, order);
+    const model = await createLanguageModel(spec) as MockLanguageModelV4;
+    const { stream } = await model.doStream({ prompt: [] });
+    const reader = stream.getReader();
+    try {
+      const signal = await started.promise;
+      await reader.cancel();
+      expect(signal?.aborted).toBe(true);
+      expect(protocolCooldownActive(key)).toBe(false);
+    } finally {
+      pending.resolve(new Response('late'));
+    }
   });
 });
 

@@ -130,8 +130,13 @@ export async function followPoolActivity(onEntry: (entry: PoolActivity) => void,
   let partial = '';
   while (!signal.aborted) {
     await new Promise<void>(resolve => {
-      const timer = setTimeout(resolve, pollMs);
-      signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+      const finish = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, pollMs);
+      signal.addEventListener('abort', finish, { once: true });
     });
     if (signal.aborted) return;
     try {

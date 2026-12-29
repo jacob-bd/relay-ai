@@ -4,7 +4,7 @@ import { streamActivity } from './stream-activity.js';
 import { isProviderKind } from './registry/provider-kind.js';
 import { createHash } from 'node:crypto';
 import { localTimestamp } from './trace-log.js';
-import { streamText, generateText, tool, jsonSchema } from 'ai';
+import { generateText, tool, jsonSchema } from 'ai';
 import type { LanguageModel, ModelMessage, ToolSet, UserContent } from 'ai';
 import {
   sseChunk,
@@ -15,6 +15,9 @@ import {
   silenceSdkWarnings,
   grabRoundTripSignature,
   parseDsmlToolCalls,
+  streamFinishError,
+  isToolInput,
+  isProviderTool,
   type FullStreamPart,
 } from './proxy-shared.js';
 import {
@@ -25,7 +28,7 @@ import {
 } from './provider-factory.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
 import { normalizeToolSchemaForNpm } from './tool-schema.js';
-import { generateTextStreamingIfRequired } from './stream-only-model.js';
+import { generatedParts, generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 
 export { silenceSdkWarnings };
 
@@ -219,6 +222,10 @@ export interface CodexNamespaceInfo {
 export interface CodexToolContext {
   namespaceByFlatName: Map<string, CodexNamespaceInfo>;
   customToolNames: Set<string>;
+  /** Keep the client's opt-out even on regular routes that cannot forward tool_choice. */
+  toolsDisabled?: boolean;
+  /** Fallback markup must obey the same tool list and limits as the SDK. */
+  allowsDsml?: (name: string) => boolean;
 }
 
 export function createCodexToolContext(): CodexToolContext {
@@ -226,6 +233,7 @@ export function createCodexToolContext(): CodexToolContext {
 }
 
 export interface CodexSdkCallParams {
+  abortSignal?: AbortSignal;
   instructions?: string;
   messages: ModelMessage[];
   tools?: ToolSet;
@@ -241,6 +249,8 @@ export interface CodexSdkCallParams {
 
 export interface TranslateToolOptions {
   maxTools?: number;
+  /** For Relay-owned history, signatures belong to specific input items, not raw IDs. */
+  itemSignatures?: ReadonlyMap<object, string>;
   /** Request-scoped transport headers (for example OpenCode Go conversation identity). */
   requestHeaders?: Record<string, string>;
   /** Route's SDK package — selects provider-specific tool schema fixups. */
@@ -512,6 +522,7 @@ export function translateResponsesInput(
   instructions: string | undefined,
   npm: string,
   toolContext: CodexToolContext = createCodexToolContext(),
+  itemSignatures?: ReadonlyMap<object, string>,
 ): { instructions?: string; messages: ModelMessage[]; deferredTools: ResponsesTool[] } {
   if (typeof input === 'string') {
     return {
@@ -522,7 +533,17 @@ export function translateResponsesInput(
   }
 
   const { system, remaining } = extractDeveloperAndInstructions(input, instructions);
-  const toolNames = annotateToolNamesFromCalls(remaining);
+  const callIdentity = (item: { call_id: string }) => {
+    const id = splitToolUseId(item.call_id, itemSignatures ? null : undefined);
+    if (itemSignatures) id.thoughtSignature = itemSignatures.get(item);
+    return id;
+  };
+  // IDs may repeat on later turns. Prefer the most recent preceding call,
+  // keeping the old whole-history lookup only for out-of-order results.
+  const toolNames = new Map<string, string>();
+  let fallbackNames: Map<string, string> | undefined;
+  const resultName = (id: string) => toolNames.get(id)
+    ?? (fallbackNames ??= annotateToolNamesFromCalls(remaining)).get(id) ?? 'unknown';
   const messages: ModelMessage[] = [];
   const deferredTools: ResponsesTool[] = [];
   let pendingReasoning = '';
@@ -552,7 +573,9 @@ export function translateResponsesInput(
       continue;
     }
     if (item.type === 'function_call') {
-      const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      const { rawId, thoughtSignature } = callIdentity(item);
+      const toolName = item.namespace ? flatNamespaceName(item.namespace, item.name) : item.name;
+      toolNames.set(rawId, toolName);
       const parts: Record<string, unknown>[] = [];
       if (pendingReasoning.trim()) {
         parts.push({ type: 'reasoning', text: pendingReasoning });
@@ -561,7 +584,7 @@ export function translateResponsesInput(
       const toolPart: Record<string, unknown> = {
         type: 'tool-call',
         toolCallId: rawId,
-        toolName: item.namespace ? flatNamespaceName(item.namespace, item.name) : item.name,
+        toolName,
         input: parseToolArguments(item.arguments),
       };
       if (thoughtSignature && npm === '@ai-sdk/google') {
@@ -580,10 +603,11 @@ export function translateResponsesInput(
       }
     } else if (item.type === 'function_call_output') {
       const { rawId } = splitToolUseId(item.call_id!);
-      const toolName = toolNames.get(rawId) ?? 'unknown';
+      const toolName = resultName(rawId);
       closeCall(rawId, pushToolResult(messages, rawId, toolName, item.output));
     } else if (item.type === 'tool_search_call') {
-      const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      const { rawId, thoughtSignature } = callIdentity(item);
+      toolNames.set(rawId, TOOL_SEARCH_NAME);
       const parts: Record<string, unknown>[] = [];
       if (pendingReasoning.trim()) {
         parts.push({ type: 'reasoning', text: pendingReasoning });
@@ -617,7 +641,8 @@ export function translateResponsesInput(
       } as ModelMessage);
       closeCall(rawId);
     } else if (item.type === 'custom_tool_call') {
-      const { rawId, thoughtSignature } = splitToolUseId(item.call_id);
+      const { rawId, thoughtSignature } = callIdentity(item);
+      toolNames.set(rawId, item.name);
       const parts: Record<string, unknown>[] = [];
       if (pendingReasoning.trim()) {
         parts.push({ type: 'reasoning', text: pendingReasoning });
@@ -634,7 +659,7 @@ export function translateResponsesInput(
       openCalls.add(rawId);
     } else if (item.type === 'custom_tool_call_output') {
       const { rawId } = splitToolUseId(item.call_id);
-      closeCall(rawId, pushToolResult(messages, rawId, toolNames.get(rawId) ?? 'unknown', item.output));
+      closeCall(rawId, pushToolResult(messages, rawId, resultName(rawId), item.output));
     } else if (item.type === 'agent_message') {
       const text = messageText(item.content);
       if (text.trim()) {
@@ -765,13 +790,19 @@ export function translateResponsesRequest(
   // the eventual response split resolve consistently against the same context.
   ingestToolDefs(effectiveTools, toolContext);
 
-  const { instructions: system, messages, deferredTools } = translateResponsesInput(effectiveInput, body.instructions, npm, toolContext);
+  const { instructions: system, messages, deferredTools } = translateResponsesInput(
+    effectiveInput, body.instructions, npm, toolContext, options.itemSignatures,
+  );
   const effort = body.reasoning?.effort;
   const providerOptions = deepMergeProviderOptions(
     thinkingProviderOptions(npm),
     effortProviderOptions(npm, effort, metadata?.upstreamModelId ?? body.model, metadata),
   );
   const tools = translateResponsesTools([...effectiveTools, ...deferredTools], { ...options, npm });
+  const choice = translateResponsesToolChoice(body.tool_choice);
+  if (choice === 'none') toolContext.toolsDisabled = true;
+  toolContext.allowsDsml = name => !!tools && Object.hasOwn(tools, name)
+    && choice !== 'none' && (typeof choice !== 'object' || choice.toolName === name);
   // The Cloud Code backend uses an Anthropic SDK hop. Its unknown-model default
   // is only 4096 tokens (including Gemini's hidden thoughts), so Codex turns that
   // omit a cap regularly end before the worker can produce code or a tool call.
@@ -781,7 +812,7 @@ export function translateResponsesRequest(
     instructions: system,
     messages,
     tools,
-    ...(options.forwardToolChoice ? { toolChoice: translateResponsesToolChoice(body.tool_choice) } : {}),
+    ...(options.forwardToolChoice ? { toolChoice: choice } : {}),
     toolContext,
     maxOutputTokens: omitsMaxOutputTokens(metadata) ? undefined : body.max_output_tokens ?? (bridgedGemini ? 65536 : undefined),
     temperature: body.temperature,
@@ -808,6 +839,13 @@ export function newResponseId(): string {
 
 function newItemId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function emptyMessage(hadTool: boolean) {
+  // Preserve the legacy summary fallback for genuinely empty turns. A
+  // provider-run tool with no client-facing answer is not a compaction error.
+  const text = hadTool ? '' : '(conversation context was too large to summarize)';
+  return { id: newItemId('msg'), type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text }] };
 }
 
 function functionCallItemId(upstreamId: string): string {
@@ -865,11 +903,28 @@ function usageFromPart(part: FullStreamPart): ResponsesUsage {
 interface StreamingToolState {
   itemId: string;
   callId: string;
+  signature?: string;
   name: string;
-  outputIndex: number;
+  outputIndex?: number;
   args: string;
+  ended?: boolean;
+  complete?: boolean;
   /** Resolved once at tool start so the item id prefix and final item type stay in lockstep. */
   kind: ToolOutputKind;
+}
+
+/** Codex reports unreadable arguments back to the model. Freeform tools have no JSON to
+ * reject, so they get an empty input and never a fragment that could run. */
+function codexToolArguments(kind: ToolOutputKind, input: unknown): string {
+  if (isToolInput(input)) return JSON.stringify(input);
+  if (kind.kind === 'custom' || kind.kind === 'tool_search') return '{}';
+  return typeof input === 'string' ? input : JSON.stringify(input);
+}
+
+function hasCompleteInput(tool: StreamingToolState): boolean {
+  if (tool.complete) return true;
+  // Some providers emit only argument deltas, without a consolidated tool-call.
+  try { return isToolInput(JSON.parse(tool.args)); } catch { return false; }
 }
 
 const CODEX_SUBAGENT_TOOL_NAMES = new Set(['spawn_agent', 'multi_agent_v1__spawn_agent']);
@@ -934,32 +989,33 @@ function toolItemId(kind: ToolOutputKind, upstreamId: string): string {
 }
 
 /**
- * Build the Codex-facing output item for a completed tool call, per resolveOutputKind.
+ * Build the same Codex-facing tool item for both opening and completion events.
  * This is the fix for relay-ai/relay-ai#21: Codex's own MCP dispatcher only recognizes
  * the {namespace, name} shape, not the flat joined name we ask the model to call —
  * a plain `function_call{name:"mcp__server__tool"}` reply gets rejected with
  * "unsupported call: mcp__server__tool" (confirmed against a live Codex session).
  */
-function buildFinalToolItem(
+function buildToolItem(
   kind: ToolOutputKind,
   flatName: string,
   callId: string,
   itemId: string,
-  argsStr: string,
+  completedArgs?: string,
 ): Record<string, unknown> {
-  argsStr = normalizeCodexSubagentArguments(flatName, argsStr);
+  const status = completedArgs === undefined ? 'in_progress' : 'completed';
+  const argsStr = completedArgs === undefined ? '' : normalizeCodexSubagentArguments(flatName, completedArgs);
   switch (kind.kind) {
     case 'namespace':
-      return { type: 'function_call', id: itemId, call_id: callId, namespace: kind.namespace, name: kind.name, arguments: argsStr, status: 'completed' };
+      return { type: 'function_call', id: itemId, call_id: callId, namespace: kind.namespace, name: kind.name, arguments: argsStr, status };
     case 'tool_search': {
       const args = parseToolArguments(argsStr);
       if (typeof args.limit === 'string' && /^-?\d+$/.test(args.limit)) args.limit = Number(args.limit);
-      return { type: 'tool_search_call', id: itemId, call_id: callId, execution: 'client', arguments: args, status: 'completed' };
+      return { type: 'tool_search_call', id: itemId, call_id: callId, execution: 'client', arguments: args, status };
     }
     case 'custom':
-      return { type: 'custom_tool_call', id: itemId, call_id: callId, name: flatName, input: customToolInputFromArgs(flatName, parseToolArguments(argsStr)), status: 'completed' };
+      return { type: 'custom_tool_call', id: itemId, call_id: callId, name: flatName, input: completedArgs === undefined ? '' : customToolInputFromArgs(flatName, parseToolArguments(argsStr)), status };
     default:
-      return { type: 'function_call', id: itemId, call_id: callId, name: flatName, arguments: argsStr, status: 'completed' };
+      return { type: 'function_call', id: itemId, call_id: callId, name: flatName, arguments: argsStr, status };
   }
 }
 
@@ -1040,12 +1096,18 @@ function trackRepetition(current: string, prev: RepeatTracker): RepeatTracker {
 }
 
 export interface WriteResponsesStreamOptions {
+  /** The pool owns its own continuation history. Never publish these signatures to other sessions. */
+  outputSignatures?: Map<string, string>;
+  /** Client cancellation is not a provider timeout. */
+  clientSignal?: AbortSignal;
   /** Called when the stream is force-stopped (repetition loop) BEFORE breaking out of
    *  fullStream. Breaking alone does not cancel the SDK's upstream request — the SDK
    *  keeps consuming internally to settle its own promises — so the caller must abort. */
   onForceStop?: (reason: string) => void;
   /** From translateResponsesRequest — resolves namespace/custom/tool_search tool calls back to Codex's shapes. */
   toolContext?: CodexToolContext;
+  /** Compaction can remove tools after translation. */
+  disableDsml?: boolean;
   /** Names the real route in terminal error lines; defaults to the requested model id. */
   logLabel?: string;
   /** Caller-owned response id, so a retried attempt keeps the id Codex already saw. */
@@ -1092,8 +1154,10 @@ export async function writeResponsesStream(
   let textItemId: string | null = null;
   let textOutputIndex = 0;
   let textFull = '';
+  let finished = false;
   const toolStates: StreamingToolState[] = [];
   const toolStatesById = new Map<string, StreamingToolState>();
+  const hosted = new Set<string>();
   let currentToolState: StreamingToolState | null = null;
   const streamStartedAt = Date.now();
   let lastProgressAt = streamStartedAt;
@@ -1104,8 +1168,8 @@ export async function writeResponsesStream(
   let reasoningText = '';
   let reasoningBlockText = '';
   let reasoningOutputIndex = 0;
-  const reasoningItems: ResponsesReasoningItem[] = [];
   const outputItems: unknown[] = [];
+  let invalidTool = false;
   let reasoningRepeat = INITIAL_REPEAT_TRACKER;
   let textRepeat = INITIAL_REPEAT_TRACKER;
   let loopDetected: 'reasoning' | 'text' | undefined;
@@ -1152,7 +1216,7 @@ export async function writeResponsesStream(
       output_index: reasoningOutputIndex,
       item,
     });
-    reasoningItems.push(item);
+    outputItems[reasoningOutputIndex] = item;
     reasoningItemId = null;
     reasoningBlockText = '';
   };
@@ -1178,6 +1242,42 @@ export async function writeResponsesStream(
     return textItemId;
   };
 
+  // A leaked tool block has no message item. Defer only a possible marker
+  // and its suffix, so no provisional text index displaces a real tool call.
+  let prefix = '';
+  let markupAt = -1;
+  const emitText = (delta: string) => {
+    ensureTextItem();
+    emit('response.output_text.delta', {
+      type: 'response.output_text.delta', item_id: textItemId,
+      output_index: textOutputIndex, content_index: 0, delta,
+    });
+  };
+  const appendText = (delta: string) => {
+    textFull += delta;
+    if (options?.disableDsml || options?.toolContext?.toolsDisabled) return emitText(delta);
+    if (markupAt !== -1) return;
+    // A delimiter may arrive alone, before the marker. Keep only trailing
+    // whitespace pending and restore it verbatim for ordinary prose.
+    if (!delta.trim()) { prefix += delta; return; }
+    const chunk = prefix + delta;
+    prefix = '';
+    for (let i = chunk.indexOf('<'); i >= 0; i = chunk.indexOf('<', i + 1)) {
+      const head = chunk.slice(i, i + 64).replace(/[|｜\s]/g, '').toLowerCase();
+      const marker = '<dsmltool_calls>';
+      const recognized = head.startsWith(marker);
+      if (!recognized && (chunk.length - i >= 64 || !marker.startsWith(head))) continue;
+      const prose = chunk.slice(0, i).trimEnd();
+      if (prose) emitText(prose);
+      if (recognized) markupAt = textFull.length - chunk.length + prose.length;
+      else prefix = chunk.slice(prose.length);
+      return;
+    }
+    const prose = chunk.trimEnd();
+    if (prose) emitText(prose);
+    prefix = chunk.slice(prose.length);
+  };
+
   const rememberToolState = (state: StreamingToolState): StreamingToolState => {
     toolStates.push(state);
     toolStatesById.set(state.itemId, state);
@@ -1187,55 +1287,90 @@ export async function writeResponsesStream(
   };
 
   const createToolState = (
-    rawId: string | undefined,
+    rawId: string,
     name: string | undefined,
     signature: string | undefined,
   ): StreamingToolState => {
+    if (!name?.trim()) invalidTool = true;
     const kind = resolveOutputKind(name ?? '', options?.toolContext);
-    const upstreamId = rawId ?? newItemId('call');
-    const itemId = toolItemId(kind, upstreamId);
-    const state = rememberToolState({
+    const itemId = toolItemId(kind, rawId);
+    return rememberToolState({
       itemId,
-      callId: encodeToolUseId(upstreamId, signature, false),
+      callId: rawId,
+      signature,
       name: name ?? 'unknown',
-      outputIndex: outputIndex++,
       args: '',
       kind,
     });
-    emit('response.output_item.added', {
-      type: 'response.output_item.added',
-      output_index: state.outputIndex,
-      item: {
-        type: 'function_call',
-        id: state.itemId,
-        call_id: state.callId,
-        name: state.name,
-        arguments: '',
-        status: 'in_progress',
-      },
-    });
-    return state;
   };
 
   const findToolState = (part: FullStreamPart): StreamingToolState | null => {
     const key = part.id ?? part.toolCallId;
-    if (key) return toolStatesById.get(key) ?? currentToolState;
+    if (key) return toolStatesById.get(key) ?? null;
     return currentToolState;
   };
 
-  const appendToolArgs = (state: StreamingToolState, delta: string): void => {
-    if (!delta) return;
-    state.args += delta;
-    emit('response.function_call_arguments.delta', {
-      type: 'response.function_call_arguments.delta',
-      item_id: state.itemId,
+  // Input fragments alone do not establish who executes the call. In
+  // particular xAI only flags hosted tools on the final SDK tool-call.
+  const publishTool = (state: StreamingToolState): number => {
+    if (state.outputIndex !== undefined) return state.outputIndex;
+    state.outputIndex = outputIndex++;
+    emit('response.output_item.added', {
+      type: 'response.output_item.added',
       output_index: state.outputIndex,
-      delta,
+      item: buildToolItem(state.kind, state.name, state.callId, state.itemId),
+    });
+    if (state.kind.kind !== 'custom' && state.kind.kind !== 'tool_search') {
+      emit('response.function_call_arguments.delta', {
+        type: 'response.function_call_arguments.delta',
+        item_id: state.itemId,
+        output_index: state.outputIndex,
+        delta: state.args,
+      });
+    }
+    return state.outputIndex;
+  };
+
+  const fail = (error: unknown) => {
+    const msg = formatUpstreamError(error);
+    const overflow = parseContextOverflow(msg);
+    const is429 = msg.includes('429') ||
+      (error && typeof error === 'object' &&
+        ((error as { statusCode?: number }).statusCode === 429 ||
+         (error as { lastError?: { statusCode?: number } }).lastError?.statusCode === 429));
+    process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}\n`);
+    onDone?.({
+      reasoningChars: reasoningText.length,
+      reasoningPreview: reasoningText.slice(0, 200),
+      textChars: textFull.length,
+      toolCallCount: toolStates.length,
+      toolNames: toolStates.map(t => t.name),
+      loopDetected,
+      errorMessage: msg,
+      errorStatus: (error as { statusCode?: number } | undefined)?.statusCode,
+      ...(overflow ? { contextOverflow: overflow } : {}),
+    });
+    emit('response.failed', {
+      type: 'response.failed',
+      response: {
+        id: responseId,
+        object: 'response',
+        model: modelId,
+        created_at: createdAt,
+        status: 'failed',
+        output: [],
+        error: overflowError(msg) ?? { message: msg, type: is429 ? 'rate_limit_error' : 'api_error', ...(is429 ? { code: '429' } : {}) },
+      },
     });
   };
 
+  let suppressedTool = false;
   for await (const part of fullStream) {
     recentPartCounts.set(part.type, (recentPartCounts.get(part.type) ?? 0) + 1);
+    if (options?.toolContext?.toolsDisabled && part.type.startsWith('tool-')) {
+      suppressedTool = true;
+      continue;
+    }
     switch (part.type) {
       case 'reasoning-start':
         closeReasoningBlock();
@@ -1263,63 +1398,91 @@ export async function writeResponsesStream(
         closeReasoningBlock();
         break;
 
-      case 'text-start':
-        textFull = '';
-        ensureTextItem();
-        break;
-
       case 'text-delta':
-        ensureTextItem();
-        textFull += part.text ?? '';
-        emit('response.output_text.delta', {
-          type: 'response.output_text.delta',
-          item_id: textItemId,
-          output_index: textOutputIndex,
-          content_index: 0,
-          delta: part.text ?? '',
-        });
+        appendText(part.text ?? '');
         break;
 
       case 'tool-input-start': {
         const sig = grabRoundTripSignature(part);
-        createToolState(part.id ?? part.toolCallId, part.toolName, sig);
+        const id = part.id ?? part.toolCallId;
+        if (isProviderTool(hosted, id ?? '', part)) { currentToolState = null; break; }
+        if (!id?.trim()) { invalidTool = true; break; }
+        const existing = toolStatesById.get(id);
+        if (existing) {
+          if (part.toolName && part.toolName !== existing.name) invalidTool = true;
+          existing.signature ??= sig;
+          currentToolState = existing;
+        } else {
+          createToolState(id, part.toolName, sig);
+        }
         break;
       }
 
       case 'tool-input-delta': {
         const state = findToolState(part);
-        if (state) appendToolArgs(state, part.delta ?? part.text ?? '');
+        if (state && !state.ended) state.args += part.delta ?? part.text ?? '';
+        break;
+      }
+
+      case 'tool-input-end': {
+        const state = findToolState(part);
+        if (state) state.ended = true;
         break;
       }
 
       case 'tool-call': {
         const sig = grabRoundTripSignature(part);
         const key = part.toolCallId ?? part.id;
-        const state = (key ? toolStatesById.get(key) : undefined)
-          ?? createToolState(key, part.toolName, sig);
-        if (!state.args) {
-          appendToolArgs(state, JSON.stringify(part.input ?? {}));
+        if (isProviderTool(hosted, key ?? '', part)) {
+          const pending = key && toolStatesById.get(key);
+          if (pending) {
+            if (pending.complete) invalidTool = true;
+            toolStates.splice(toolStates.indexOf(pending), 1);
+            toolStatesById.delete(pending.itemId);
+            toolStatesById.delete(pending.callId);
+            if (currentToolState === pending) currentToolState = null;
+          }
+          break;
         }
+        if (!key?.trim()) { invalidTool = true; break; }
+        const state = toolStatesById.get(key) ?? createToolState(key, part.toolName, sig);
+        state.ended = true;
+        state.signature ??= sig;
+        if (part.input == null || (part.toolName && state.name !== part.toolName)) {
+          invalidTool = true;
+          break;
+        }
+        const args = codexToolArguments(state.kind, part.input);
+        if (state.complete && args !== state.args) invalidTool = true;
+        state.args = args;
+        state.complete = true;
+        publishTool(state);
         break;
       }
 
       case 'finish-step':
         if (part.finishReason) finishReason = part.finishReason;
         break;
-      case 'finish':
+      case 'finish': {
+        const failure = streamFinishError(part.finishReason, part.rawFinishReason);
+        if (failure) return fail(new Error(failure));
+        finished = true;
         if (part.finishReason) finishReason = part.finishReason;
         if (part.totalUsage) {
           usage = usageFromPart(part);
           relayUsage = relayUsageFrom(part.totalUsage as SdkUsageLike);
         }
         break;
+      }
 
       case 'abort': {
         // The SDK ends the stream cleanly after an abort (no throw), so without
         // this case a timed-out request would finalize as status:"completed" and
         // Codex would treat dead-connection silence as a valid empty answer.
         const msg = `stream aborted: ${part.reason ?? 'no data received from provider'}`;
-        process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}\n`);
+        if (!options?.clientSignal?.aborted) {
+          process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}\n`);
+        }
         onDone?.({
           reasoningChars: reasoningText.length,
           reasoningPreview: reasoningText.slice(0, 200),
@@ -1344,39 +1507,7 @@ export async function writeResponsesStream(
         return;
       }
 
-      case 'error': {
-        const msg = formatUpstreamError(part.error);
-        const overflow = parseContextOverflow(msg);
-        const is429 = msg.includes('429') ||
-          (part.error && typeof part.error === 'object' &&
-            ((part.error as { statusCode?: number }).statusCode === 429 ||
-             (part.error as { lastError?: { statusCode?: number } }).lastError?.statusCode === 429));
-        process.stderr.write(`[relay-ai] ${localTimestamp()} ${options?.logLabel ?? modelId}: ${msg}\n`);
-        onDone?.({
-          reasoningChars: reasoningText.length,
-          reasoningPreview: reasoningText.slice(0, 200),
-          textChars: textFull.length,
-          toolCallCount: toolStates.length,
-          toolNames: toolStates.map(t => t.name),
-          loopDetected,
-          errorMessage: msg,
-          errorStatus: (part.error as { statusCode?: number } | undefined)?.statusCode,
-          ...(overflow ? { contextOverflow: overflow } : {}),
-        });
-        emit('response.failed', {
-          type: 'response.failed',
-          response: {
-            id: responseId,
-            object: 'response',
-            model: modelId,
-            created_at: createdAt,
-            status: 'failed',
-            output: [],
-            error: overflowError(msg) ?? { message: msg, type: is429 ? 'rate_limit_error' : 'api_error', ...(is429 ? { code: '429' } : {}) },
-          },
-        });
-        return;
-      }
+      case 'error': return fail(part.error);
 
       default:
         break;
@@ -1409,130 +1540,97 @@ export async function writeResponsesStream(
     }
   }
 
+  if (!finished && !loopDetected) return fail(new Error('Upstream stream ended without a finish event'));
   const incompleteReason = incompleteReasonForFinish(finishReason);
+  const commitTools = !loopDetected && !incompleteReason;
+  let dsml = commitTools && !toolStates.length && !hosted.size && !options?.disableDsml && markupAt !== -1
+    ? parseDsmlToolCalls(textFull) : null;
+  if (dsml?.calls.some(call => options?.toolContext?.allowsDsml?.(call.name) === false)) dsml = null;
+  if (!dsml && markupAt !== -1) emitText(textFull.slice(markupAt));
+  else if (prefix) emitText(prefix);
+
   if (loopDetected) {
-    ensureTextItem();
     textFull += LOOP_NOTICE;
-    emit('response.output_text.delta', {
-      type: 'response.output_text.delta',
-      item_id: textItemId,
-      output_index: textOutputIndex,
-      content_index: 0,
-      delta: LOOP_NOTICE,
-    });
+    emitText(LOOP_NOTICE);
   }
 
-  const dsml = loopDetected || incompleteReason ? null : parseDsmlToolCalls(textFull);
+  // Codex can execute the first output_item.done immediately. Validate the
+  // whole batch before emitting any completion, even for delta-only providers.
+  if (commitTools && (invalidTool || !toolStates.every(hasCompleteInput))) {
+    return fail(new Error('Invalid or incomplete tool call'));
+  }
 
-  if (dsml) {
-    // The client already streamed the raw DSML markup live as ordinary text-delta events
-    // (we don't know it's a tool-call block until the closing tag arrives) - but the
-    // *final* output is what Codex actually acts on, so replace the garbled text item
-    // with the real function calls the model intended, matching a normal tool-call turn.
-    if (dsml.leadingText && textItemId) {
-      emit('response.output_text.done', {
-        type: 'response.output_text.done',
-        item_id: textItemId,
-        output_index: textOutputIndex,
-        content_index: 0,
-        text: dsml.leadingText,
-      });
-      emit('response.content_part.done', {
-        type: 'response.content_part.done',
-        item_id: textItemId,
-        output_index: textOutputIndex,
-        content_index: 0,
-        part: { type: 'output_text', text: dsml.leadingText },
-      });
-      const textItem = {
-        id: textItemId,
-        type: 'message',
-        role: 'assistant',
-        status: 'completed',
-        content: [{ type: 'output_text', text: dsml.leadingText }],
-      };
-      emit('response.output_item.done', {
-        type: 'response.output_item.done',
-        output_index: textOutputIndex,
-        item: textItem,
-      });
-      outputItems.push(textItem);
-    }
-    for (const call of dsml.calls) {
-      const itemId = newItemId('fc');
-      const callId = encodeToolUseId(itemId, undefined, false);
-      const idx = outputIndex++;
-      const args = JSON.stringify(call.args);
-      emit('response.output_item.added', {
-        type: 'response.output_item.added',
-        output_index: idx,
-        item: { type: 'function_call', id: itemId, call_id: callId, name: call.name, arguments: '', status: 'in_progress' },
-      });
-      emit('response.function_call_arguments.done', {
-        type: 'response.function_call_arguments.done',
-        item_id: itemId,
-        output_index: idx,
-        arguments: args,
-      });
-      const fcItem = { type: 'function_call', id: itemId, call_id: callId, name: call.name, arguments: args, status: 'completed' };
-      emit('response.output_item.done', { type: 'response.output_item.done', output_index: idx, item: fcItem });
-      outputItems.push(fcItem);
-    }
-  } else if (textItemId) {
+  // DSML markup can only be recognized after its closing tag. Retain any
+  // prose before it and finalize recovered calls just like structured calls.
+  const finalText = dsml ? textFull.slice(0, markupAt) : textFull;
+  if (textItemId && (!dsml || finalText)) {
     emit('response.output_text.done', {
       type: 'response.output_text.done',
       item_id: textItemId,
       output_index: textOutputIndex,
       content_index: 0,
-      text: textFull,
+      text: finalText,
     });
     emit('response.content_part.done', {
       type: 'response.content_part.done',
       item_id: textItemId,
       output_index: textOutputIndex,
       content_index: 0,
-      part: { type: 'output_text', text: textFull },
+      part: { type: 'output_text', text: finalText },
     });
     const textItem = {
       id: textItemId,
       type: 'message',
       role: 'assistant',
       status: incompleteReason ? 'incomplete' : 'completed',
-      content: [{ type: 'output_text', text: textFull }],
+      content: [{ type: 'output_text', text: finalText }],
     };
     emit('response.output_item.done', {
       type: 'response.output_item.done',
       output_index: textOutputIndex,
       item: textItem,
     });
-    outputItems.push(textItem);
+    outputItems[textOutputIndex] = textItem;
   }
 
   closeReasoningBlock();
-  outputItems.unshift(...reasoningItems);
+
+  for (const call of dsml?.calls ?? []) {
+    const tool = createToolState(newItemId('fc'), call.name, undefined);
+    tool.args = JSON.stringify(call.args);
+  }
 
   // Codex executes output_item.done calls before the terminal response event.
   // Never commit a tool batch from an incomplete generation: partial custom
   // arguments otherwise parse as {} and become executable empty commands.
-  for (const tool of incompleteReason ? [] : toolStates) {
-    const normalizedArgs = normalizeCodexSubagentArguments(tool.name, tool.args);
-    emit('response.function_call_arguments.done', {
-      type: 'response.function_call_arguments.done',
-      item_id: tool.itemId,
-      output_index: tool.outputIndex,
-      arguments: normalizedArgs,
-    });
-    const fcItem = buildFinalToolItem(tool.kind, tool.name, tool.callId, tool.itemId, normalizedArgs);
+  for (const tool of commitTools ? toolStates : []) {
+    const id = tool.callId;
+    if (!options?.outputSignatures) encodeToolUseId(id, tool.signature, false);
+    else if (tool.signature) options.outputSignatures.set(id, tool.signature);
+    const fcItem = buildToolItem(tool.kind, tool.name, id, tool.itemId, tool.args);
+    const index = { item_id: tool.itemId, output_index: publishTool(tool) };
+    if (tool.kind.kind === 'custom') {
+      emit('response.custom_tool_call_input.delta', {
+        type: 'response.custom_tool_call_input.delta', ...index, delta: fcItem.input,
+      });
+      emit('response.custom_tool_call_input.done', {
+        type: 'response.custom_tool_call_input.done', ...index, input: fcItem.input,
+      });
+    } else if (tool.kind.kind !== 'tool_search') {
+      emit('response.function_call_arguments.done', {
+        type: 'response.function_call_arguments.done', ...index, arguments: fcItem.arguments,
+      });
+    }
     emit('response.output_item.done', {
       type: 'response.output_item.done',
-      output_index: tool.outputIndex,
+      output_index: index.output_index,
       item: fcItem,
     });
-    outputItems.push(fcItem);
+    outputItems[index.output_index] = fcItem;
   }
 
   if (outputItems.length === 0 && !incompleteReason) {
-    outputItems.push({ id: newItemId('msg'), type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: '(conversation context was too large to summarize)' }] });
+    outputItems.push(emptyMessage(suppressedTool || hosted.size > 0));
   }
 
   onDone?.({
@@ -1558,7 +1656,7 @@ export async function writeResponsesStream(
       created_at: createdAt,
       status: incompleteReason ? 'incomplete' : 'completed',
       ...(incompleteReason ? { incomplete_details: { reason: incompleteReason } } : {}),
-      output: outputItems,
+      output: outputItems.filter(Boolean),
       usage,
     },
   });
@@ -1566,6 +1664,12 @@ export async function writeResponsesStream(
 
 /** Byte liveness catches silent Zen drops; content progress bounds connected stalls. */
 const STREAM_IDLE_TIMEOUT_MS = 120_000;
+const STREAM_PROGRESS_TIMEOUT_MS = 600_000;
+
+function configuredTimeout(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
 
 export interface StreamResponsesOptions {
   idleTimeoutMs?: number;
@@ -1584,13 +1688,10 @@ export async function streamResponsesResponse(
   onProgress?: (progress: ResponsesStreamProgress) => void,
   options?: StreamResponsesOptions,
 ): Promise<void> {
-  const configuredTimeout = (name: string, fallback: number): number => {
-    const value = Number(process.env[name]);
-    return Number.isFinite(value) && value > 0 ? value : fallback;
-  };
   const idleTimeoutMs = options?.idleTimeoutMs ?? configuredTimeout('RELAY_AI_STREAM_IDLE_TIMEOUT_MS', STREAM_IDLE_TIMEOUT_MS);
-  const progressTimeoutMs = options?.progressTimeoutMs ?? configuredTimeout('RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS', 600_000);
+  const progressTimeoutMs = options?.progressTimeoutMs ?? configuredTimeout('RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS', STREAM_PROGRESS_TIMEOUT_MS);
   const abort = new AbortController();
+  const signal = params.abortSignal ? AbortSignal.any([params.abortSignal, abort.signal]) : abort.signal;
   let idleTimer = setTimeout(
     () => abort.abort(new Error(`no data received from provider for ${Math.round(idleTimeoutMs / 1000)}s`)),
     idleTimeoutMs,
@@ -1611,18 +1712,11 @@ export async function streamResponsesResponse(
   return streamActivity.run(resetLiveness, async () => {
     try {
       const { toolContext, ...sdkParams } = params;
-      const result = streamText({ model, ...sdkParams, maxRetries: 0, abortSignal: abort.signal, onError: () => {} } as Parameters<typeof streamText>[0]);
-      // Prevent unhandled promise rejections on stream properties:
-      Promise.resolve(result.text).catch(() => {});
-      Promise.resolve(result.toolCalls).catch(() => {});
-      Promise.resolve(result.toolResults).catch(() => {});
-      Promise.resolve(result.finishReason).catch(() => {});
-      Promise.resolve(result.usage).catch(() => {});
-      Promise.resolve(result.response).catch(() => {});
+      const { stream } = openSdkStream({ model, ...sdkParams, maxRetries: 0, abortSignal: signal } as Parameters<typeof openSdkStream>[0]);
 
       const watchedStream = (async function* () {
         try {
-          for await (const part of result.stream as AsyncIterable<FullStreamPart>) {
+          for await (const part of stream as AsyncIterable<FullStreamPart>) {
             // SDK parts also count as activity for embedded models without a Relay fetch.
             resetLiveness();
             if ((['text-delta', 'reasoning-delta'].includes(part.type) && Boolean(part.text))
@@ -1631,8 +1725,8 @@ export async function streamResponsesResponse(
             yield part;
           }
         } catch (error) {
-          if (!abort.signal.aborted) throw error;
-          yield { type: 'abort', reason: String(abort.signal.reason) };
+          if (!signal.aborted) throw error;
+          yield { type: 'abort', reason: String(signal.reason) };
         } finally {
           clearTimeout(idleTimer);
           clearTimeout(progressTimer);
@@ -1640,8 +1734,11 @@ export async function streamResponsesResponse(
       })();
 
       await writeResponsesStream(watchedStream, modelId, write, onDone, onProgress, {
+        clientSignal: params.abortSignal,
         onForceStop: reason => abort.abort(new Error(reason)),
-        toolContext,
+        toolContext: sdkParams.toolChoice === 'none'
+          ? { ...(toolContext ?? createCodexToolContext()), toolsDisabled: true } : toolContext,
+        disableDsml: !sdkParams.tools || sdkParams.toolChoice === 'none',
         logLabel: options?.logLabel,
         responseId: options?.responseId,
         skipCreated: options?.skipCreated,
@@ -1662,40 +1759,50 @@ export async function generateResponsesResponse(
 ): Promise<Record<string, unknown>> {
   const { toolContext, ...sdkParams } = params;
   const r = await generateTextStreamingIfRequired({ model, ...sdkParams, maxRetries: 0 } as Parameters<typeof generateText>[0]);
+  if (r.finishReason === 'error') throw new Error('Upstream generation failed');
   const incompleteReason = incompleteReasonForFinish(r.finishReason);
   const createdAt = Math.floor(Date.now() / 1000);
   const responseId = newResponseId();
   const output: unknown[] = [];
 
-  if (r.reasoningText?.trim()) {
-    output.push(makeReasoningOutputItem(newItemId('rs'), r.reasoningText));
-  }
-
-  if (r.text !== null && r.text !== undefined) {
-    output.push({
-      id: newItemId('msg'),
-      type: 'message',
-      role: 'assistant',
-      status: incompleteReason ? 'incomplete' : 'completed',
-      content: [{ type: 'output_text', text: r.text }],
-    });
-  }
-
-  for (const tc of incompleteReason ? [] : r.toolCalls) {
-    const encodedId = encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc as FullStreamPart), false);
-    const argsStr = JSON.stringify(tc.input ?? {});
+  const calls: typeof r.toolCalls = [];
+  const seen = new Set<string>();
+  for (const part of generatedParts(r)) {
+    if (part.type === 'reasoning') {
+      if (part.text.trim()) output.push(makeReasoningOutputItem(newItemId('rs'), part.text));
+      continue;
+    }
+    if (part.type === 'text') {
+      output.push({
+        id: newItemId('msg'),
+        type: 'message',
+        role: 'assistant',
+        status: incompleteReason ? 'incomplete' : 'completed',
+        content: [{ type: 'output_text', text: part.text }],
+      });
+      continue;
+    }
+    if (incompleteReason || part.providerExecuted || toolContext?.toolsDisabled || sdkParams.toolChoice === 'none') continue;
+    const tc = part;
+    if (!tc.toolCallId?.trim() || seen.has(tc.toolCallId) || !tc.toolName?.trim() || tc.input == null) {
+      throw new Error('Invalid tool call');
+    }
+    seen.add(tc.toolCallId);
+    calls.push(tc);
     const kind = resolveOutputKind(tc.toolName, toolContext);
-    output.push(buildFinalToolItem(
+    output.push(buildToolItem(
       kind,
       tc.toolName,
-      encodedId,
+      tc.toolCallId,
       toolItemId(kind, tc.toolCallId),
-      argsStr,
+      codexToolArguments(kind, tc.input),
     ));
   }
+  // Codex keeps the raw id. Only remember signatures for an entirely valid batch.
+  for (const tc of calls) encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc as FullStreamPart), false);
 
   if (output.length === 0 && !incompleteReason) {
-    output.push({ id: newItemId('msg'), type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: '(conversation context was too large to summarize)' }] });
+    output.push(emptyMessage(!!r.toolCalls?.length));
   }
 
   const inputTokens = r.usage?.inputTokens ?? 0;
@@ -1769,75 +1876,57 @@ export function appendCompactionInstruction(params: CodexSdkCallParams): CodexSd
 }
 
 /**
- * Run the summary request and return its text. Always asks the SDK for a real
- * stream: ChatGPT-login (chatgpt.com/backend-api/codex) rejects non-streaming
- * requests with `{"detail":"Stream must be set to true"}`, so a generateText call
- * made every compaction on an OAuth route fail with HTTP 400 and the thread could
- * never shrink. Streaming is accepted by every other provider.
- */
-async function collectCompactionSummary(model: LanguageModel, params: CodexSdkCallParams): Promise<string> {
-  const { toolContext: _toolContext, ...sdkParams } = params;
-  void _toolContext;
-  let firstStreamError: { error: unknown } | undefined;
-  const result = streamText({
-    model,
-    ...sdkParams,
-    maxRetries: 0,
-    onError: event => { firstStreamError ??= event; },
-  } as Parameters<typeof streamText>[0]);
-  Promise.resolve(result.toolResults).catch(() => {});
-  let text: string;
-  try {
-    text = (await result.text) ?? '';
-  } catch (error) {
-    // The SDK can replace the upstream failure with NoOutputGeneratedError;
-    // keep the original so the HTTP status and message survive.
-    throw firstStreamError ? firstStreamError.error : error;
-  }
-  // A failed stream can still resolve `text` to ''. Never turn that into a
-  // placeholder summary: it would replace the thread's history with nothing.
-  if (firstStreamError) throw firstStreamError.error;
-  return text;
-}
-
-/**
- * Relay auto-summary call (#94/#95): streaming (ChatGPT-login rejects non-stream),
- * aborted by the caller's signal or after 120 s without data, and an empty
- * result is an error — an empty summary would silently erase history.
+ * Compaction v2 and automatic summaries both replace conversation history.
+ * ChatGPT login requires streaming. Accept only a complete, nonempty result.
  */
 export async function collectSummaryText(model: LanguageModel, params: CodexSdkCallParams, signal?: AbortSignal): Promise<string> {
   const idle = new AbortController();
-  let timer = setTimeout(() => idle.abort(new Error('summary: no data from provider for 120s')), STREAM_IDLE_TIMEOUT_MS);
-  const abortSignal = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal;
-  const { toolContext: _toolContext, ...sdkParams } = params;
-  void _toolContext;
-  let firstStreamError: unknown;
-  try {
-    const result = streamText({
-      model,
-      ...sdkParams,
-      maxRetries: 0,
-      abortSignal,
-      onError: event => { firstStreamError ??= event.error; },
-    } as Parameters<typeof streamText>[0]);
-    Promise.resolve(result.toolResults).catch(() => {});
-    let text = '';
-    for await (const delta of result.textStream) {
-      text += delta;
+  const { toolContext: _context, abortSignal: caller, ...sdkParams } = params;
+  const abortSignal = AbortSignal.any([idle.signal, caller, signal].filter((s): s is AbortSignal => !!s));
+  abortSignal.throwIfAborted();
+  const idleMs = configuredTimeout('RELAY_AI_STREAM_IDLE_TIMEOUT_MS', STREAM_IDLE_TIMEOUT_MS);
+  const progressMs = configuredTimeout('RELAY_AI_STREAM_PROGRESS_TIMEOUT_MS', STREAM_PROGRESS_TIMEOUT_MS);
+  const timer = setTimeout(() => idle.abort(new Error(`summary: no data from provider for ${idleMs / 1000}s`)), idleMs);
+  const progress = setTimeout(() => idle.abort(new Error(`summary: no content progress for ${progressMs / 1000}s`)), progressMs);
+  let active = true;
+  const activity = () => { if (active) timer.refresh(); }; // refresh() revives a cleared timer
+  return streamActivity.run(activity, async () => {
+    let firstError: { error: unknown } | undefined;
+    let finished = false;
+    try {
+      const { stream } = openSdkStream({
+        model, ...sdkParams, maxRetries: 0, abortSignal,
+        onError: event => { firstError ??= event; },
+      } as Parameters<typeof openSdkStream>[0]);
+      let text = '';
+      for await (const part of stream) {
+        abortSignal.throwIfAborted();
+        if (part.type === 'error') throw part.error;
+        if ((part.type === 'text-delta' || part.type === 'reasoning-delta') && part.text) {
+          activity();
+          progress.refresh();
+        }
+        if (part.type === 'text-delta') text += part.text;
+        if (part.type === 'finish') finished = !streamFinishError(part.finishReason, part.rawFinishReason);
+      }
+      abortSignal.throwIfAborted();
+      if (firstError) throw firstError.error;
+      if (!finished) throw new Error('summary: provider returned an incomplete summary');
+      if (!text.trim()) throw new Error('summary: provider returned an empty summary');
+      return text;
+    } catch (error) {
+      throw firstError?.error ?? abortSignal.reason ?? error;
+    } finally {
+      active = false;
       clearTimeout(timer);
-      timer = setTimeout(() => idle.abort(new Error('summary: no data from provider for 120s')), STREAM_IDLE_TIMEOUT_MS);
+      clearTimeout(progress);
+      if (!finished) idle.abort();
     }
-    if (firstStreamError) throw firstStreamError;
-    if (abortSignal.aborted) throw abortSignal.reason;
-    if (!text.trim()) throw new Error('summary: provider returned an empty summary');
-    return text;
-  } finally {
-    clearTimeout(timer);
-  }
+  });
 }
 
 /** The full non-streaming Responses body for a v2 compaction turn: exactly one compaction item. */
-export function buildCompactionResponseBody(summary: string, modelId: string): Record<string, unknown> {
+export function buildCompactionResponseBody(summary: string, modelId: string) {
   return {
     id: newResponseId(),
     object: 'response',
@@ -1849,18 +1938,20 @@ export function buildCompactionResponseBody(summary: string, modelId: string): R
 }
 
 /** Emit the SSE form of a v2 compaction turn (created → output_item added/done → completed). */
-export function writeCompactionSse(summary: string, modelId: string, write: WriteFn): Record<string, unknown> {
+export function writeCompactionSse(
+  summary: string, modelId: string, write: WriteFn,
+  beforeWrite?: (response: Record<string, unknown>) => void,
+): Record<string, unknown> {
   const emit = (type: string, data: unknown) => write(sseChunk(type, data));
-  const responseId = newResponseId();
-  const createdAt = Math.floor(Date.now() / 1000);
-  const item = makeCompactionItem(summary);
+  const completed = buildCompactionResponseBody(summary, modelId);
+  beforeWrite?.(completed);
+  const [item] = completed.output;
   emit('response.created', {
     type: 'response.created',
-    response: { id: responseId, object: 'response', model: modelId, created_at: createdAt, status: 'in_progress', output: [] },
+    response: { ...completed, status: 'in_progress', output: [] },
   });
   emit('response.output_item.added', { type: 'response.output_item.added', output_index: 0, item });
   emit('response.output_item.done', { type: 'response.output_item.done', output_index: 0, item });
-  const completed = { id: responseId, object: 'response', model: modelId, created_at: createdAt, status: 'completed', output: [item] };
   emit('response.completed', { type: 'response.completed', response: completed });
   return completed;
 }
@@ -1871,8 +1962,8 @@ export async function generateCompactionResponse(
   params: CodexSdkCallParams,
   modelId: string,
 ): Promise<Record<string, unknown>> {
-  const text = await collectCompactionSummary(model, params);
-  return buildCompactionResponseBody(text.trim() || '(no summary produced)', modelId);
+  const text = await collectSummaryText(model, params);
+  return buildCompactionResponseBody(text.trim(), modelId);
 }
 
 /** Streaming variant: summarize internally (compaction is non-interactive), then emit the SSE. */
@@ -1882,17 +1973,18 @@ export async function streamCompactionResponse(
   modelId: string,
   write: WriteFn,
 ): Promise<void> {
-  const text = await collectCompactionSummary(model, params);
-  writeCompactionSse(text.trim() || '(no summary produced)', modelId, write);
+  const text = await collectSummaryText(model, params);
+  writeCompactionSse(text.trim(), modelId, write);
 }
 
 export function responsesErrorBody(
   modelId: string,
   message: string,
   statusCode = 401,
+  responseId = newResponseId(),
 ): Record<string, unknown> {
   return {
-    id: newResponseId(),
+    id: responseId,
     object: 'response',
     model: modelId,
     created_at: Math.floor(Date.now() / 1000),
@@ -1909,9 +2001,9 @@ export function overflowError(message: string): { message: string; type: string;
     : undefined;
 }
 
-export function writeResponsesErrorStream(modelId: string, message: string, write: WriteFn, statusCode = 401): void {
+export function writeResponsesErrorStream(modelId: string, message: string, write: WriteFn, statusCode = 401, responseId?: string): void {
   write(sseChunk('response.failed', {
     type: 'response.failed',
-    response: responsesErrorBody(modelId, message, statusCode),
+    response: responsesErrorBody(modelId, message, statusCode, responseId),
   }));
 }

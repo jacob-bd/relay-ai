@@ -1,6 +1,7 @@
 // tests/core-model.test.ts
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { getLegacyAppHome } from '../src/paths.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -109,6 +110,19 @@ describe('createRelayModel', () => {
     expect((caught as { code: string }).code).toBe(code);
     return caught;
   }
+
+  it('constructs a legacy Vertex route without migrating files', async ({ onTestFinished }) => {
+    vi.stubEnv('HOME', home);
+    onTestFinished(() => vi.unstubAllEnvs());
+    writeRegistry([provider({ id: 'vertex-anthropic', templateId: 'vertex-anthropic', authType: 'none', authRef: 'none' })]);
+    mkdirSync(getLegacyAppHome());
+    writeFileSync(join(getLegacyAppHome(), 'config.json'), '{}');
+    writeFileSync(join(getLegacyAppHome(), 'vertex-models.json'), JSON.stringify([{ id: 'custom', display_name: 'Custom' }]));
+    const before = readdirSync(home, { recursive: true }).sort();
+    await createRelayModel('vertex-anthropic::custom');
+    expect(createLanguageModelMock).toHaveBeenCalledWith(expect.objectContaining({ modelId: 'custom' }));
+    expect(readdirSync(home, { recursive: true }).sort()).toEqual(before);
+  });
 
   it('constructs a model for an API-key provider', async () => {
     writeRegistry([provider({})]);

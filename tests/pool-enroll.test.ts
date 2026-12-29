@@ -13,6 +13,24 @@ const deps = (probePasses = true): EnrollDeps => ({
   probe: vi.fn(async () => probePasses ? { text: 'passed', tools: 'passed' } : { text: 'passed', tools: 'failed', failure: 'provider' }),
 });
 describe('pool enrollment receipts', () => {
+  it.each(['before', 'credential', 'model', 'probe'])('stops before further work after cancellation at %s', async stage => {
+    const control = new AbortController();
+    const calls: string[] = [];
+    function checkpoint(name: string) {
+      calls.push(name);
+      if (stage === name) control.abort();
+    }
+    checkpoint('before');
+    const reasoning = { ...provider, models: [{ ...provider.models[0]!, reasoning: true }] };
+    await expect(verifyPoolMember(member, [reasoning], control.signal, {
+      resolveKey: async () => { checkpoint('credential'); return 'fake'; },
+      createModel: async () => { checkpoint('model'); return {} as never; },
+      probe: async () => { checkpoint('probe'); return { text: 'passed', tools: 'passed' }; },
+      probeEffort: async () => { checkpoint('effort'); return true; },
+    })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls.at(-1)).toBe(stage);
+  });
+
   it('mints a never-expiring receipt only after real text and tool probes pass', async () => {
     const result = await verifyPoolMember(member, [provider], new AbortController().signal, deps(), 1000);
     expect(result.status).toBe('verified');

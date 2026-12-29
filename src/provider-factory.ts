@@ -1,4 +1,5 @@
 import { activityFetch } from './stream-activity.js';
+import { withoutThinkingBinding } from './thinking-binding.js';
 // Maps an OpenCode provider's `npm` package (the field providers.ts already
 // reads) to a Vercel AI SDK LanguageModel instance. The SDK owns wire format,
 // endpoint selection, and provider quirks.
@@ -456,8 +457,12 @@ async function createLanguageModelSingle(spec: ProviderModelSpec): Promise<Langu
     if (spec.authType === 'oauth' && spec.refreshToken) {
       anthropicOptions.fetch = createOAuthRetryFetch(apiKey, spec.refreshToken, spec.onTokenRefreshed);
     }
+    const officialApi = !root || root === 'https://api.anthropic.com';
+    if (spec.authType === 'oauth' || !officialApi) {
+      anthropicOptions.fetch = withoutThinkingBinding(anthropicOptions.fetch);
+    }
     anthropicOptions.fetch = activityFetch(anthropicOptions.fetch);
-    if (!root || root === 'https://api.anthropic.com') {
+    if (officialApi) {
       return createAnthropic(anthropicOptions)(modelId);
     }
     const sdkBase = baseURL!.endsWith('/v1') ? baseURL : `${root}/v1`;
@@ -480,7 +485,7 @@ async function createLanguageModelSingle(spec: ProviderModelSpec): Promise<Langu
       ...(isClinePassOAuth(spec.providerId, spec.authType) && spec.refreshToken
         ? {
             fetch: createClinePassOAuthFetch(
-              runtimeApiKey,
+              wireApiKey(apiKey),
               spec.refreshToken,
               spec.onTokenRefreshed,
             ),
@@ -489,7 +494,9 @@ async function createLanguageModelSingle(spec: ProviderModelSpec): Promise<Langu
     };
     model = createOpenAICompatible({
       ...options,
-      fetch: activityFetch('fetch' in options ? options.fetch : undefined),
+      ...(isDeepSeekReasoningModel(modelId) || /^https:\/\/api\.deepseek\.com(?:\/|$)/.test(baseURL ?? '')
+        ? { transformRequestBody: withDeepSeekReasoningField } : {}),
+      fetch: activityFetch('fetch' in options ? options.fetch : undefined, { chatCompletions: true }),
     })(modelId);
   } else if (npm === '@openrouter/ai-sdk-provider') {
     const { createOpenRouter } = await import('@openrouter/ai-sdk-provider');
@@ -552,48 +559,12 @@ function streamPartBytes(part: unknown): number {
   try { return JSON.stringify(part)?.length ?? 0; } catch { return 0; }
 }
 
-function observeAlternateStream(
-  result: { stream: ReadableStream<unknown>; [key: string]: unknown },
-  protocol: GatewayProtocol,
-  cacheKey: string,
-): { stream: ReadableStream<unknown>; [key: string]: unknown } {
-  const reader = result.stream.getReader();
-  const stream = new ReadableStream<unknown>({
-    start: controller => {
-      void (async () => {
-        let semantic = false;
-        let finish = false;
-        try {
-          while (true) {
-            const next = await reader.read();
-            if (next.done) break;
-            semantic ||= isSemanticStreamPart(next.value);
-            finish ||= Boolean(next.value && typeof next.value === 'object' && (next.value as { type?: unknown }).type === 'finish');
-            controller.enqueue(next.value);
-          }
-          if (semantic && finish) rememberProtocol(cacheKey, protocol);
-          else rememberProtocolFailure(cacheKey);
-          controller.close();
-        } catch (error) {
-          rememberProtocolFailure(cacheKey);
-          controller.error(error);
-        } finally {
-          reader.releaseLock();
-        }
-      })();
-    },
-    cancel: reason => reader.cancel(reason),
-  });
-  return { ...result, stream };
-}
-
 /**
  * Wrap a dual-protocol route with one bounded alternate attempt. The stream
  * is held until the first semantic event so a failed endpoint can never leak
  * a partial Anthropic response before the alternate protocol takes over.
  */
 function createProtocolFallbackMiddleware(
-  primary: LanguageModel,
   alternate: LanguageModel,
   primaryProtocol: GatewayProtocol,
   alternateProtocol: GatewayProtocol,
@@ -612,7 +583,7 @@ function createProtocolFallbackMiddleware(
   // Read on every call, not once at creation: the server reuses one wrapped
   // model for its whole lifetime, so the learned order and the failure pause
   // must be checked per request.
-  const attemptOrder = (runPrimary: () => PromiseLike<unknown>, runAlternate: () => PromiseLike<unknown>) => (
+  const attemptOrder = <Primary, Alternate>(runPrimary: Primary, runAlternate: Alternate) => (
     rememberedProtocol(cacheKey) === alternateProtocol
       ? { first: runAlternate, second: runPrimary, firstProtocol: alternateProtocol, secondProtocol: primaryProtocol }
       : { first: runPrimary, second: runAlternate, firstProtocol: primaryProtocol, secondProtocol: alternateProtocol }
@@ -627,6 +598,7 @@ function createProtocolFallbackMiddleware(
   return {
     specificationVersion: 'v4',
     wrapGenerate: async ({ doGenerate, params }): Promise<any> => {
+      params.abortSignal?.throwIfAborted();
       if (protocolCooldownActive(cacheKey)) return doGenerate();
       const { first, second, firstProtocol, secondProtocol } = attemptOrder(
         doGenerate,
@@ -634,9 +606,11 @@ function createProtocolFallbackMiddleware(
       );
       try {
         const result = await first();
+        params.abortSignal?.throwIfAborted();
         rememberProtocol(cacheKey, firstProtocol);
         return result;
       } catch (error) {
+        params.abortSignal?.throwIfAborted();
         const failure = classifyProtocolFailure(error);
         if (!failure.retryable) throw error;
         note(`${firstProtocol} failed (${failure.reason}${failure.status ? `, HTTP ${failure.status}` : ''}); retrying ${secondProtocol}`);
@@ -644,145 +618,149 @@ function createProtocolFallbackMiddleware(
         try {
           result = await second();
         } catch (alternateError) {
+          params.abortSignal?.throwIfAborted();
           const alternateFailure = classifyProtocolFailure(alternateError);
           note(`${secondProtocol} failed after fallback (${alternateFailure.reason}${alternateFailure.status ? `, HTTP ${alternateFailure.status}` : ''})`);
           rememberProtocolFailure(cacheKey);
           throw surfacedError(error, alternateError);
         }
+        params.abortSignal?.throwIfAborted();
         rememberProtocol(cacheKey, secondProtocol);
         return result;
       }
     },
-    wrapStream: async ({ doStream, params }): Promise<any> => {
+    wrapStream: async ({ doStream, params, model }): Promise<any> => {
+      const signal = params.abortSignal;
+      signal?.throwIfAborted();
       if (protocolCooldownActive(cacheKey)) return doStream();
+      type StreamResult = Awaited<ReturnType<typeof alternateModel.doStream>>;
       const { first, second, firstProtocol, secondProtocol } = attemptOrder(
-        doStream,
-        () => alternateModel.doStream(params),
+        (options: typeof params) => model.doStream(options),
+        (options: typeof params) => alternateModel.doStream(options),
       );
-      let primaryResult: { stream: ReadableStream<unknown>; [key: string]: unknown };
-      try {
-        primaryResult = await first() as typeof primaryResult;
-      } catch (error) {
-        const failure = classifyProtocolFailure(error);
-        if (!failure.retryable) throw error;
-        note(`${firstProtocol} stream failed (${failure.reason}${failure.status ? `, HTTP ${failure.status}` : ''}); retrying ${secondProtocol}`);
-        let alternateResult: { stream: ReadableStream<unknown>; [key: string]: unknown };
-        try {
-          alternateResult = await second() as typeof alternateResult;
-        } catch (alternateError) {
-          const alternateFailure = classifyProtocolFailure(alternateError);
-          note(`${secondProtocol} stream failed after fallback (${alternateFailure.reason}${alternateFailure.status ? `, HTTP ${alternateFailure.status}` : ''})`);
-          rememberProtocolFailure(cacheKey);
-          throw surfacedError(error, alternateError);
-        }
-        return observeAlternateStream(alternateResult, secondProtocol, cacheKey) as never;
-      }
-
-      const primaryReader = primaryResult.stream.getReader();
       let switched = false;
+      let cancelled = false;
+      let retry: AbortController | undefined;
+      const fallback = async (cause: unknown, empty = false): Promise<StreamResult> => {
+        signal?.throwIfAborted();
+        const failure = classifyProtocolFailure(cause);
+        if (cancelled || switched || (!empty && !failure.retryable)) throw cause;
+        switched = true;
+        note(`${firstProtocol} stream failed (${failure.reason}${failure.status ? `, HTTP ${failure.status}` : ''}); retrying ${secondProtocol}`);
+        try {
+          // Reader cancellation can arrive while there is no new reader yet.
+          retry = new AbortController();
+          const abortSignal = signal ? AbortSignal.any([signal, retry.signal]) : retry.signal;
+          return await second({ ...params, abortSignal });
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (!cancelled) {
+            const detail = classifyProtocolFailure(error);
+            note(`${secondProtocol} stream failed after fallback (${detail.reason}${detail.status ? `, HTTP ${detail.status}` : ''})`);
+            rememberProtocolFailure(cacheKey);
+          }
+          throw surfacedError(cause, error);
+        }
+      };
+
+      let result: StreamResult;
+      try {
+        result = await first(params);
+      } catch (error) {
+        result = await fallback(error);
+      }
+      // Follow the live reader across a retry. Pull only on demand so a slow
+      // downstream cannot accumulate an unbounded queue of response parts.
+      let reader = result.stream.getReader();
+      let prelude: unknown[] = [];
+      let bytes = 0;
+      let committed = false;
+      let semantic = false;
+      let terminal = false;
+      let onAbort: () => void;
+      const stop = (reason: unknown) => {
+        cancelled = true;
+        signal?.removeEventListener('abort', onAbort);
+        retry?.abort(reason);
+        void reader.cancel(reason).catch(() => {});
+        reader.releaseLock();
+      };
+      const switchReader = async (error: unknown, empty = false) => {
+        void reader.cancel().catch(() => {});
+        const next = await fallback(error, empty);
+        if (cancelled) {
+          void next.stream.cancel().catch(() => {});
+          return;
+        }
+        reader.releaseLock();
+        reader = next.stream.getReader();
+        prelude = [];
+        terminal = false;
+      };
       const stream = new ReadableStream<unknown>({
-        start: controller => {
-          void (async () => {
-            const buffered: unknown[] = [];
-            let bufferedBytes = 0;
-            let committed = false;
-            let terminal = false;
-
-            const pipeAlternate = async (cause: unknown, force = false): Promise<void> => {
-              if (switched) {
-                controller.error(cause);
-                return;
-              }
-              const failure = classifyProtocolFailure(cause);
-              if (!force && !failure.retryable) {
-                controller.error(cause);
-                return;
-              }
-              switched = true;
-              note(`${firstProtocol} stream failed (${failure.reason}${failure.status ? `, HTTP ${failure.status}` : ''}); retrying ${secondProtocol}`);
-              try {
-                await primaryReader.cancel();
-              } catch {
-                // best effort — the provider may already have closed the body
-              }
-              let alternateResult: { stream: ReadableStream<unknown>; [key: string]: unknown };
-              try {
-                alternateResult = await second() as typeof alternateResult;
-              } catch (alternateError) {
-                const alternateFailure = classifyProtocolFailure(alternateError);
-                note(`${secondProtocol} stream failed after fallback (${alternateFailure.reason}${alternateFailure.status ? `, HTTP ${alternateFailure.status}` : ''})`);
-                rememberProtocolFailure(cacheKey);
-                throw surfacedError(cause, alternateError);
-              }
-              const reader = alternateResult.stream.getReader();
-              let alternateSemantic = false;
-              let alternateFinish = false;
-              try {
-                while (true) {
-                  const next = await reader.read();
-                  if (next.done) break;
-                  if (isSemanticStreamPart(next.value)) alternateSemantic = true;
-                  if (next.value && typeof next.value === 'object' && (next.value as { type?: unknown }).type === 'finish') {
-                    alternateFinish = true;
-                  }
-                  controller.enqueue(next.value);
-                }
-                if (alternateSemantic && alternateFinish) rememberProtocol(cacheKey, secondProtocol);
-                else rememberProtocolFailure(cacheKey);
-                controller.close();
-              } finally {
-                reader.releaseLock();
-              }
-            };
-
-            try {
-              while (true) {
-                const next = await primaryReader.read();
-                if (next.done) {
-                  if (!committed && terminal) {
-                    await pipeAlternate(new Error('provider returned an empty response'), true);
-                  } else if (committed && terminal) {
-                    rememberProtocol(cacheKey, firstProtocol);
-                    controller.close();
-                  } else {
-                    controller.close();
-                  }
-                  return;
-                }
-                const part = next.value;
-                if (!committed && part && typeof part === 'object' && (part as { type?: unknown }).type === 'error') {
-                  await pipeAlternate((part as { error?: unknown }).error ?? part);
-                  return;
-                }
-                if (!committed) {
-                  buffered.push(part);
-                  bufferedBytes += streamPartBytes(part);
-                  if (isSemanticStreamPart(part)
-                    || buffered.length >= MAX_PROTOCOL_PRELUDE_EVENTS
-                    || bufferedBytes >= MAX_PROTOCOL_PRELUDE_BYTES) {
-                    committed = true;
-                    for (const pending of buffered) controller.enqueue(pending);
-                    buffered.length = 0;
-                    bufferedBytes = 0;
-                  } else if (part && typeof part === 'object' && (part as { type?: unknown }).type === 'finish') {
-                    terminal = true;
-                  }
-                } else {
-                  controller.enqueue(part);
-                }
-              }
-            } catch (error) {
-              if (!committed) await pipeAlternate(error);
-              else controller.error(error);
-            } finally {
-              primaryReader.releaseLock();
-            }
-          })().catch(error => controller.error(error));
+        start(controller) {
+          onAbort = () => { stop(signal?.reason); controller.error(signal?.reason); };
+          if (signal?.aborted) onAbort();
+          else signal?.addEventListener('abort', onAbort, { once: true });
         },
-        cancel: reason => primaryReader.cancel(reason),
-      });
+        async pull(controller) {
+          try {
+            while (!cancelled) {
+              let next: ReadableStreamReadResult<unknown>;
+              try {
+                next = await reader.read();
+              } catch (error) {
+                if (switched && !cancelled) rememberProtocolFailure(cacheKey);
+                if (committed || switched) throw error;
+                await switchReader(error);
+                continue;
+              }
+              if (cancelled) return;
+              if (next.done) {
+                if (!switched && !committed && terminal) {
+                  await switchReader(new Error('provider returned an empty response'), true);
+                  continue;
+                }
+                if (switched) {
+                  if (semantic && terminal) rememberProtocol(cacheKey, secondProtocol);
+                  else rememberProtocolFailure(cacheKey);
+                }
+                signal?.removeEventListener('abort', onAbort);
+                reader.releaseLock();
+                controller.close();
+                return;
+              }
 
-      return { ...primaryResult, stream } as never;
+              const part = next.value as { type?: string; error?: unknown } | undefined;
+              if (!switched && !committed && part?.type === 'error') {
+                await switchReader(part.error ?? part);
+                continue;
+              }
+              semantic ||= isSemanticStreamPart(part);
+              terminal ||= part?.type === 'finish';
+              if (switched || committed) {
+                controller.enqueue(part);
+                return;
+              }
+              prelude.push(part);
+              bytes += streamPartBytes(part);
+              if (semantic || prelude.length >= MAX_PROTOCOL_PRELUDE_EVENTS || bytes >= MAX_PROTOCOL_PRELUDE_BYTES) {
+                committed = true;
+                for (const pending of prelude) controller.enqueue(pending);
+                prelude = [];
+                return;
+              }
+            }
+          } catch (error) {
+            if (!cancelled) {
+              stop(error);
+              controller.error(error);
+            }
+          }
+        },
+        cancel: stop,
+      });
+      return { ...result, stream } as never;
     },
   };
 }
@@ -965,7 +943,6 @@ export async function createLanguageModel(spec: ProviderModelSpec): Promise<Lang
   return wrapLanguageModel({
     model: primary as Parameters<typeof wrapLanguageModel>[0]['model'],
     middleware: createProtocolFallbackMiddleware(
-      primary,
       alternate,
       primaryProtocol,
       alternative.modelFormat,
@@ -1414,6 +1391,17 @@ function isDeepSeekReasoningModel(modelId: string): boolean {
   return DEEPSEEK_V4_REASONING_ID.test(lower)
     || lower === 'deepseek-reasoner'
     || lower === 'deepseek-chat';
+}
+
+/** DeepSeek refuses a tool-calling reply without `reasoning_content`, even when the model did not reason. */
+function withDeepSeekReasoningField(body: Record<string, any>): Record<string, any> {
+  if (!Array.isArray(body.messages)) return body;
+  return {
+    ...body,
+    messages: body.messages.map((message: Record<string, any>) => (
+      message.role === 'assistant' && message.tool_calls?.length && message.reasoning_content == null
+        ? { ...message, reasoning_content: '' } : message)),
+  };
 }
 
 /** Optional `vendor/` prefix, same tolerance as `GLM_53_REASONING_ID`. */

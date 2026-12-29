@@ -1,9 +1,9 @@
-import { tool, jsonSchema, streamText } from 'ai';
+import { tool, jsonSchema } from 'ai';
 import type { LanguageModel, ModelMessage } from 'ai';
-import { parseToolArguments } from './proxy-shared.js';
+import { isToolInput, isTruncated, parseToolArguments, isProviderTool, streamFinishError, withoutToolCalls, type FullStreamPart } from './proxy-shared.js';
 import type { SdkCallParams } from './sdk-adapter.js';
 import { formatUpstreamError } from './codex/upstream-error.js';
-import { generateTextStreamingIfRequired } from './stream-only-model.js';
+import { generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 
 // ── OpenAI request shapes ───────────────────────────────────────────────────
 
@@ -39,7 +39,7 @@ export function translateOpenAiRequest(
   body: OpenAiRequest,
   requestHeaders?: Record<string, string>,
 ): SdkCallParams {
-  // Pre-scan to map tool_call_id → function name so tool result messages can reference it.
+  // Keep the pre-scan as a fallback for results recorded before their call.
   const toolNameById = new Map<string, string>();
   for (const msg of body.messages) {
     if (msg.role === 'assistant' && msg.tool_calls) {
@@ -75,6 +75,8 @@ export function translateOpenAiRequest(
           parts.push({ type: 'text', text: assistantText });
         }
         for (const tc of msg.tool_calls ?? []) {
+          // A later turn may reuse the same ID for a different tool.
+          toolNameById.set(tc.id, tc.function.name);
           parts.push({
             type: 'tool-call',
             toolCallId: tc.id,
@@ -108,7 +110,7 @@ export function translateOpenAiRequest(
   }
 
   let sdkToolChoice: SdkCallParams['toolChoice'];
-  if (body.tool_choice === 'auto' || body.tool_choice === 'required') {
+  if (body.tool_choice === 'auto' || body.tool_choice === 'required' || body.tool_choice === 'none') {
     sdkToolChoice = body.tool_choice;
   } else if (typeof body.tool_choice === 'object' && body.tool_choice?.type === 'function') {
     sdkToolChoice = { type: 'tool', toolName: body.tool_choice.function.name };
@@ -181,6 +183,56 @@ function toOpenAiFinishReason(reason: string | undefined | null): string {
   }
 }
 
+type ChatTool = Pick<FullStreamPart, 'toolCallId' | 'toolName' | 'providerExecuted' | 'invalid' | 'input'> & { args?: unknown };
+
+function formatChatTool(call: ChatTool, seen: Set<string>) {
+  const { toolCallId: id, toolName: name } = call;
+  // Older SDKs use .args. Never replace broken JSON with an empty command.
+  const input = call.input === undefined ? call.args : call.input;
+  if (!id?.trim() || seen.has(id) || !name?.trim() || input == null) {
+    throw new Error('Invalid or incomplete tool call');
+  }
+  seen.add(id);
+  return { id, type: 'function', function: { name, arguments: typeof input === 'string' ? input : JSON.stringify(input) } };
+}
+
+// A consolidated part can correct earlier partial arguments or identify a
+// provider-executed tool. Some older SDKs only supply argument fragments.
+class ChatToolBatch {
+  private readonly pending = new Map<string, { name?: string; json: string; call?: ChatTool; invalid?: boolean }>();
+  readonly hosted = new Set<string>();
+
+  add(part: FullStreamPart & { argsTextDelta?: string }) {
+    const id = (part.type === 'tool-call' ? part.toolCallId ?? part.id : part.id ?? part.toolCallId) ?? '';
+    if (isProviderTool(this.hosted, id, part)) {
+      this.pending.delete(id);
+      return;
+    }
+    const entry = this.pending.get(id) ?? { json: '' };
+    if (entry.name && part.toolName && entry.name !== part.toolName) entry.invalid = true;
+    entry.name ??= part.toolName;
+    if (part.type === 'tool-call') {
+      if (entry.call) entry.invalid = true;
+      entry.call = part;
+    } else if (part.type.endsWith('-delta')) {
+      entry.json += part.delta ?? part.text ?? part.argsTextDelta ?? '';
+    }
+    this.pending.set(id, entry);
+  }
+
+  finish(truncated: boolean) {
+    const seen = new Set<string>();
+    // A reply that hit its limit may end in a cut-off call. Keep only the whole ones.
+    const entries = [...this.pending].filter(([, entry]) => !truncated || (!entry.invalid && isToolInput(entry.call?.input)));
+    return entries.map(([id, entry]) => {
+      if (entry.invalid) throw new Error('Conflicting tool calls');
+      return formatChatTool(entry.call ?? {
+        toolCallId: id, toolName: entry.name, input: JSON.parse(entry.json),
+      }, seen);
+    });
+  }
+}
+
 export async function generateOpenAiResponse(
   model: LanguageModel,
   params: SdkCallParams,
@@ -200,13 +252,15 @@ export async function generateOpenAiResponse(
     : Array.isArray(reasoning) ? reasoning.length > 0 : Boolean(reasoning);
   if (hasReasoning) message.reasoning_content = reasoning;
 
-  if (result.toolCalls?.length) {
-    // Vercel AI SDK v5 puts tool-call arguments on `.input`; `.args` was the v4 field name.
-    message.tool_calls = result.toolCalls.map((tc: any) => ({
-      id: tc.toolCallId,
-      type: 'function',
-      function: { name: tc.toolName, arguments: JSON.stringify(tc.input ?? tc.args ?? {}) },
-    }));
+  let reason = toOpenAiFinishReason(result.finishReason);
+  if (params.toolChoice === 'none') {
+    if (reason === 'tool_calls') reason = 'stop';
+  } else if (result.toolCalls?.length && result.finishReason !== 'error') {
+    const seen = new Set<string>();
+    const calls: ChatTool[] = result.toolCalls.filter((tc: ChatTool) =>
+      !tc.providerExecuted && (!isTruncated(result.finishReason) || isToolInput(tc.input ?? tc.args)));
+    if (calls.length) message.tool_calls = calls.map(tc => formatChatTool(tc, seen));
+    else if (reason === 'tool_calls') reason = 'stop';
   }
 
   return {
@@ -214,9 +268,18 @@ export async function generateOpenAiResponse(
     object: 'chat.completion',
     created: Math.floor(Date.now() / 1000),
     model: responseModelId,
-    choices: [{ index: 0, message, finish_reason: toOpenAiFinishReason(result.finishReason) }],
+    choices: [{ index: 0, message, finish_reason: reason }],
     usage: toOpenAiUsage(result.usage),
   };
+}
+
+/** Chat Completions has no midstream error event, so show the message as text and finish. */
+export function chatStreamError(message: string, write: (chunk: string) => void, base: object = { id: `chatcmpl-${Date.now()}`, object: 'chat.completion.chunk' }): void {
+  const frame = (delta: object, finish_reason: string | null) =>
+    write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
+  frame({ role: 'assistant', content: `\n\n[relay-ai upstream error: ${message}]` }, null);
+  frame({}, 'stop');
+  write('data: [DONE]\n\n');
 }
 
 export async function streamOpenAiResponse(
@@ -225,9 +288,8 @@ export async function streamOpenAiResponse(
   responseModelId: string,
   onChunk: (chunk: string) => void,
   log?: (msg: () => string) => void,
-  abortSignal?: AbortSignal,
 ): Promise<void> {
-  const { stream } = streamText({ model, ...(params as any), ...(abortSignal ? { abortSignal } : {}) });
+  const { stream } = openSdkStream({ model, ...(params as any) });
   const baseData = {
     id: `chatcmpl-${Date.now()}`,
     object: 'chat.completion.chunk',
@@ -238,16 +300,27 @@ export async function streamOpenAiResponse(
   const send = (delta: Record<string, any>, finish_reason: string | null = null) =>
     onChunk(`data: ${JSON.stringify({ ...baseData, choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
 
-  // toolCallId → index for tool_calls emitted via the streamed input-start/delta path, so a
-  // trailing consolidated 'tool-call' part for the same id isn't re-emitted (some providers send
-  // both), and so parallel tool calls each get a distinct OpenAI-wire `index`.
-  const streamedToolIndex = new Map<string, number>();
-  let nextToolIndex = 0;
+  const batch = new ChatToolBatch();
   const seenPartTypes = new Set<string>();
-  let toolCallChunksEmitted = 0;
   let finishUsage: SdkUsage | undefined;
+  let finished = false;
 
-  for await (const part of stream) {
+  // Chat Completions has no midstream error event. Preserve the visible
+  // error message for Cursor instead of silently closing an empty response.
+  const fail = (error: unknown) => {
+    const errMsg = typeof error === 'string' ? error : formatUpstreamError(error);
+    log?.(() => `openai stream error parts=[${[...seenPartTypes].join(',')}]: ${errMsg}`);
+    log?.(() => {
+      try {
+        return `openai stream error raw: ${JSON.stringify(error, Object.getOwnPropertyNames(error ?? {})).slice(0, 3000)}`;
+      } catch {
+        return `openai stream error raw: (unserializable) ${String(error)}`;
+      }
+    });
+    chatStreamError(errMsg, onChunk, baseData);
+  };
+
+  for await (const part of params.toolChoice === 'none' ? withoutToolCalls(stream) : stream) {
     const p = part as any;
     seenPartTypes.add(p.type);
     switch (p.type) {
@@ -260,67 +333,37 @@ export async function streamOpenAiResponse(
         send({ role: 'assistant', reasoning_content: p.text ?? p.delta ?? '' });
         break;
       case 'tool-input-start':
-      case 'tool-call-streaming-start': {
-        const id = p.id ?? p.toolCallId ?? '';
-        const index = nextToolIndex++;
-        streamedToolIndex.set(id, index);
-        send({ role: 'assistant', tool_calls: [{ index, id, type: 'function', function: { name: p.toolName, arguments: '' } }] });
-        toolCallChunksEmitted++;
-        break;
-      }
+      case 'tool-call-streaming-start':
       case 'tool-input-delta':
-      case 'tool-call-delta': {
-        const id = p.id ?? p.toolCallId ?? '';
-        const index = streamedToolIndex.get(id) ?? 0;
-        send({ tool_calls: [{ index, function: { arguments: p.delta ?? p.text ?? p.argsTextDelta ?? '' } }] });
+      case 'tool-call-delta':
+      case 'tool-call':
+        batch.add(p);
         break;
-      }
-      case 'tool-call': {
-        // Some providers (e.g. @ai-sdk/alibaba serving qwen) deliver the tool call as a single
-        // consolidated part instead of streamed input-start/delta — the same shape generateText's
-        // non-streaming result.toolCalls[] uses. Without this case, that tool call was silently
-        // dropped: zero tool_calls chunks emitted, reasoning-only output, and Cursor reported
-        // "Empty provider response" on every tool-calling turn.
-        const id = p.toolCallId ?? '';
-        if (streamedToolIndex.has(id)) break; // already emitted via input-start/delta
-        const index = nextToolIndex++;
-        send({
-          role: 'assistant',
-          tool_calls: [{ index, id, type: 'function', function: { name: p.toolName, arguments: JSON.stringify(p.input ?? {}) } }],
-        });
-        toolCallChunksEmitted++;
-        break;
-      }
-      case 'finish':
+      case 'error': return fail(p.error);
+      case 'abort': return fail(p.reason || 'Upstream stream aborted');
+      case 'finish': {
+        const failure = streamFinishError(p.finishReason, p.rawFinishReason);
+        if (failure) return fail(failure);
+        let calls;
+        try {
+          calls = batch.finish(isTruncated(p.finishReason));
+        } catch {
+          return fail('Invalid or incomplete tool call');
+        }
+        for (const [index, call] of calls.entries()) {
+          send({ role: 'assistant', tool_calls: [{ index, ...call }] });
+        }
         finishUsage = p.totalUsage;
-        log?.(() => `openai stream parts=[${[...seenPartTypes].join(',')}] toolCallChunks=${toolCallChunksEmitted} finishReason=${p.finishReason}`);
-        send({}, toOpenAiFinishReason(p.finishReason));
+        log?.(() => `openai stream parts=[${[...seenPartTypes].join(',')}] toolCallChunks=${calls.length} finishReason=${p.finishReason}`);
+        const hostedOnly = p.finishReason === 'tool-calls' && batch.hosted.size && !calls.length;
+        send({}, hostedOnly ? 'stop' : toOpenAiFinishReason(p.finishReason));
+        finished = true;
         break;
-
-      case 'error': {
-        // Unlike sdk-adapter.ts's writeAnthropicStream (which has an SSE 'error' event to use),
-        // OpenAI's chat.completion.chunk format has no mid-stream error shape — and headers are
-        // already sent by the time a stream can fail. Surface the failure as visible content
-        // (same fallback philosophy as reasoning_content above) so the client sees something
-        // instead of a bare, unexplained [DONE] — the exact "Empty provider response" pattern
-        // this reproduced as when the upstream SDK stream ended with an 'error' part instead of
-        // 'finish' and this case didn't exist to catch it.
-        const errMsg = typeof p.error === 'string' ? p.error : formatUpstreamError(p.error);
-        log?.(() => `openai stream error parts=[${[...seenPartTypes].join(',')}]: ${errMsg}`);
-        log?.(() => {
-          try {
-            return `openai stream error raw: ${JSON.stringify(p.error, Object.getOwnPropertyNames(p.error ?? {})).slice(0, 3000)}`;
-          } catch {
-            return `openai stream error raw: (unserializable) ${String(p.error)}`;
-          }
-        });
-        send({ role: 'assistant', content: `\n\n[relay-ai upstream error: ${errMsg}]` });
-        send({}, 'stop');
-        onChunk('data: [DONE]\n\n');
-        return;
       }
     }
+    if (finished) break;
   }
+  if (!finished) return fail('Upstream stream ended without a finish event');
 
   if (finishUsage) {
     onChunk(`data: ${JSON.stringify({ ...baseData, choices: [], usage: toOpenAiUsage(finishUsage) })}\n\n`);

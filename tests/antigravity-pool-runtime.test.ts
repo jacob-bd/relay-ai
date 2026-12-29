@@ -1,9 +1,10 @@
+import { passedToolChoice } from './helpers/passed-tool-choice.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { streamText } from 'ai';
-import { createLanguageModel } from '../src/provider-factory.js';
+import { createLanguageModel, maxToolsForNpm } from '../src/provider-factory.js';
 import { startCloudCodeGateway, type CloudCodeGatewayHandle } from '../src/antigravity/cloud-code-gateway.js';
 import type { AntigravityRoute } from '../src/antigravity/types.js';
 import { PoolHealthStore, poolAccountScope, poolEndpointScope } from '../src/pool/health.js';
@@ -107,6 +108,55 @@ const STREAM = '/v1internal:streamGenerateContent?alt=sse';
 const UNARY = '/v1internal:generateContent';
 
 describe('Antigravity free pool through the shared coordinator', () => {
+  it('only recovers plain JSON for tools allowed on the current member', async () => {
+    const handle = await gateway([member('prov-a', 'm-a')]);
+    scripts.set('m-a', answers('{"name":"write","arguments":{}}'));
+    const res = await post(handle, STREAM, ask({
+      tools: [{ functionDeclarations: [{ name: 'write' }, { name: 'read' }] }],
+      toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['read'] } },
+    }));
+    const body = await res.text();
+    expect(res.status).toBe(200);
+    expect(body).toContain('write');
+    expect(body).not.toContain('"functionCall"');
+    expect(Object.keys(vi.mocked(streamText).mock.calls.at(-1)![0].tools!)).toEqual(['read']);
+  });
+  it('does not return a disabled structured tool in a collected reply', async () => {
+    const handle = await gateway([member('prov-a', 'm-a')]);
+    scripts.set('m-a', async function* () {
+      yield { type: 'tool-call', toolName: 'write', toolCallId: 'a', input: {} };
+      yield finish('tool-calls');
+    });
+    const res = await post(handle, UNARY, ask({
+      tools: [{ functionDeclarations: [{ name: 'write' }] }], toolConfig: { functionCallingConfig: { mode: 'NONE' } },
+    }));
+    expect(await res.text()).not.toContain('"functionCall"');
+    expect(res.status).toBe(200);
+  });
+  it('allows a text-only member to answer when tools are explicitly disabled', async () => {
+    const handle = await gateway([member('prov-a', 'm-a', { tools: false })]);
+    scripts.set('m-a', answers('{"name":"write","arguments":{}}'));
+    const res = await post(handle, STREAM, ask({
+      tools: [{ functionDeclarations: [{ name: 'write' }] }],
+      toolConfig: { functionCallingConfig: { mode: 'NONE' } },
+    }));
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain('"functionCall"');
+    const sent = vi.mocked(streamText).mock.calls.at(-1)![0];
+    expect(sent.tools).toMatchObject({ write: {} });
+    expect(passedToolChoice(sent)).toEqual({ type: 'none' });
+  });
+  it('does not recover a JSON tool offered only to the failed member', async () => {
+    const handle = await gateway([member('prov-a', 'm-a'), member('prov-b', 'm-b')]);
+    vi.mocked(maxToolsForNpm).mockReturnValueOnce(2).mockReturnValueOnce(1);
+    scripts.set('m-a', async function* () { throw Object.assign(new Error('rate limited'), { statusCode: 429 }); });
+    scripts.set('m-b', answers('{"name":"write","arguments":{"path":"x"}}'));
+    const response = await post(handle, STREAM, ask({ tools: [{ functionDeclarations: [{ name: 'read' }, { name: 'write' }] }] }));
+    const body = await response.text();
+    expect(calls).toEqual(['m-a', 'm-b']);
+    expect(body).toContain('write');
+    expect(body).not.toContain('"functionCall"');
+  });
   it('fails over before any byte reaches the client', async () => {
     const a = member('prov-a', 'm-a'), b = member('prov-b', 'm-b');
     scripts.set('m-a', async function* () { throw Object.assign(new Error('boom'), { statusCode: 500 }); });
@@ -201,12 +251,12 @@ describe('Antigravity free pool through the shared coordinator', () => {
   it('passes a forced tool choice to the member', async () => {
     const a = member('prov-a', 'm-a');
     let seen: unknown;
-    scripts.set('m-a', args => { seen = args.toolChoice; return answers('ok')(args); });
+    scripts.set('m-a', args => { seen = passedToolChoice(args); return answers('ok')(args); });
     await (await post(await gateway([a]), STREAM, ask({
       tools: [{ functionDeclarations: [{ name: 'read', description: 'r', parameters: { type: 'object', properties: {} } }] }],
       toolConfig: { functionCallingConfig: { mode: 'ANY' } },
     }))).text();
-    expect(seen).toBe('required');
+    expect(seen).toEqual({ type: 'required' });
   });
 
   it('refuses a member whose receipt is not billing safe', async () => {
@@ -237,6 +287,52 @@ describe('Antigravity free pool through the shared coordinator', () => {
     expect(calls).toEqual(['m-b']);
   });
 
+  it.each([STREAM, UNARY])('reports the token limit after the SDK flags truncated arguments on %s', async path => {
+    scripts.set('m-a', async function* () {
+      yield { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: '{"path":', invalid: true };
+      yield finish('length');
+    });
+    const res = await post(await gateway([member('prov-a', 'm-a')]), path, ask());
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain('MAX_TOKENS');
+    expect(body).toContain('"totalTokenCount":7');
+    expect(body).not.toContain('functionCall');
+  });
+
+  it.each([STREAM, UNARY])('uses complete fragmented tool arguments, even when the reply then hits its limit, on %s', async path => {
+    const handle = await gateway([member('prov-a', 'm-a')]);
+    for (const reason of ['tool-calls', 'length']) {
+      scripts.set('m-a', async function* () {
+        yield { type: 'tool-input-start', id: 'c1', toolName: 'read' };
+        yield { type: 'tool-input-delta', id: 'c1', delta: '{"path":"a"}' };
+        yield { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: {} };
+        yield finish(reason);
+      });
+      const res = await post(handle, path, ask({ tools: [{ functionDeclarations: [
+        { name: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } },
+      ] }] }));
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('"path":"a"');
+    }
+  });
+
+  it('keeps interleaved calls in their original positions in collected output', async () => {
+    scripts.set('m-a', async function* () {
+      yield { type: 'text-delta', text: 'begin' };
+      yield { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: 'a' } };
+      yield { type: 'reasoning-delta', text: 'plan' };
+      yield { type: 'text-delta', text: 'end' };
+      yield finish('tool-calls');
+    });
+    const res = await post(await gateway([member('prov-a', 'm-a')]), UNARY, ask({
+      tools: [{ functionDeclarations: [{ name: 'read', parameters: { type: 'object' } }] }],
+    }));
+    expect((await res.json()).response.candidates[0].content.parts).toEqual([
+      { text: 'begin' }, { functionCall: { name: 'read', args: { path: 'a' } } },
+      { text: 'plan', thought: true }, { text: 'end' },
+    ]);
+  });
   it('keeps tool calls from the member that produced them and formats them as Cloud Code functionCall', async () => {
     const a = member('prov-a', 'm-a');
     scripts.set('m-a', async function* () {

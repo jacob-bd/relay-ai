@@ -8,6 +8,8 @@ import {
   startProxyCatalog,
   type ProxyRoute,
 } from '../src/proxy.js';
+import { CLAUDE_POOL_MODEL_ID } from '../src/pool/claude-runtime.js';
+import { estimateAnthropicInputTokens } from '../src/anthropic-endpoints.js';
 import { getProxyDebugLogPath } from '../src/trace-log.js';
 import { translateRequest } from '../src/sdk-adapter.js';
 import { appendSubagentRouteMarker } from '../src/subagent-route-registry.js';
@@ -54,6 +56,64 @@ function postToProxy(
     req.end();
   });
 }
+
+describe('Claude request boundaries', () => {
+  const route: ProxyRoute = {
+    aliasId: 'claude-local', realModelId: 'local', displayName: 'Local',
+    apiKey: 'fake', upstreamUrl: '', modelFormat: 'openai', npm: '@ai-sdk/openai-compatible',
+  };
+
+  it('authenticates counts and estimates them without starting generation on a route or the pool', async () => {
+    const client = fetch;
+    const upstream = vi.fn(async () => Response.json({}));
+    const serve = vi.fn(async () => ({ ok: true, message: {} }));
+    const proxy = await startProxyCatalog([{ ...route, modelFormat: 'anthropic' }], route.aliasId, false, {
+      pool: { runtime: { serve } as never, displayName: 'Pool', contextWindow: 128000 },
+    });
+    vi.stubGlobal('fetch', upstream);
+    try {
+      for (const model of [route.aliasId, CLAUDE_POOL_MODEL_ID]) {
+        const body = { model, messages: [{ role: 'user', content: 'Hello' }] };
+        const post = (token: string, suffix = '/count_tokens?beta=true') => client(
+          `http://127.0.0.1:${proxy.port}/v1/messages${suffix}`,
+          { method: 'POST', headers: { 'x-api-key': token }, body: JSON.stringify(body) },
+        );
+        expect((await post('wrong')).status).toBe(401);
+        const count = await post(proxy.token);
+        expect(count.headers.get('x-relay-token-count-source')).toBe('local-estimate');
+        expect(await count.json()).toEqual({ input_tokens: estimateAnthropicInputTokens(body) });
+        expect((await post(proxy.token, '/unknown')).status).toBe(404);
+      }
+      expect(upstream).not.toHaveBeenCalled();
+      expect(serve).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      proxy.close();
+    }
+  });
+
+  it.each([
+    ['bad escape', undefined],
+    ['null body', null],
+    ['missing model', { messages: [] }],
+    ['invalid image URL', { model: route.aliasId, messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'url', url: 'bad-url' } },
+    ] }] }],
+  ])('finishes a malformed request (%s) and remains usable', async (_, body) => {
+    const handle = await startProxyCatalog([route], route.aliasId);
+    const base = `http://127.0.0.1:${handle.port}/v1/`;
+    try {
+      const res = await fetch(base + (body === undefined ? 'models/%ZZ' : 'messages'), {
+        method: body === undefined ? 'GET' : 'POST', headers: { 'x-api-key': handle.token },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(1000),
+      });
+      expect(res.status).toBe(body === undefined ? 404 : 400);
+      expect((await fetch(base + 'models')).status).toBe(200);
+    } finally {
+      handle.close();
+    }
+  });
+});
 
 describe('aliasModelId', () => {
   it('returns claude-* ids unchanged for built-in providers', () => {
@@ -134,6 +194,149 @@ describe('cloud-code handler 401 retry', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  async function cloudReply(upstream: Response, stream = true, extra: Record<string, unknown> = {}) {
+    const route: ProxyRoute = {
+      aliasId: 'claude-cloud', realModelId: 'cloud', displayName: 'Cloud', apiKey: 'test',
+      upstreamUrl: 'https://cloud.invalid', modelFormat: 'cloud-code', providerId: 'antigravity',
+      authType: 'oauth', providerData: { projectId: 'project' },
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(upstream));
+    const proxy = await startProxyCatalog([route], route.aliasId, false);
+    try {
+      return await postToProxy(proxy.port, proxy.token, {
+        model: route.aliasId, max_tokens: 100, messages: [{ role: 'user', content: 'hi' }], stream, ...extra,
+      });
+    } finally { proxy.close(); }
+  }
+  const incomplete = 'data: {"response":{"candidates":[{"content":{"parts":[{"text":"partial"},{"functionCall":{"name":"write"}}]}}]}}\n\n';
+
+  it.each([true, false])('keeps Claude tool_choice none across the Cloud Code bridge (stream=%s)', async stream => {
+    const end = 'data: {"response":{"candidates":[{"finishReason":"STOP"}]}}\n\n';
+    const reply = await cloudReply(new Response(incomplete + end), stream, {
+      tools: [{ name: 'write', input_schema: { type: 'object' } }], tool_choice: { type: 'none' },
+    });
+    const { request } = JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string);
+    expect.soft(request.tools).toBeDefined();
+    expect.soft(request.toolConfig?.functionCallingConfig?.mode).toBe('NONE');
+    expect(reply.status).toBe(200);
+    expect(reply.body).toContain('partial');
+    expect(reply.body).not.toMatch(/tool_use|input_json_delta/);
+    expect(reply.body).toContain('end_turn');
+  });
+
+  it.each(['eof', 'reset', 'error frame', 'malformed frame'])('fails a broken Cloud Code stream once on %s', async failure => {
+    const upstream = new ReadableStream({
+      start(c) { c.enqueue(Buffer.from(incomplete)); },
+      pull(c) {
+        if (failure === 'reset') return c.error(new Error('reset'));
+        if (failure === 'error frame') c.enqueue(Buffer.from('data: {"error":{"message":"provider failed"}}\n\n'));
+        if (failure === 'malformed frame') c.enqueue(Buffer.from('data: {bad\n\ndata: {"response":{"candidates":[{"finishReason":"STOP"}]}}\n\n'));
+        c.close();
+      },
+    });
+    const reply = await cloudReply(new Response(upstream));
+    expect(reply.body).toContain('partial');
+    expect(reply.body.match(/^event: error$/gm)).toHaveLength(1);
+    expect(reply.body).not.toMatch(/message_stop|tool_use/);
+    if (failure === 'error frame') expect(reply.body).toContain('provider failed');
+  });
+
+  it('rejects incomplete Cloud Code tool calls on a collected request', async () => {
+    const reply = await cloudReply(new Response(incomplete), false);
+    expect(reply.status).toBe(502);
+    expect(reply.body).not.toContain('tool_use');
+  });
+
+  it.each([true, false])('does not release Cloud Code tools after a failed finish (stream=%s)', async stream => {
+    for (const finishReason of [true, 'MALFORMED_FUNCTION_CALL']) {
+      const end = JSON.stringify({ response: { candidates: [{ finishReason }] } });
+      const reply = await cloudReply(new Response(incomplete + 'data: ' + end + '\n\n'), stream);
+      if (stream) expect(reply.body.match(/^event: error$/gm)).toHaveLength(1);
+      else expect(reply.status).toBe(502);
+      expect(reply.body).not.toMatch(/tool_use|message_stop/);
+    }
+    const limited = 'data: {"response":{"candidates":[{"finishReason":"MAX_TOKENS"}]}}\n\n';
+    expect((await cloudReply(new Response(incomplete + limited), stream)).body).toContain('"stop_reason":"tool_use"');
+    const text = 'data: {"response":{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"MAX_TOKENS"}]}}';
+    expect((await cloudReply(new Response(text), stream)).body).toContain('"stop_reason":"max_tokens"');
+  });
+
+  it('returns a collected response at STOP without waiting for upstream EOF', async () => {
+    const cancel = vi.fn();
+    let timer: ReturnType<typeof setTimeout>;
+    const upstream = new ReadableStream({
+      start(c) {
+        c.enqueue(Buffer.from(incomplete + 'data: {"response":{"candidates":[{"finishReason":"STOP"}]}}\n\n'));
+        timer = setTimeout(() => c.error(new Error('waited for EOF')), 500);
+      },
+      cancel,
+    });
+    try {
+      const reply = await cloudReply(new Response(upstream), false);
+      expect(reply.status).toBe(200);
+      expect(JSON.parse(reply.body).stop_reason).toBe('tool_use');
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally { clearTimeout(timer!); }
+  });
+
+  it.each([true, false])('checks Cloud Code tool names and hands unreadable arguments back to the client (stream=%s)', async stream => {
+    const response = (functionCall: unknown) => new Response('data: ' + JSON.stringify({
+      response: { candidates: [{ content: { parts: [{ functionCall }] }, finishReason: 'STOP' }] },
+    }) + '\n\n');
+    for (const args of ['{"file":', []]) {
+      expect((await cloudReply(response({ name: 'Read', args }), stream)).body).toContain('INVALID_JSON');
+    }
+    for (const bad of [{ args: {} }]) {
+      const result = await cloudReply(response(bad), stream);
+      if (stream) expect(result.body.match(/^event: error$/gm)).toHaveLength(1);
+      else expect(result.status).toBe(502);
+      expect(result.body).not.toMatch(/tool_use|message_stop/);
+    }
+    const ok = await cloudReply(response({ name: 'NoArgs', args: null }), stream);
+    expect(ok.body).toContain('NoArgs');
+    expect(ok.body).toContain('tool_use');
+  });
+
+  it('reads the final Cloud Code event without a trailing newline', async () => {
+    const reply = await cloudReply(new Response('data:{"response":{"candidates":[{"content":{"parts":[{"text":"complete"}]},"finishReason":"STOP"}]}}'));
+    expect(reply.body).toContain('complete');
+    expect(reply.body.match(/^event: message_stop$/gm)).toHaveLength(1);
+  });
+
+  it('releases an upstream that remains open after the Cloud Code finish event', async () => {
+    const cancel = vi.fn();
+    const reply = await cloudReply(new Response(new ReadableStream({
+      start(c) { c.enqueue(Buffer.from('data: {"response":{"candidates":[{"finishReason":"STOP"}]}}\n\n')); },
+      cancel,
+    })));
+    expect(reply.body).toContain('message_stop');
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the new Cloud Code token even if the retry fails before headers', async () => {
+    const route: ProxyRoute = {
+      aliasId: 'claude-cloud', realModelId: 'cloud', displayName: 'Cloud', apiKey: 'old',
+      upstreamUrl: 'https://cloud.invalid', modelFormat: 'cloud-code', providerId: 'antigravity',
+      authType: 'oauth', providerData: { projectId: 'project' }, refreshToken: async () => 'new',
+    };
+    const auth: string[] = [];
+    vi.stubGlobal('fetch', async (_: unknown, opts: RequestInit) => {
+      auth.push(new Headers(opts.headers).get('authorization')!);
+      if (auth.length === 1) return new Response('expired', { status: 401 });
+      if (auth.length === 2) throw new Error('reset');
+      return new Response('data: {"response":{"candidates":[{"finishReason":"STOP"}]}}\n\n');
+    });
+    const proxy = await startProxyCatalog([route], route.aliasId, false);
+    const send = () => postToProxy(proxy.port, proxy.token, {
+      model: route.aliasId, max_tokens: 100, messages: [{ role: 'user', content: 'hi' }], stream: false,
+    });
+    try {
+      expect((await send()).status).toBe(502);
+      expect((await send()).status).toBe(200);
+      expect(auth).toEqual(['Bearer old', 'Bearer new', 'Bearer new']);
+    } finally { proxy.close(); }
   });
 
   it('retries with refreshed token on upstream 401 and succeeds', async () => {

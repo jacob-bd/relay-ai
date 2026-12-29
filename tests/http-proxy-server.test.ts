@@ -543,6 +543,24 @@ describe('transparent HTTP proxy server', () => {
     expect(existsSync(certPath)).toBe(false);
   });
 
+  function startCatalogProxy(originPort: number) {
+    const route = {
+      aliasId: 'relay:moonshot:kimi-k3',
+      gatewayAliasId: 'anthropic-moonshot__kimi-k3',
+      realModelId: 'kimi-k3-upstream',
+      displayName: 'Kimi K3 (Moonshot)',
+      upstreamUrl: '',
+      apiKey: 'moonshot-secret',
+      modelFormat: 'openai' as const,
+      npm: '@ai-sdk/openai-compatible',
+      providerId: 'moonshot',
+    };
+    return startHttpProxy({
+      routes: [route],
+      anthropicOrigin: `http://127.0.0.1:${originPort}`,
+    });
+  }
+
   it('intercepts GET /v1/models and merges upstream Anthropic models with relay models', async () => {
     const origin = http.createServer((req, res) => {
       if (req.url === '/v1/models' && req.method === 'GET') {
@@ -559,21 +577,7 @@ describe('transparent HTTP proxy server', () => {
       res.end();
     });
     const originPort = await listen(origin);
-    const route = {
-      aliasId: 'relay:moonshot:kimi-k3',
-      gatewayAliasId: 'anthropic-moonshot__kimi-k3',
-      realModelId: 'kimi-k3-upstream',
-      displayName: 'Kimi K3 (Moonshot)',
-      upstreamUrl: '',
-      apiKey: 'moonshot-secret',
-      modelFormat: 'openai' as const,
-      npm: '@ai-sdk/openai-compatible',
-      providerId: 'moonshot',
-    };
-    const proxy = await startHttpProxy({
-      routes: [route],
-      anthropicOrigin: `http://127.0.0.1:${originPort}`,
-    });
+    const proxy = await startCatalogProxy(originPort);
     try {
       const secure = await connectMitm(proxy);
       let response = '';
@@ -593,6 +597,74 @@ describe('transparent HTTP proxy server', () => {
       expect(response).toContain('Kimi K3 (Moonshot)');
     } finally {
       await proxy.close();
+      await new Promise<void>(resolve => origin.close(() => resolve()));
+    }
+  });
+
+  it('serves a parseable merged catalog when the origin uses chunked encoding', async () => {
+    const origin = http.createServer((_req, res) => {
+      res.writeHead(200, {
+        'Transfer-Encoding': 'chunked',
+        Trailer: 'X-Origin-Count',
+        ETag: '"origin-only"',
+        'Last-Modified': 'Wed, 21 Oct 2015 07:28:00 GMT',
+        'X-Request-Id': 'catalog-request',
+      });
+      res.write('{"data":[');
+      res.addTrailers({ 'X-Origin-Count': '1' });
+      res.end('{"id":"native","display_name":"Modèle"}]}');
+    });
+    const proxy = await startCatalogProxy(await listen(origin));
+    try {
+      const secure = await connectMitm(proxy);
+      // Use Node's HTTP parser so conflicting response framing fails here as it does in clients.
+      const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        http.get({
+          createConnection: () => secure,
+          host: RELAY_SENTINEL_HOST,
+          path: '/v1/models',
+        }, resolve).once('error', reject);
+      });
+      res.setEncoding('utf8');
+      let body = '';
+      for await (const chunk of res) body += chunk;
+
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-length']).toBe(String(Buffer.byteLength(body)));
+      expect(res.headers['transfer-encoding']).toBeUndefined();
+      expect(res.headers.trailer).toBeUndefined();
+      expect(res.headers.etag).toBeUndefined();
+      expect(res.headers['last-modified']).toBeUndefined();
+      expect(res.headers['x-request-id']).toBe('catalog-request');
+      expect(JSON.parse(body).data.map((model: { id: string }) => model.id))
+        .toEqual(['native', 'anthropic-moonshot__kimi-k3']);
+    } finally {
+      await proxy.close();
+      await new Promise<void>(resolve => origin.close(() => resolve()));
+    }
+  });
+
+  it.each(['before headers', 'during the body'])('cancels upstream model discovery on disconnect %s', async phase => {
+    const origin = http.createServer();
+    const proxy = await startCatalogProxy(await listen(origin));
+    try {
+      const secure = await connectMitm(proxy);
+      const request = once(origin, 'request');
+      secure.write(`GET /v1/models HTTP/1.1\r\nHost: ${RELAY_SENTINEL_HOST}\r\n\r\n`);
+      const [req, res] = await request as [http.IncomingMessage, http.ServerResponse];
+      expect(req.url).toBe('/v1/models');
+      if (phase === 'during the body') {
+        await new Promise<void>(resolve => res.write('{"data":[', () => resolve()));
+      }
+
+      // The origin deliberately never finishes. Only the proxy can close it here.
+      const closed = once(res, 'close', { signal: AbortSignal.timeout(1_000) });
+      secure.destroy();
+      await closed;
+      expect(res.writableFinished).toBe(false);
+    } finally {
+      await proxy.close();
+      origin.closeAllConnections();
       await new Promise<void>(resolve => origin.close(() => resolve()));
     }
   });

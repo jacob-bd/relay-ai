@@ -1,8 +1,18 @@
 # Troubleshooting relay-ai
 
-Common issues when launching **Claude Code** through `relay-ai claude`. For Claude Desktop gateway setup, see [CLAUDE_DESKTOP_SETUP.md](./CLAUDE_DESKTOP_SETUP.md).
+Common issues with Codex and Claude Code. For Claude Desktop gateway setup, see [CLAUDE_DESKTOP_SETUP.md](./CLAUDE_DESKTOP_SETUP.md).
 
 ---
+
+## Codex says “This is open in another app”
+
+The desktop app and the phone's remote-control daemon use separate Codex servers. Only one can write to a thread at a time. Either server can keep a completed conversation loaded and block the other device.
+
+1. Finish the task and switch away from the conversation on the first device. Codex normally waits 30 minutes after the last client unsubscribes. The Mac desktop app can stay subscribed to an inactive thread for up to three hours before that timer starts.
+2. If the phone daemon holds the lock and you cannot wait, **let all phone-started tasks finish first. Running `codex app-server daemon stop` interrupts them.** If the desktop holds the lock, wait for it to unload or quit the app after active work finishes. Leave the lock files alone.
+3. Launch Relay normally. It [leaves your Codex idle delay alone](CODEX.md#switching-between-the-phone-and-desktop). A thread loaded during an older Relay session can still have the old 48-hour delay.
+
+If an older desktop app reports “thread not found” when you return to an idle conversation, let active work finish, restart the app and reopen the conversation from history.
 
 ## “Not logged in · Please run /login” after picking a model
 

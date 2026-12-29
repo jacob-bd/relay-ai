@@ -43,6 +43,14 @@ function writeConfig(receipts: unknown[]) {
   }));
 }
 describe('relay-ai claude --pool gate', () => {
+  it('checks the first eligible Claude receipt in an offline preview', async () => {
+    writeConfig([{ ...receipt, targets: ['codex'], endpointRevision: 'a'.repeat(64) }, receipt]);
+    expect(await runClaudeCommand(parseArgs(['claude', '--pool', '--dry-run']))).toBe(0);
+  });
+  it('does not preview an unverified tool member', async () => {
+    writeConfig([{ ...receipt, tools: false }]);
+    expect(await runClaudeCommand(parseArgs(['claude', '--pool', '--dry-run']))).toBe(1);
+  });
   it('parses --pool without forwarding it to Claude Code', () => {
     const parsed = parseArgs(['claude', '--pool', '--dry-run']);
     expect(parsed.claudePool).toBe(true);

@@ -14,13 +14,12 @@ import { needsFirstRunSetup, runFirstRunWizard } from './first-run.js';
 import { CODEX_SUBAGENT_MODEL_CAP, MAX_MODEL_CATALOG } from './constants.js';
 import { startProxy, startProxyCatalog } from './proxy.js';
 import { parseFreePool } from './pool/membership.js';
-import { CLAUDE_POOL_MODEL_ID, ClaudePoolRuntime } from './pool/claude-runtime.js';
-import { prepareClaudePoolRoutes } from './pool/claude-prepare.js';
-import { PoolHealthStore } from './pool/health.js';
+import { CLAUDE_POOL_MODEL_ID } from './pool/claude-runtime.js';
 import { poolCatalogEntry } from './pool/catalog.js';
 import { receiptInForce } from './pool/capabilities.js';
 import { warnDisabledPoolMembers } from './pool/disabled.js';
 import { prepareClaudeAutoPool, type ClaudeAutoPool } from './pool/claude-launch.js';
+import { fetchPoolCatalog } from './pool/verify.js';
 import { acquireClaudePoolSessionLock, getClaudePoolSessionLockPath } from './pool/claude-session.js';
 
 import type { ProxyHandle, ProxyRoute } from './proxy.js';
@@ -49,7 +48,6 @@ import { favoriteProviderDisplayName } from './favorite-provider-display.js';
 import { pickFavoriteStartModel } from './codex/favorites-launch.js';
 import { runProvidersCommand, providersHelpText } from './providers-command.js';
 import { runCodexCommand, codexHelpText } from './codex.js';
-import { runGeminiCommand, geminiHelpText } from './gemini.js';
 import { runAgyCommand, runAntigravityAppCommand, runAntigravityIdeCommand } from './antigravity.js';
 import { runCodexAppCommand, codexAppHelpText } from './codex-app.js';
 import { runClaudeAppCommand, claudeAppHelpText } from './claude-app.js';
@@ -387,37 +385,6 @@ export function parseArgs(args: string[]): ParsedArgs {
     return parsed;
   }
 
-  if (first === 'gemini') {
-    const parsed = emptyParsed('gemini');
-    for (let i = 0; i < rest.length; i += 1) {
-      const arg = rest[i]!;
-      if (arg === '--trace') {
-        parsed.trace = true;
-        continue;
-      }
-      if (arg === '--pool') {
-        parsed.pool = true;
-        continue;
-      }
-      if (arg === '--help' || arg === '-h') {
-        parsed.showHelp = true;
-        continue;
-      }
-      if (arg === '--version' || arg === '-v') {
-        parsed.showVersion = true;
-        continue;
-      }
-      const consumed = tryConsumeRelayLaunchFlag(arg, rest, i, parsed);
-      if (consumed !== null) {
-        if ('error' in consumed) return parsed;
-        i = consumed.next;
-        continue;
-      }
-      parsed.claudeArgs.push(arg);
-    }
-    return parsed;
-  }
-
   if (first === 'agy') {
     const parsed = emptyParsed('agy');
     for (let i = 0; i < rest.length; i += 1) {
@@ -510,7 +477,9 @@ export function parseArgs(args: string[]): ParsedArgs {
   if (first !== 'claude') {
     return {
       ...emptyParsed('root'),
-      error: first.startsWith('-') ? `Unknown root option: ${first}` : `Unknown command: ${first}`,
+      error: first === 'gemini'
+        ? 'Gemini CLI support was removed from relay-ai. Use Antigravity CLI instead: relay-ai agy'
+        : first.startsWith('-') ? `Unknown root option: ${first}` : `Unknown command: ${first}`,
     };
   }
 
@@ -566,7 +535,6 @@ ${pc.bold('Usage:')}
   relay-ai codex [options] [codex-flags]
   relay-ai codex-app [options]
   relay-ai chatgpt [options]
-  relay-ai gemini [options] [gemini-flags]
   relay-ai agy [options] [agy-flags]
   relay-ai antigravity [options]
   relay-ai antigravity-ide [options]
@@ -598,7 +566,6 @@ ${pc.bold('Commands:')}
   providers   Add, import, and manage your AI providers
   server      Run a foreground API gateway (OpenCode Zen / Go and local providers)
   codex       Launch OpenAI Codex CLI with registry providers
-  gemini      Launch Google Gemini CLI with registry providers
   agy         Launch Antigravity CLI with registry providers
   antigravity Launch Antigravity app with registry providers (macOS)
   antigravity-ide  Launch Antigravity IDE with registry providers (macOS)
@@ -624,7 +591,6 @@ ${pc.bold('Examples:')}
   relay-ai models
   relay-ai providers
   relay-ai codex
-  relay-ai gemini
   relay-ai agy
   relay-ai antigravity
   relay-ai antigravity-ide
@@ -779,7 +745,7 @@ ${pc.bold('Behavior:')}
   relay-ai subagents manages the Codex SubAgent (starts empty; does not sync with General Favorites).
 
 ${pc.bold('How it works:')}
-  Claude/Codex/Gemini/server use the global favorites list. The Codex SubAgent is a
+  Claude/Codex/server use the global favorites list. The Codex SubAgent is a
   separate model-only catalog used when Codex mixed mode is enabled.
   Favorites appear in supported /model switch menus.
   relay-ai agy, antigravity, and antigravity-ide use the same favorites. Antigravity
@@ -1290,12 +1256,12 @@ export async function runClaudeCommand(parsed: ParsedArgs): Promise<number> {
       console.error(pc.red('No verified free pool members. Run: relay-ai pool verify'));
       return 1;
     }
-    const entry = poolCatalogEntry(pool, pool.receipts, 'claude');
-    if (!entry) {
-      console.error(pc.red('No verified free pool member is currently Claude-compatible. Run: relay-ai pool verify'));
-      return 1;
-    }
     if (dryRun) {
+      const entry = poolCatalogEntry(pool, pool.receipts, 'claude');
+      if (!entry) {
+        console.error(pc.red('No verified free pool member is currently Claude-compatible. Run: relay-ai pool verify'));
+        return 1;
+      }
       console.log('Free pool mode: ' + pool.members.length + ' member(s), ' + fresh.length + ' verified receipt(s).');
       console.log('Would launch Claude Code against ' + entry.id + ' with a ' + entry.context_window + '-token window.');
       return 0;
@@ -1318,21 +1284,20 @@ export async function runClaudeCommand(parsed: ParsedArgs): Promise<number> {
     try {
       let providers: Awaited<ReturnType<typeof fetchProviderCatalog>>;
       try {
-        providers = await fetchProviderCatalog();
+        providers = await fetchPoolCatalog();
       } catch (err) {
         console.error(pc.red(String(err instanceof Error ? err.message : err)));
         return 1;
       }
-      const health = new PoolHealthStore();
-      await warnDisabledPoolMembers(providers, pool, health);
-      const runtime = new ClaudePoolRuntime(pool, (body, signal, sessionId, onSkip) => prepareClaudePoolRoutes({
-        pool, providers, receipts: pool.receipts, body, signal, sessionId, health, onSkip,
-      }));
+      const prepared = prepareClaudeAutoPool({ freePool: pool }, providers, Date.now(), { force: true });
+      if (!prepared) {
+        console.error(pc.red('No verified free pool member is currently Claude-compatible. Run: relay-ai pool verify'));
+        return 1;
+      }
+      await warnDisabledPoolMembers(providers, pool);
       let handle: ProxyHandle;
       try {
-        handle = await startProxyCatalog([], CLAUDE_POOL_MODEL_ID, trace, {
-          pool: { runtime, displayName: entry.display_name, contextWindow: entry.context_window },
-        });
+        handle = await startProxyCatalog([], CLAUDE_POOL_MODEL_ID, trace, { pool: prepared });
       } catch (err) {
         p.log.error('Failed to start free pool proxy: ' + (err instanceof Error ? err.message : String(err)));
         return 1;
@@ -1340,7 +1305,7 @@ export async function runClaudeCommand(parsed: ParsedArgs): Promise<number> {
       try {
         const childEnv = buildChildEnv(
           'http://127.0.0.1:' + handle.port, CLAUDE_POOL_MODEL_ID, handle.token,
-          handle.port, entry.context_window, true,
+          handle.port, prepared.contextWindow, true,
         );
         const debugLogPath = prepareClaudeTraceLog();
         const traceArgs = trace ? ['--debug-file', debugLogPath] : [];
@@ -1351,7 +1316,7 @@ export async function runClaudeCommand(parsed: ParsedArgs): Promise<number> {
         }
         const exitCode = await launchClaude(
           childEnv,
-          claudeCodeClientModelId(CLAUDE_POOL_MODEL_ID, entry.context_window),
+          claudeCodeClientModelId(CLAUDE_POOL_MODEL_ID, prepared.contextWindow),
           [...traceArgs, ...claudeArgs],
         );
         if (trace) printTraceLog(debugLogPath);
@@ -2100,7 +2065,7 @@ Options:
       return 0;
     }
     if (parsed.codexUsageUnlock) {
-      console.error(pc.yellow('--codex-usage-unlock is no longer needed and is ignored. On macOS, Native + Relay (--with-native) now keeps Relay models usable automatically when your ChatGPT plan runs out.'));
+      console.error(pc.yellow('--codex-usage-unlock is no longer needed and is ignored. On macOS, Windows and Linux, Native + Relay (--with-native) keeps Relay models usable automatically when your ChatGPT plan runs out.'));
     }
     return runCodexAppCommand(parsed.claudeArgs, { vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel, codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool });
   }
@@ -2132,22 +2097,6 @@ Options:
       vertex: parsed.vertex,
       codexLaunchMode: parsed.codexLaunchMode,
       pool: parsed.codexPool,
-    });
-  }
-
-  if (parsed.command === 'gemini') {
-    if (parsed.showVersion) {
-      console.log(VERSION);
-      return 0;
-    }
-    if (parsed.showHelp) {
-      console.log(geminiHelpText());
-      return 0;
-    }
-    return runGeminiCommand(parsed.claudeArgs, parsed.trace, {
-      launchProvider: parsed.launchProvider,
-      launchModel: parsed.launchModel,
-      pool: parsed.pool,
     });
   }
 
@@ -2214,7 +2163,7 @@ Options:
 }
 
 const TOOL_LAUNCH_COMMANDS = new Set<ParsedArgs['command']>([
-  'claude', 'claude-app', 'codex', 'codex-app', 'gemini', 'agy', 'antigravity', 'antigravity-ide',
+  'claude', 'claude-app', 'codex', 'codex-app', 'agy', 'antigravity', 'antigravity-ide',
 ]);
 
 /** A real tool launch (not help, version or `--restore`) gets the Relay UI running beside it. */

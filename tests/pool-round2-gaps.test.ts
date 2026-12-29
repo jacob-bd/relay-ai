@@ -70,6 +70,21 @@ describe('round-two pool gaps', () => {
     expect(await store.cooldownFor({ id: 'rev', scopes })).toBe(authoritative);
   });
 
+  it('delivers text following reasoning before a provider finishes', async () => {
+    const chunks: string[] = [];
+    const stream = (async function* (): AsyncGenerator<PoolEvent> {
+      yield { type: 'reasoning-start', id: 'r' };
+      yield { type: 'reasoning-delta', id: 'r', text: 'considering' };
+      yield { type: 'reasoning-end', id: 'r' };
+      yield { type: 'text-start', id: 't' };
+      yield { type: 'text-delta', id: 't', text: 'answer' };
+      expect(chunks.join('')).toContain('response.output_text.delta');
+      yield { type: 'finish', finishReason: 'stop' };
+    })();
+    await writeCodexPoolResponse(stream, 'relay-free-pool', chunk => chunks.push(chunk));
+    expect(chunks.join('')).toContain('response.completed');
+  });
+
   it('buffers a formatter-synthesized completion so history failure cannot execute a tool batch', async () => {
     let now = 1_800_000_000_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);

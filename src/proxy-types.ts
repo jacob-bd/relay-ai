@@ -80,43 +80,6 @@ export type AnthropicImageSource =
   | { type: 'base64'; media_type: string; data: string }
   | { type: 'url'; url: string };
 
-export interface GeminiFunctionCall {
-  name: string;
-  args?: unknown;
-  thoughtSignature?: string;
-  thought_signature?: string;
-}
-
-export interface GeminiPart {
-  thought?: boolean;
-  text?: string;
-  thought_signature?: string;
-  thoughtSignature?: string;
-  functionCall?: GeminiFunctionCall;
-  functionResponse?: { name: string; response: { content: string } };
-  inlineData?: { mimeType: string; data: string };
-  fileData?: { fileUri: string };
-}
-
-export interface GeminiUsageMetadata {
-  promptTokenCount?: number;
-  candidatesTokenCount?: number;
-  cachedContentTokenCount?: number;
-}
-
-export interface GeminiApiResponse {
-  candidates?: Array<{
-    finishReason?: string;
-    content?: { parts?: GeminiPart[] };
-  }>;
-  usageMetadata?: GeminiUsageMetadata;
-}
-
-export type ParsedGeminiPart =
-  | { kind: 'thinking'; text: string; signature: string }
-  | { kind: 'text'; text: string }
-  | { kind: 'tool_use'; id: string; name: string; input: Record<string, unknown>; signature?: string };
-
 export interface OpenAIToolCall {
   id?: string;
   index?: number;

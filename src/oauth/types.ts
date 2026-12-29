@@ -7,11 +7,23 @@ export type StoredOAuthCredential = OpencodeOAuthCredential;
 
 export interface OAuthTokenResponse {
   access_token: string;
-  refresh_token?: string;
-  expires_in?: number;
+  refresh_token?: string | null;
+  expires_in?: number | null;
   id_token?: string;
   /** Non-secret provider metadata discovered during token exchange. */
   providerData?: Record<string, unknown>;
+}
+
+/** Check both standard refresh responses and tokens from provider-specific exchanges. */
+export function assertOAuthTokenResponse(value: unknown, errorPrefix: string): asserts value is OAuthTokenResponse {
+  const tokens = value as Partial<OAuthTokenResponse> | null;
+  const seconds = tokens?.expires_in;
+  if (typeof tokens?.access_token !== 'string' || !tokens.access_token.trim()
+    || (tokens.refresh_token != null && typeof tokens.refresh_token !== 'string')
+    || (seconds != null && (!Number.isInteger(seconds) || seconds <= 0
+      || !Number.isSafeInteger(Date.now() + seconds * 1000)))) {
+    throw new Error(`${errorPrefix}: invalid token response`);
+  }
 }
 
 export function tokensToStoredCredential(
@@ -20,6 +32,7 @@ export function tokensToStoredCredential(
   accountId?: string,
   providerData?: Record<string, unknown>,
 ): StoredOAuthCredential {
+  assertOAuthTokenResponse(tokens, 'OAuth token exchange failed');
   const identity = mergeIdentity(storedIdentity(providerData), identityFromJwt(tokens.id_token));
   const baseProviderData = providerData || tokens.providerData
     ? { ...providerData, ...tokens.providerData }
@@ -28,7 +41,7 @@ export function tokensToStoredCredential(
   return {
     type: 'oauth',
     access: tokens.access_token,
-    refresh: tokens.refresh_token ?? existingRefresh ?? '',
+    refresh: tokens.refresh_token?.trim() ? tokens.refresh_token : existingRefresh ?? '',
     expires: Date.now() + (tokens.expires_in ?? 3600) * 1000,
     ...(accountId ? { accountId } : {}),
     ...(mergedProviderData ? { providerData: mergedProviderData } : {}),

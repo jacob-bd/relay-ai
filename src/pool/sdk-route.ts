@@ -1,6 +1,7 @@
+import { openSdkStream } from '../stream-only-model.js';
 import type { PoolHealthStore } from './health.js';
 import { poolFailure, type PoolFailure } from './errors.js';
-import { streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
+import { type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
 import { validPoolFinish, type PoolEvent } from './attempt.js';
 import type { DispatchRoute } from './dispatch.js';
 import type { PoolRouteEvidence } from './eligibility.js';
@@ -31,14 +32,10 @@ export function sdkPoolRoute(
     if (definition.execute) throw new Error('Pool tools must not execute inside Relay');
   }
   return poolRouteFromStream(evidence, abortSignal => {
-    const result = streamText({
-      model, ...request, maxRetries: 0, abortSignal, onError: () => {},
-    } as Parameters<typeof streamText>[0]);
-    // SDK promises can reject independently after stream cancellation.
-    for (const promise of [result.text, result.toolCalls, result.toolResults, result.finishReason, result.usage, result.response]) {
-      Promise.resolve(promise).catch(() => {});
-    }
-    return result.stream as AsyncIterable<PoolEvent>;
+    const { stream } = openSdkStream({
+      model, ...request, maxRetries: 0, abortSignal,
+    } as Parameters<typeof openSdkStream>[0]);
+    return stream as AsyncIterable<PoolEvent>;
   }, health);
 }
 
@@ -50,6 +47,7 @@ export function poolRouteFromStream(
   evidence: PoolRouteEvidence,
   start: (abortSignal: AbortSignal) => AsyncIterable<PoolEvent>,
   health?: { store: PoolHealthStore; scopes: readonly string[]; accountScopes?: readonly string[] },
+  isCurrent?: () => boolean,
 ): DispatchRoute {
   // Free-tier rate limits apply to the provider account, so every model on it must wait; any other
   // failure (a bad model, a server error) says nothing about its siblings.
@@ -81,9 +79,15 @@ export function poolRouteFromStream(
       }
       return (async function* () {
         abortSignal.removeEventListener('abort', releaseLateClaim);
+        let started = false;
         let success = false;
         let recorded = false;
         try {
+          // The health lock and the first pull can both yield to an edit.
+          // Release a stale claim without counting it as a provider failure.
+          abortSignal.throwIfAborted();
+          if (isCurrent && !isCurrent()) throw new Error('Pool member changed before dispatch');
+          started = true;
           // streamText can throw synchronously. Constructing it inside the generator
           // keeps that failure on the attempt coordinator's stream path so it is
           // classified, reported and the recovery claim is settled.
@@ -100,7 +104,7 @@ export function poolRouteFromStream(
             yield part;
           }
         } catch (error) {
-          if (health && decision && decision.ok && !abortSignal.aborted) {
+          if (started && health && decision && decision.ok && !abortSignal.aborted) {
             const failure = poolFailure(error);
             if (failure.kind !== 'canceled') {
               const result = await health.store.record(scopesFor(failure), failure);

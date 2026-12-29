@@ -9,8 +9,10 @@ import {
   resolveProviderOAuthProviderData,
 } from '../env.js';
 import { createLanguageModel, type ProviderModelSpec } from '../provider-factory.js';
+import { isStreamOnlyModel } from '../stream-only-model.js';
+import { generateViaStream, streamOAuth } from './collect-stream.js';
 import { providerRefreshToken } from '../provider-runtime.js';
-import type { CachedModel, RegistryProvider } from '../registry/types.js';
+import type { CachedModel, ProviderRegistry, RegistryProvider } from '../registry/types.js';
 import { getProviderModels } from '../registry/provider-models.js';
 import { reconcileCachedModelProtocol } from '../registry/model-protocol.js';
 import { createAntigravityCloudCodeModel } from './antigravity-model.js';
@@ -32,10 +34,14 @@ import { RELAY_POOL_ROUTE_ID, createRelayPoolModel } from './pool-model.js';
 export async function withPortableToolSchemas(model: LanguageModel, npm: string | undefined): Promise<LanguageModel> {
   const { wrapLanguageModel } = await import('ai');
   type WrapArgs = Parameters<typeof wrapLanguageModel>[0];
+  const streamOnly = isStreamOnlyModel(model);
   return wrapLanguageModel({
     model: model as WrapArgs['model'],
     middleware: {
       specificationVersion: 'v4',
+      // External generateText bypasses Relay’s launcher helpers. Check the marker before wrapping.
+      wrapGenerate: streamOnly ? generateViaStream : undefined,
+      wrapStream: streamOnly ? streamOAuth : undefined,
       transformParams: async ({ params }) => {
         const tools = params.tools;
         if (!tools?.length) return params;
@@ -113,11 +119,17 @@ async function resolveCredential(provider: RegistryProvider, routeId: RelayRoute
  * credential and the intermediate spec never leave this function.
  */
 export async function createRelayModel(routeId: RelayRouteId, options?: CreateRelayModelOptions): Promise<LanguageModel> {
-  const { providerId, modelId } = parseRelayRouteId(routeId);
   // The Free Pool is a virtual model: it has no registry entry of its own, its members do.
   if (routeId === RELAY_POOL_ROUTE_ID) return createRelayPoolModel(options);
-  const registry = loadCoreRegistry();
-  const found = findRoute(registry, providerId, modelId, routeId);
+  return createRegistryModel(routeId, options);
+}
+
+/** Internal only. The pool must build from the same registry snapshot it just admitted. */
+export async function createRegistryModel(
+  routeId: RelayRouteId, options?: CreateRelayModelOptions, registry?: ProviderRegistry,
+): Promise<LanguageModel> {
+  const { providerId, modelId } = parseRelayRouteId(routeId);
+  const found = findRoute(registry ?? loadCoreRegistry(), providerId, modelId, routeId);
   const provider = found.provider;
   const model = reconcileCachedModelProtocol(found.model, provider);
 

@@ -80,26 +80,14 @@ export function parseMixedProxyPath(
   return { capability, suffix };
 }
 
-export interface CodexRoute {
+export interface CodexRoute extends CodexProxyRoute {
   tier: 'direct' | 'proxy' | 'cloud-code';
-  npm: string;
-  baseURL?: string;
-  upstreamModelId: string;
-  apiKey: string;
-  contextWindow?: number;
-  modelId: string;
   providerId: string;
-  authType?: 'api' | 'oauth' | 'none';
-  oauthAccountId?: string;
-  providerData?: Record<string, unknown>;
-  supportedParameters?: string[];
-  reasoning?: boolean;
-  interleavedReasoningField?: string;
-  reasoningEffortLevels?: string[];
-  reasoningEffortConflict?: boolean;
-  /** Static headers sent on every upstream request (e.g. a plan/auth-tracking header a custom endpoint requires). */
-  headers?: Record<string, string>;
-  refreshToken?: () => Promise<string | null>;
+}
+
+/** Keep provider capabilities (including OAuth transport and reasoning) on every proxy surface. */
+export function toCodexProxyRoute({ tier: _tier, ...route }: CodexRoute): CodexProxyRoute {
+  return route;
 }
 
 export function isRoutableModel(
@@ -152,6 +140,8 @@ export function resolveCodexRoute(
     providerId: provider.id,
     authType: provider.authType,
     oauthAccountId: provider.oauthAccountId,
+    useResponsesLite: model.useResponsesLite,
+    preferWebSockets: model.preferWebSockets,
     providerData: provider.providerData,
     supportedParameters: model.supportedParameters,
     reasoning: model.reasoning,
@@ -212,28 +202,7 @@ export function buildCodexProxyRoutesForProvider(
       ...routable.filter(m => m.id !== selectedModelId),
     ]
     : routable;
-  return ordered.map(model => {
-    const route = resolveCodexRoute(provider, model, apiKey);
-    return {
-      modelId: route.modelId,
-      npm: route.npm,
-      apiKey: route.apiKey,
-      baseURL: route.baseURL,
-      upstreamModelId: route.upstreamModelId,
-      providerId: route.providerId,
-      authType: route.authType,
-      oauthAccountId: route.oauthAccountId,
-      providerData: route.providerData,
-      supportedParameters: route.supportedParameters,
-      reasoning: route.reasoning,
-      interleavedReasoningField: route.interleavedReasoningField,
-      reasoningEffortLevels: route.reasoningEffortLevels,
-      reasoningEffortConflict: route.reasoningEffortConflict,
-      contextWindow: route.contextWindow,
-      headers: route.headers,
-      refreshToken: route.refreshToken,
-    };
-  });
+  return ordered.map(model => toCodexProxyRoute(resolveCodexRoute(provider, model, apiKey)));
 }
 
 export function codexProviderEnvKey(providerId: string): string {

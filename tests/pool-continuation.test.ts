@@ -60,6 +60,49 @@ describe('scoped pool continuation', () => {
 });
 
 describe('route-bound signatures and opaque state', () => {
+  it('does not borrow a global signature for an output without one', () => {
+    const store = new PoolContinuationStore();
+    const call_id = encodeToolUseId('fc_other_session', 'not-this-output', false);
+    store.remember('first', 'thread', original, [{ ...output[0], call_id }], a);
+    const next = store.resolve('thread', { previous_response_id: 'first', input: [] });
+    expect(JSON.stringify(preparePoolHistory(next.body, next.source, a, '@ai-sdk/google'))).not.toContain('not-this-output');
+  });
+
+  it('keeps signatures on the producing occurrence when two accounts reuse an id', () => {
+    const store = new PoolContinuationStore();
+    const id = 'same-call';
+    const call = (sig: string) => ({ ...output[0], call_id: encodeToolUseId(id, sig) });
+    const next = (previous_response_id: string) => store.resolve('thread', {
+      ...delta, previous_response_id, input: [{ ...delta.input[0], call_id: id }],
+    });
+    store.remember('first', 'thread', { input: [
+      { type: 'compaction', encrypted_content: 'opaque' },
+      { type: 'additional_tools', tools: [] },
+      { role: 'developer', content: 'follow directions' },
+    ] }, [call('only-A')], a);
+    const first = next('first');
+    store.remember('second', 'thread', first.body, [call('only-B')], b);
+    const second = next('second');
+    const translated = (target: PoolRouteIdentity) =>
+      JSON.stringify(preparePoolHistory(second.body, second.source, target, '@ai-sdk/google'));
+    expect(translated(a)).toContain('only-A');
+    expect(translated(a)).not.toContain('only-B');
+    expect(translated(b)).toContain('only-B');
+    expect(translated(b)).not.toContain('only-A');
+  });
+
+  it('never confers ownership on unverified client history after an unsigned turn', () => {
+    const store = new PoolContinuationStore();
+    const id = encodeToolUseId('fc_external', 'foreign-fallback', false);
+    const body = { input: [id, 'call::ts::foreign-inline'].flatMap(call_id => [
+      { ...output[0], call_id }, { ...delta.input[0], call_id },
+    ]) };
+    expect(JSON.stringify(preparePoolHistory(body, undefined, a, '@ai-sdk/google'))).not.toContain('foreign-fallback');
+    store.remember('first', 'thread', body, [], a);
+    const next = store.resolve('thread', { previous_response_id: 'first', input: 'ok' });
+    expect(JSON.stringify(preparePoolHistory(next.body, next.source, a, '@ai-sdk/google'))).not.toMatch(/foreign-fallback|foreign-inline/);
+  });
+
   it.each(['inline', 'legacy', 'registry'])('normalizes paired %s ids and strips foreign signatures without mutating history', mode => {
     const signature = 'route-owned-signature';
     const id = mode === 'legacy' ? 'call1::ts::' + signature : encodeToolUseId('call1-' + mode, signature, mode !== 'registry');
@@ -167,6 +210,27 @@ it('bounds total memory, least recently used first, and never evicts the snapsho
   const tiny = new PoolContinuationStore({ maxTotalBytes: 10 });
   tiny.remember('only', 'scope', request, [], a);
   expect(() => tiny.resolve('scope', { input: [], previous_response_id: 'only' })).not.toThrow();
+});
+
+it('counts retained screenshots only against the total budget and evicts the least recently used branch', () => {
+  const store = new PoolContinuationStore({ maxBytes: 800, maxTotalBytes: 3400 });
+  const image = (fill: string, length = 1200) => ({
+    input: [{ type: 'message', role: 'user', content: [
+      { type: 'input_image', image_url: 'data:image/png;base64,' + fill.repeat(length) },
+    ] }],
+  });
+  const resume = (scope: string) => store.resolve(scope, { previous_response_id: 'id', input: [] }).body.input;
+  store.remember('id', 'live', image('A'), [], a);
+  store.remember('id', 'idle', image('B'), [], a);
+  expect(resume('live')).toEqual(image('A').input);
+  store.remember('id', 'new', image('C'), [], b);
+  expect(() => resume('idle')).toThrow('missing Relay-owned history');
+  expect(resume('live')).toEqual(image('A').input);
+  expect(resume('new')).toEqual(image('C').input);
+
+  store.remember('id', 'large', image('D', 4096), [], b);
+  expect(() => resume('new')).toThrow('missing Relay-owned history');
+  expect(resume('large')).toEqual(image('D', 4096).input);
 });
 
 describe('sessions that run side by side', () => {

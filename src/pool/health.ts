@@ -10,8 +10,7 @@
 //   reaper could remove a lock published microseconds earlier by a live process. A lock
 //   left by a crashed process therefore blocks the pool until a human clears it with
 //   clear(scopes, { forceUnlock: true }). Failing closed beats risking two writers.
-// - Only rate limits are persisted. Access, context, invalid, transient and cancelled
-//   failures have no certified persistent policy and are never written.
+// - Context, invalid and cancelled failures are never written.
 // The file never contains prompts, responses, headers or credentials.
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
@@ -137,6 +136,20 @@ interface StoredEntry {
   /** Short fixed label: why a member is disabled, or the marker of an unconfirmed 404/410. Never upstream text. */
   note?: string;
   recovery?: StoredClaim;
+}
+
+export interface VerificationGuard {
+  signal: AbortSignal;
+  disabled?: { note: string; since: number };
+  startedAt: number;
+  /** Recheck or save the receipt synchronously while the verdict is still current. */
+  beforeClear: () => void;
+}
+
+function disabledVerdict(entry: StoredEntry | undefined) {
+  return entry?.reason === 'disabled'
+    ? { note: entry.note ?? 'disabled after an error', since: entry.updatedAt }
+    : undefined;
 }
 
 /** A disabled member stays out until a Test clears it; this is the (far) end its entry carries. */
@@ -379,6 +392,7 @@ export class PoolHealthStore {
   async record(
     scopes: readonly string[],
     failure: PoolFailure,
+    ifCurrent?: () => boolean,
   ): Promise<{ recorded: boolean; reason?: string; until?: number; disabled?: boolean; note?: string }> {
     // A bare 404/410 is cooled like an access failure and confirmed once more before it disables the member.
     const cooled = failure.kind === 'missing' ? 'access' : failure.kind;
@@ -389,6 +403,7 @@ export class PoolHealthStore {
     if (!unique.length) return { recorded: false, reason: 'no-scopes' };
     const now = this.now();
     return this.mutate((state, touch) => {
+      if (ifCurrent && !ifCurrent()) return { recorded: false, reason: 'superseded' };
       let until = 0;
       let disabledNote: string | undefined;
       for (const scope of unique) {
@@ -396,6 +411,8 @@ export class PoolHealthStore {
         const previous = state.entries[key];
         // Disabled is final until a Test clears it: nothing recorded afterwards may soften it.
         if (previous?.reason === 'disabled') {
+          // Two permanent failures can have the same note and clock tick.
+          if (failure.kind === 'disabled') previous.updatedAt = Math.max(previous.updatedAt + 1, now);
           until = Math.max(until, previous.until);
           disabledNote = previous.note;
           continue;
@@ -466,7 +483,7 @@ export class PoolHealthStore {
    * is provably dead. A live or unreadable owner is refused so a live process's lock
    * is never taken over. Nothing in this module reaps locks on its own.
    */
-  async clear(scopes: readonly string[], options: { forceUnlock?: boolean } = {}): Promise<number> {
+  async clear(scopes: readonly string[], options: { forceUnlock?: boolean; verification?: VerificationGuard; ifCurrent?: () => boolean } = {}): Promise<number> {
     const unique = [...new Set(scopes.filter(scope => typeof scope === 'string' && scope.trim().length > 0))];
     if (options.forceUnlock) {
       let raw: string | undefined;
@@ -490,9 +507,23 @@ export class PoolHealthStore {
     }
     if (!unique.length) return 0;
     return this.mutate((state, touch) => {
+      if (options.ifCurrent && !options.ifCurrent()) return 0;
       let removed = 0;
       for (const scope of unique) {
         const key = hashScope(scope);
+        // An explicit retest can spend seconds in flight, then wait behind
+        // the writer of a newer verdict. Compare while holding its lock.
+        if (options.verification) {
+          const { signal, disabled } = options.verification;
+          signal.throwIfAborted();
+          const current = disabledVerdict(state.entries[key]);
+          if (current?.since !== disabled?.since || current?.note !== disabled?.note) {
+            throw new Error('Pool member status changed during verification');
+          }
+          options.verification.beforeClear();
+          const entry = state.entries[key];
+          if (entry?.recovery || (entry && !current && entry.updatedAt >= options.verification.startedAt)) continue;
+        }
         if (state.entries[key]) {
           delete state.entries[key];
           removed += 1;
@@ -507,8 +538,8 @@ export class PoolHealthStore {
   async disabledFor(scopes: readonly string[]): Promise<{ note: string; since: number } | undefined> {
     const state = await this.readState();
     for (const scope of scopes) {
-      const entry = state.entries[hashScope(scope)];
-      if (entry?.reason === 'disabled') return { note: entry.note ?? 'disabled after an error', since: entry.updatedAt };
+      const verdict = disabledVerdict(state.entries[hashScope(scope)]);
+      if (verdict) return verdict;
     }
     return undefined;
   }

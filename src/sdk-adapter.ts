@@ -1,6 +1,7 @@
 // Anthropic /v1/messages ↔ Vercel AI SDK. One turn per request; Claude Code owns the tool loop.
-import { streamText, generateText, tool, jsonSchema } from 'ai';
+import { generateText, tool, jsonSchema } from 'ai';
 import type { LanguageModel, ModelMessage, ToolResultPart } from 'ai';
+import { generatedParts, generateTextStreamingIfRequired, openSdkStream } from './stream-only-model.js';
 import {
   sseChunk,
   encodeToolUseId,
@@ -9,6 +10,12 @@ import {
   silenceSdkWarnings,
   type FullStreamPart,
   grabRoundTripSignature,
+  streamFinishError,
+  isProviderTool,
+  withoutToolCalls,
+  isToolInput,
+  isTruncated,
+  wrapToolInput,
 } from './proxy-shared.js';
 import {
   deepMergeProviderOptions,
@@ -23,7 +30,8 @@ import { anthropicErrorType, upstreamHttpStatus } from './codex/upstream-error.j
 import {
   augmentClaudeAgentTool,
   isClaudeAgentTool,
-  prepareClaudeAgentInput,
+  normalizeClaudeAgentInput,
+  registerClaudeAgentInput,
   UnavailableSubagentModelError,
   type SubagentRoutingDecision,
   type SubagentModelRouting,
@@ -89,7 +97,7 @@ export interface AnthropicRequest {
   system?: string | Array<string | { text?: string }>;
   messages: AnthropicMsg[];
   tools?: AnthropicTool[];
-  tool_choice?: { type: 'auto' | 'any' | 'tool'; name?: string };
+  tool_choice?: { type: 'auto' | 'any' | 'tool' | 'none'; name?: string };
   max_tokens?: number;
   temperature?: number;
   stream?: boolean;
@@ -123,10 +131,11 @@ export function anthropicEffortFromRequest(body: AnthropicRequest): string | und
 }
 
 export interface SdkCallParams {
+  abortSignal?: AbortSignal;
   instructions?: string;
   messages: ModelMessage[];
   tools?: Record<string, ReturnType<typeof tool>>;
-  toolChoice?: 'auto' | 'required' | { type: 'tool'; toolName: string };
+  toolChoice?: 'auto' | 'required' | 'none' | { type: 'tool'; toolName: string };
   maxOutputTokens?: number;
   temperature?: number;
   providerOptions?: Record<string, Record<string, unknown>>;
@@ -194,20 +203,19 @@ function toolResultOutput(content: unknown): ToolResultPart['output'] {
 // ── tool_result name resolution (tool messages need the tool name) ────────────
 export function annotateToolNames(messages: AnthropicMsg[]): void {
   const nameById = new Map<string, string>();
+  const unmatched: AnthropicBlock[] = [];
   for (const msg of messages) {
     if (!Array.isArray(msg.content)) continue;
     for (const b of msg.content) {
       if (b.type === 'tool_use' && b.id && b.name) nameById.set(splitToolUseId(b.id).rawId, b.name);
-    }
-  }
-  for (const msg of messages) {
-    if (!Array.isArray(msg.content)) continue;
-    for (const b of msg.content) {
       if (b.type === 'tool_result' && b.tool_use_id) {
         b._name = nameById.get(splitToolUseId(b.tool_use_id).rawId);
+        if (!b._name) unmatched.push(b);
       }
     }
   }
+  // Only out-of-order results can take a name from a later turn.
+  for (const b of unmatched) b._name = nameById.get(splitToolUseId(b.tool_use_id!).rawId);
 }
 
 function thinkingToSdkPart(
@@ -313,7 +321,7 @@ export function translateTools(anthropicTools?: AnthropicTool[], npm?: string): 
 
 export function translateToolChoice(tc: AnthropicRequest['tool_choice']): SdkCallParams['toolChoice'] {
   if (!tc) return undefined;
-  if (tc.type === 'auto') return 'auto';
+  if (tc.type === 'auto' || tc.type === 'none') return tc.type;
   if (tc.type === 'any') return 'required';
   if (tc.type === 'tool' && tc.name) return { type: 'tool', toolName: tc.name };
   return undefined;
@@ -399,6 +407,29 @@ function logSubagentDecision(log: LogFn | undefined, decision: SubagentRoutingDe
     : `sdk Agent model ${decision.kind}: ${'requestedModelId' in decision ? `${decision.requestedModelId} -> ` : ''}${decision.resolvedModelId}`);
 }
 
+// Validation must not register a subagent route or cache a signature until the
+// entire turn completes. Claude can act on an individual content_block_stop.
+function deferredToolUse(
+  part: FullStreamPart,
+  seen: Set<string>,
+  routing?: SubagentModelRouting,
+  log?: LogFn,
+  start?: FullStreamPart,
+) {
+  const { toolName: name, toolCallId: id } = part;
+  const input = part.input == null ? part.input : wrapToolInput(part.input);
+  if (!id?.trim() || seen.has(id) || !name?.trim() || input == null
+    || (start?.toolName && start.toolName !== name)) throw new Error('Invalid tool call');
+  seen.add(id);
+  const agent = routing && name === 'Agent' ? normalizeClaudeAgentInput(input, routing) : undefined;
+  const signature = (start && grabRoundTripSignature(start)) ?? grabRoundTripSignature(part);
+  return Object.assign(() => {
+    const args = agent && routing ? registerClaudeAgentInput(agent, routing).input : input;
+    if (agent) logSubagentDecision(log, agent.decision);
+    return { type: 'tool_use', id: part.getToolUseId?.() ?? encodeToolUseId(id, signature), name, input: stripNullInputs(args) };
+  }, { cutOff: !isToolInput(part.input) });
+}
+
 export async function writeAnthropicStream(
   fullStream: AsyncIterable<FullStreamPart>,
   modelId: string,
@@ -414,6 +445,7 @@ export async function writeAnthropicStream(
   let pendingThinkingSig: string | undefined;
   const pendingToolStarts = new Map<string, FullStreamPart>();
   let finishReason = 'end_turn';
+  let finished = false;
   let usage: AnthropicUsage = { input_tokens: estimatedInputTokens, output_tokens: 0 };
 
   const emit = (event: string, data: unknown) => write(sseChunk(event, data));
@@ -429,8 +461,8 @@ export async function writeAnthropicStream(
     });
     started = true;
   };
-  const closeOpen = () => {
-    if (openType === 'thinking') {
+  const closeOpen = (complete = true) => {
+    if (openType === 'thinking' && (complete || pendingThinkingSig)) {
       emit('content_block_delta', {
         type: 'content_block_delta', index: blockIndex,
         delta: { type: 'signature_delta', signature: pendingThinkingSig ?? '' },
@@ -445,7 +477,7 @@ export async function writeAnthropicStream(
     emit('content_block_start', { type: 'content_block_start', index: blockIndex, content_block: contentBlock });
   };
 
-  for await (const part of fullStream) {
+  const writeContent = (part: FullStreamPart) => {
     switch (part.type) {
       case 'start': ensureStart(); break;
 
@@ -475,75 +507,120 @@ export async function writeAnthropicStream(
           delta: { type: 'text_delta', text: part.text ?? '' },
         });
         break;
-      case 'text-end': break;
+    }
+  };
 
-      // Complete tool arguments before opening a block: calls may interleave.
-      case 'tool-input-start':
-        pendingToolStarts.set(part.id ?? '', part);
+  // Keep streaming prose immediately. Only defer the first complete tool and
+  // what follows it, preserving the positions of interleaved reasoning blocks.
+  const pending: (FullStreamPart | ReturnType<typeof deferredToolUse>)[] = [];
+  const flushVisibleText = () => {
+    // Never execute deferred tool callbacks or finish unsigned thinking on
+    // failure. Detach before writing so a broken sink cannot replay the text.
+    let newBlock = true;
+    for (const item of pending.splice(0)) {
+      if (typeof item === 'function' || item.type !== 'text-delta') {
+        newBlock = true;
+      } else if (item.text) {
+        if (newBlock) closeOpen(false);
+        writeContent(item);
+        newBlock = false;
+      }
+    }
+  };
+  const fail = (message: string, type = 'api_error') => {
+    flushVisibleText();
+    emit('error', { type: 'error', error: { type, message } });
+    return false;
+  };
+  const seen = new Set<string>();
+  const hosted = new Set<string>();
+  let incomplete = false;
+  const consume = (part: FullStreamPart) => {
+    switch (part.type) {
+      case 'tool-input-start': {
+        const id = part.id ?? part.toolCallId ?? '';
+        if (isProviderTool(hosted, id, part)) break;
+        const previous = pendingToolStarts.get(id);
+        if (previous?.toolName && part.toolName && previous.toolName !== part.toolName) return fail('Invalid tool call');
+        pendingToolStarts.set(id, previous ? {
+          ...part, toolName: previous.toolName || part.toolName,
+          providerMetadata: grabRoundTripSignature(previous) ? previous.providerMetadata : part.providerMetadata,
+        } : part);
         break;
+      }
       case 'tool-input-delta':
       case 'tool-input-end':
         break;
-
       case 'tool-call': {
-        finishReason = 'tool_use';
-        const toolCallId = part.toolCallId ?? '';
-        const pendingStart = pendingToolStarts.get(toolCallId);
-        pendingToolStarts.delete(toolCallId);
-        closeOpen();
-        let input = part.input as Record<string, unknown> ?? {};
-        if (subagentRouting && part.toolName === 'Agent') {
-          try {
-            const normalized = prepareClaudeAgentInput(part.input, subagentRouting);
-            logSubagentDecision(log, normalized.decision);
-            input = normalized.input;
-          } catch (error) {
-            if (error instanceof UnavailableSubagentModelError) {
-              emit('error', {
-                type: 'error',
-                error: { type: anthropicErrorType(error.statusCode), message: error.message },
-              });
-              return;
-            }
-            throw error;
-          }
+        const inputId = part.toolCallId ?? '';
+        const start = pendingToolStarts.get(inputId);
+        pendingToolStarts.delete(inputId);
+        if (isProviderTool(hosted, inputId, part)) break;
+        try {
+          pending.push(deferredToolUse(part, seen, subagentRouting, log, start));
+        } catch (error) {
+          if (!(error instanceof UnavailableSubagentModelError)) return fail('Invalid tool call');
+          return fail(error.message, anthropicErrorType(error.statusCode));
         }
-        const sig = grabRoundTripSignature(pendingStart ?? part) ?? grabRoundTripSignature(part);
-        openBlock('tool', {
-          type: 'tool_use', id: encodeToolUseId(toolCallId, sig), name: part.toolName, input: {},
-        });
-        emit('content_block_delta', {
-          type: 'content_block_delta', index: blockIndex,
-          delta: { type: 'input_json_delta', partial_json: JSON.stringify(stripNullInputs(input)) },
-        });
-        closeOpen();
         break;
       }
 
-      case 'finish':
+      case 'abort':
+        return fail(part.reason || 'Upstream stream aborted');
+      case 'finish': {
+        const failure = streamFinishError(part.finishReason, part.rawFinishReason);
+        if (failure) return fail(failure);
+        incomplete = isTruncated(part.finishReason);
+        if (pendingToolStarts.size && !incomplete) {
+          return fail('Upstream stream ended with incomplete tool arguments');
+        }
+        finished = true;
         if (part.totalUsage) {
           usage = toAnthropicUsage(part.totalUsage, estimatedInputTokens);
         }
-        if (part.finishReason === 'tool-calls') finishReason = 'tool_use';
+        if (!incomplete && (seen.size || (!hosted.size && part.finishReason === 'tool-calls'))) finishReason = 'tool_use';
         else if (part.finishReason === 'length') finishReason = 'max_tokens';
-        else if (part.finishReason === 'stop' && finishReason !== 'tool_use') finishReason = 'end_turn';
         break;
+      }
 
       case 'error': {
         const e = part.error as { data?: unknown; message?: string } | undefined;
-        const errMsg = e?.message || (typeof part.error === 'string' ? part.error : JSON.stringify(e?.data ?? part.error));
+        const errMsg = e?.message || (typeof part.error === 'string' ? part.error : JSON.stringify(e?.data ?? part.error)) || 'Upstream stream failed';
         const errorType = anthropicErrorType(upstreamHttpStatus(part.error, errMsg));
         log?.(() => `sdk stream error (${errorType}): ${errMsg}`);
-        pendingToolStarts.clear();
-        closeOpen();
-        emit('error', { type: 'error', error: { type: errorType, message: errMsg } });
-        return;
+        return fail(errMsg, errorType);
       }
 
-      default: break;
+      default:
+        if (!pending.length) writeContent(part);
+        else if (part.type.startsWith('text-') || part.type.startsWith('reasoning-')) pending.push(part);
     }
+    return true;
+  };
+  try {
+    for await (const part of fullStream) if (!consume(part)) return;
+  } catch (error) {
+    // Pool iterators throw instead of yielding an error event. Their caller
+    // handles the terminal error and must see the original cause.
+    try { flushVisibleText(); } catch { /* the client may already be gone */ }
+    throw error;
   }
 
+  if (!finished) {
+    fail('Upstream stream ended without a finish event');
+    return;
+  }
+  for (const item of pending) {
+    if (typeof item !== 'function') { writeContent(item); continue; }
+    if (incomplete && item.cutOff) continue;
+    const tool = item();
+    openBlock('tool', { ...tool, input: {} });
+    emit('content_block_delta', {
+      type: 'content_block_delta', index: blockIndex,
+      delta: { type: 'input_json_delta', partial_json: JSON.stringify(tool.input) },
+    });
+    closeOpen();
+  }
   closeOpen();
   ensureStart();
   emit('message_delta', { type: 'message_delta', delta: { stop_reason: finishReason, stop_sequence: null }, usage });
@@ -560,16 +637,10 @@ export async function streamAnthropicResponse(
   estimatedInputTokens = 0,
 ): Promise<void> {
   const { subagentRouting, ...providerParams } = params;
-  const result = streamText({ model, ...providerParams, onError: () => {} } as Parameters<typeof streamText>[0]);
-  // Prevent unhandled promise rejections on stream properties:
-  Promise.resolve(result.text).catch(() => {});
-  Promise.resolve(result.toolCalls).catch(() => {});
-  Promise.resolve(result.toolResults).catch(() => {});
-  Promise.resolve(result.finishReason).catch(() => {});
-  Promise.resolve(result.usage).catch(() => {});
+  const { stream } = openSdkStream({ model, ...providerParams } as Parameters<typeof openSdkStream>[0]);
 
   await writeAnthropicStream(
-    result.stream as AsyncIterable<FullStreamPart>,
+    (params.toolChoice === 'none' ? withoutToolCalls(stream) : stream) as AsyncIterable<FullStreamPart>,
     modelId,
     write,
     log,
@@ -585,54 +656,26 @@ export async function generateAnthropicResponse(
   options?: { forceStream?: boolean; log?: LogFn },
 ): Promise<Record<string, unknown>> {
   const { subagentRouting, ...providerParams } = params;
-  let text: string;
-  let toolCalls: Array<{ toolCallId: string; toolName: string; input: unknown }>;
-  let finishReason: string;
-  let usage: SdkUsage | undefined;
-
-  if (options?.forceStream) {
-    // Some upstreams (e.g. ChatGPT's Codex backend) reject non-streaming requests
-    // outright. Request a real stream from the SDK and collect it into one
-    // response instead of forwarding the client's non-streaming request upstream.
-    let firstStreamError: { error: unknown } | undefined;
-    const r = streamText({
-      model,
-      ...providerParams,
-      onError: (event) => { firstStreamError ??= event; },
-    } as Parameters<typeof streamText>[0]);
-    Promise.resolve(r.toolResults).catch(() => {});
-    try {
-      [text, toolCalls, finishReason, usage] = await Promise.all([r.text, r.toolCalls, r.finishReason, r.usage]);
-    } catch (error) {
-      // The SDK can replace an upstream failure with NoOutputGeneratedError
-      // when its result promises reject. Keep the original status and details.
-      throw firstStreamError ? firstStreamError.error : error;
-    }
-  } else {
-    const r = await generateText({ model, ...providerParams } as Parameters<typeof generateText>[0]);
-    ({ text, toolCalls, finishReason, usage } = r);
+  const result = await generateTextStreamingIfRequired(
+    { model, ...providerParams } as Parameters<typeof generateText>[0], options?.forceStream,
+  );
+  const { finishReason, usage } = result;
+  if (finishReason === 'error') throw new Error('Upstream generation failed');
+  const seen = new Set<string>();
+  const content: ({ type: 'text'; text: string } | ReturnType<typeof deferredToolUse>)[] = [];
+  let hosted = false;
+  for (const part of generatedParts(result)) {
+    if (part.type === 'text' && part.text) content.push({ type: 'text', text: part.text });
+    if (part.type !== 'tool-call' || params.toolChoice === 'none') continue;
+    if (isTruncated(finishReason) && !isToolInput(part.input)) continue;
+    if (part.providerExecuted) { hosted = true; continue; }
+    content.push(deferredToolUse(part as FullStreamPart, seen, subagentRouting, options?.log));
   }
-
   return {
     id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: modelId,
-    content: [
-      ...(text ? [{ type: 'text', text }] : []),
-      ...toolCalls.map(tc => {
-        let input = tc.input as Record<string, unknown>;
-        if (subagentRouting && tc.toolName === 'Agent') {
-          const normalized = prepareClaudeAgentInput(tc.input, subagentRouting);
-          logSubagentDecision(options?.log, normalized.decision);
-          input = normalized.input;
-        }
-        return {
-          type: 'tool_use',
-          id: encodeToolUseId(tc.toolCallId, grabRoundTripSignature(tc as FullStreamPart)),
-          name: tc.toolName,
-          input: stripNullInputs(input),
-        };
-      }),
-    ],
-    stop_reason: finishReason === 'tool-calls' ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
+    content: content.map(part => typeof part === 'function' ? part() : part),
+    stop_reason: (seen.size && !isTruncated(finishReason)) || (params.toolChoice !== 'none' && !hosted && finishReason === 'tool-calls')
+      ? 'tool_use' : finishReason === 'length' ? 'max_tokens' : 'end_turn',
     usage: toAnthropicUsage(usage),
   };
 }

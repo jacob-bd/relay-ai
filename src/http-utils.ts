@@ -1,6 +1,49 @@
 // Shared HTTP helpers for local proxy servers.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { once } from 'node:events';
 import * as zlib from 'node:zlib';
+import { chatCompletionGuard } from './stream-activity.js';
+
+/** The request can be fully uploaded long before the client stops reading. */
+export function responseAbortSignal(res: ServerResponse): AbortSignal {
+  const controller = new AbortController();
+  if (res.destroyed || res.closed) controller.abort();
+  else res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+  return controller.signal;
+}
+
+/** Forward an already committed response. A broken stream must stay broken on the wire. */
+export async function pipeResponseBody(
+  res: ServerResponse,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+  first?: ReadableStreamReadResult<Uint8Array>,
+  chatSse = false,
+): Promise<void> {
+  // A custom fetch implementation may leave read() pending even after abort.
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  const guard = chatSse ? chatCompletionGuard(reader) : undefined;
+  try {
+    signal.throwIfAborted();
+    let chunk = first ?? await reader.read();
+    while (!chunk.done) {
+      signal.throwIfAborted();
+      guard?.observe(chunk.value);
+      if (!res.write(chunk.value)) await once(res, 'drain', { signal });
+      chunk = await reader.read();
+    }
+    signal.throwIfAborted();
+    res.end();
+  } catch {
+    cancel();
+    res.destroy();
+  } finally {
+    guard?.stop();
+    signal.removeEventListener('abort', cancel);
+    reader.releaseLock();
+  }
+}
 
 /**
  * Decode a request body honoring Content-Encoding. Codex Desktop's built-in

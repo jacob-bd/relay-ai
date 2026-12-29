@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export function getClaudeDesktopHome(): string {
@@ -19,12 +19,17 @@ export function getConfigLibraryPath(): string {
   return join(getClaudeDesktopHome(), 'configLibrary');
 }
 
+/** Edit the real file when the user keeps their settings elsewhere through a symlink. */
+function followLink(path: string): string {
+  try { return lstatSync(path).isSymbolicLink() ? realpathSync(path) : path; } catch { return path; }
+}
+
 export function getMetaJsonPath(): string {
-  return join(getConfigLibraryPath(), '_meta.json');
+  return followLink(join(getConfigLibraryPath(), '_meta.json'));
 }
 
 export function getClaudeDesktopConfigJsonPath(): string {
-  return join(getClaudeDesktopHome(), 'claude_desktop_config.json');
+  return followLink(join(getClaudeDesktopHome(), 'claude_desktop_config.json'));
 }
 
 /**
@@ -39,28 +44,46 @@ export function getClaudeDesktopConfigJsonPath(): string {
  */
 export type DeploymentMode = '3p' | '1p';
 
-function readDesktopConfigJson(): Record<string, unknown> {
-  const path = getClaudeDesktopConfigJsonPath();
-  if (!existsSync(path)) return {};
+// Only a genuinely missing file can be initialized. JSON parse errors may
+// include fragments of user settings, so never surface the original error.
+function readJsonObject(path: string): Record<string, unknown> | null {
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown;
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : {};
+    const file = lstatSync(path, { throwIfNoEntry: false });
+    if (!file) return null;
+    if (file.isFile()) {
+      const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path)));
+      if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+    }
+  } catch { /* report a safe filename only */ }
+  throw new Error(`Cannot read Claude Desktop ${basename(path)}.`);
+}
+
+// Publish a complete file in one rename. Never replace a symlink, widen
+// permissions on an existing file, or leave a partial file on a failed write.
+function writeJson(path: string, value: object): void {
+  const temporary = `${path}.tmp.${randomUUID()}`;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    const file = lstatSync(path, { throwIfNoEntry: false });
+    if (file && !file.isFile()) throw new Error();
+    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    if (file) chmodSync(temporary, file.mode & 0o777);
+    renameSync(temporary, path);
   } catch {
-    return {};
+    try { rmSync(temporary, { force: true }); } catch { /* best effort */ }
+    throw new Error(`Cannot write Claude Desktop ${basename(path)}.`);
   }
 }
 
-function writeDesktopConfigJson(config: Record<string, unknown>): void {
-  const path = getClaudeDesktopConfigJsonPath();
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+function deploymentMode(config: Record<string, unknown>): DeploymentMode | null {
+  const mode = config.deploymentMode;
+  if (mode == null) return null;
+  if (mode === '3p' || mode === '1p') return mode;
+  throw new Error('Cannot read Claude Desktop claude_desktop_config.json.');
 }
 
 export function readDeploymentMode(): DeploymentMode | null {
-  const mode = readDesktopConfigJson()['deploymentMode'];
-  return mode === '3p' || mode === '1p' ? mode : null;
+  return deploymentMode(readJsonObject(getClaudeDesktopConfigJsonPath()) ?? {});
 }
 
 /**
@@ -68,21 +91,27 @@ export function readDeploymentMode(): DeploymentMode | null {
  * (`null` = the key was absent, which the app treats as "not pinned" and allows
  * 3P). Returns `undefined` when nothing had to change.
  */
-export function applyDeploymentMode3p(): { previous: DeploymentMode | null } | undefined {
-  const config = readDesktopConfigJson();
-  const previous = readDeploymentMode();
+export function applyDeploymentMode3p(expected?: DeploymentMode | null): { previous: DeploymentMode | null } | undefined {
+  const path = getClaudeDesktopConfigJsonPath();
+  const config = readJsonObject(path) ?? {};
+  const previous = deploymentMode(config);
+  if (expected !== undefined && expected !== previous) {
+    throw new Error('Claude Desktop deployment mode changed during launch. Try again.');
+  }
   if (previous === '3p') return undefined;
   config['deploymentMode'] = '3p';
-  writeDesktopConfigJson(config);
+  writeJson(path, config);
   return { previous };
 }
 
 /** Put `deploymentMode` back, preserving any other key the app wrote meanwhile. */
 export function restoreDeploymentMode(previous: DeploymentMode | null): void {
-  const config = readDesktopConfigJson();
+  const path = getClaudeDesktopConfigJsonPath();
+  const config = readJsonObject(path) ?? {};
+  if (deploymentMode(config) !== '3p') return;
   if (previous === null) delete config['deploymentMode'];
   else config['deploymentMode'] = previous;
-  writeDesktopConfigJson(config);
+  writeJson(path, config);
 }
 
 export interface MetaJson {
@@ -90,20 +119,19 @@ export interface MetaJson {
   entries: { id: string; name: string }[];
 }
 
-export function readMetaJson(): MetaJson | null {
-  const metaPath = getMetaJsonPath();
-  if (!existsSync(metaPath)) return null;
-  try {
-    return JSON.parse(readFileSync(metaPath, 'utf8')) as MetaJson;
-  } catch {
-    return null;
-  }
+export function readMetaJson(path = getMetaJsonPath()): MetaJson | null {
+  const meta = readJsonObject(path) as Partial<MetaJson> | null;
+  if (!meta) return null;
+  meta.appliedId ??= ''; // No profile applied.
+  if (
+    typeof meta.appliedId !== 'string' || !Array.isArray(meta.entries)
+    || !meta.entries.every(entry => typeof entry?.id === 'string' && typeof entry?.name === 'string')
+  ) throw new Error(`Cannot read Claude Desktop ${basename(path)}.`);
+  return meta as MetaJson;
 }
 
 export function writeMetaJson(meta: MetaJson): void {
-  const metaPath = getMetaJsonPath();
-  mkdirSync(dirname(metaPath), { recursive: true });
-  writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
+  writeJson(getMetaJsonPath(), meta);
 }
 
 export function buildRelayAiConfig(proxyPort: number) {
@@ -116,20 +144,18 @@ export function buildRelayAiConfig(proxyPort: number) {
   };
 }
 
-export function writeRelayAiConfig(proxyPort: number): string {
-  const uuid = randomUUID();
+export function writeRelayAiConfig(proxyPort: number, uuid = randomUUID()): string {
+  const meta = readMetaJson() ?? { appliedId: '', entries: [] };
   const configPath = join(getConfigLibraryPath(), `${uuid}.json`);
-  const config = buildRelayAiConfig(proxyPort);
-  mkdirSync(dirname(configPath), { recursive: true });
-  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
-
-  // We must update _meta.json so Claude Desktop knows which config is active.
-  const meta = readMetaJson() || { appliedId: '', entries: [] };
   meta.appliedId = uuid;
-  if (!meta.entries.some((e: any) => e.id === uuid)) {
-    meta.entries.push({ id: uuid, name: 'Relay AI Gateway' });
+  meta.entries.push({ id: uuid, name: 'Relay AI Gateway' });
+  writeJson(configPath, buildRelayAiConfig(proxyPort));
+  try {
+    writeMetaJson(meta);
+  } catch (error) {
+    // The atomic metadata update failed, so Desktop cannot reference this file.
+    try { rmSync(configPath, { force: true }); } catch { /* best effort */ }
+    throw error;
   }
-  writeMetaJson(meta);
-
   return uuid;
 }

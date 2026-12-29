@@ -403,6 +403,8 @@ export function buildAntigravityRoutes(
       ...(modelFormat ? { modelFormat } : {}),
       npm,
       apiKey: fav.apiKey,
+      useResponsesLite: favModel.useResponsesLite,
+      preferWebSockets: favModel.preferWebSockets,
       ...(fav.authType ? { authType: fav.authType } : {}),
       ...(fav.oauthAccountId ? { oauthAccountId: fav.oauthAccountId } : {}),
       ...(fav.providerData ? { providerData: fav.providerData } : {}),

@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { refreshProviderModels } from '../src/registry/refresh-models.js';
+import { refreshAllProviderModels, refreshProviderModels } from '../src/registry/refresh-models.js';
 import * as io from '../src/registry/io.js';
 import * as env from '../src/env.js';
+import * as models from '../src/models.js';
+import * as modelsDev from '../src/registry/models-dev.js';
 import * as pricing from '../src/registry/pricing.js';
 import type { ProviderRegistry, RegistryProvider } from '../src/registry/types.js';
 
@@ -32,6 +34,7 @@ describe('registry/refresh-models', () => {
   beforeEach(() => {
     global.fetch = vi.fn();
     vi.clearAllMocks();
+    vi.mocked(io.saveRegistry).mockReset();
     vi.mocked(io.loadRegistry).mockReturnValue({ schemaVersion: 1, providers: [] });
     vi.spyOn(env, 'enrichGithubCopilotOAuthProviderData').mockResolvedValue(undefined);
   });
@@ -39,6 +42,27 @@ describe('registry/refresh-models', () => {
   afterEach(() => {
     global.fetch = originalFetch;
     vi.restoreAllMocks();
+  });
+
+  it('keeps providers added during credential lookup when creating Zen and Go', async () => {
+    let stored: ProviderRegistry = { schemaVersion: 1, providers: [] };
+    vi.mocked(io.loadRegistry).mockImplementation(() => structuredClone(stored));
+    vi.mocked(io.saveRegistry).mockImplementation(next => { stored = structuredClone(next); });
+    vi.spyOn(env, 'readGlobalOpencodeCredential').mockImplementation(async () => {
+      await Promise.resolve();
+      stored.providers.push({
+        id: 'new', templateId: 'custom-openai', name: 'New', enabled: false,
+        authRef: 'fixture', authType: 'api', api: {}, addedAt: '2026-12-01',
+      });
+      return 'fixture-key';
+    });
+    vi.spyOn(modelsDev, 'fetchModelsDevCache').mockResolvedValue(null);
+    vi.spyOn(models, 'getModels').mockResolvedValue({ models: [], fromCache: false });
+
+    const { refreshed } = await refreshAllProviderModels(async () => 'fixture-key');
+
+    expect(stored.providers.map(p => p.id)).toEqual(['new', 'zen', 'go']);
+    expect(refreshed.map(p => p.id)).toEqual(['zen', 'go']);
   });
 
   it.each([undefined, 'Saved during refresh'])('keeps the latest display-name override during refresh (%s)', async (latest) => {
@@ -85,6 +109,7 @@ describe('registry/refresh-models', () => {
       text: async () => JSON.stringify({ data: [{ id: 'qwen-coder', name: 'Qwen Coder' }] }),
     } as Response);
 
+    vi.mocked(io.loadRegistry).mockReturnValue(registry);
     const result = await refreshProviderModels('qwen-cloud-token-plan', 'test-key', registry);
 
     expect(result.ok).toBe(true);
@@ -121,6 +146,7 @@ describe('registry/refresh-models', () => {
       }), { status: 200 });
     }) as typeof fetch);
 
+    vi.mocked(io.loadRegistry).mockReturnValue(registry);
     const result = await refreshProviderModels('custom-claude-gw', 'test-key', registry);
 
     expect(result.ok).toBe(true);
@@ -146,6 +172,7 @@ describe('registry/refresh-models', () => {
       }],
     };
 
+    vi.mocked(io.loadRegistry).mockReturnValue(registry);
     const result = await refreshProviderModels('cline-pass', 'cline-api-key', registry);
 
     expect(result.ok).toBe(true);
@@ -416,6 +443,7 @@ describe('registry/refresh-models', () => {
         }),
       } as Response);
 
+      vi.mocked(io.loadRegistry).mockReturnValue(mockRegistry);
       const result = await refreshProviderModels('xai-oauth', 'mock_token', mockRegistry);
       expect(result.ok).toBe(true);
       expect(result.modelCount).toBe(1);
@@ -447,6 +475,7 @@ describe('registry/refresh-models', () => {
         }),
       } as Response);
 
+      vi.mocked(io.loadRegistry).mockReturnValue(mockRegistry);
       await refreshProviderModels('xai-oauth', 'mock_token', mockRegistry);
 
       const savedRegistry = vi.mocked(io.saveRegistry).mock.calls[0]?.[0] as ProviderRegistry;
@@ -475,6 +504,7 @@ describe('registry/refresh-models', () => {
         status: 401,
       } as Response);
 
+      vi.mocked(io.loadRegistry).mockReturnValue(mockRegistry);
       const result = await refreshProviderModels('xai-oauth', 'mock_token', mockRegistry);
       expect(result.ok).toBe(true);
       expect(result.modelCount).toBeGreaterThan(0); // grok-3/grok-4 from seed
@@ -483,7 +513,7 @@ describe('registry/refresh-models', () => {
 
   describe('refreshProviderModels (GitHub Copilot OAuth)', () => {
     function copilotRegistry(models?: RegistryProvider['modelsCache']): ProviderRegistry {
-      return {
+      const registry: ProviderRegistry = {
         schemaVersion: 1,
         providers: [{
           id: 'github-copilot',
@@ -501,6 +531,8 @@ describe('registry/refresh-models', () => {
           addedAt: '2026-07-19T00:00:00.000Z',
         }],
       };
+      vi.mocked(io.loadRegistry).mockReturnValue(registry);
+      return registry;
     }
 
     it('uses the safe Free allowlist when Copilot plan metadata is missing', async () => {

@@ -13,8 +13,9 @@ import { streamActivity } from '../stream-activity.js';
 // One socket per request → responses are never crossed between concurrent
 // requests (e.g. Claude Code's parallel title-generation + main inference).
 
+import { isDeepStrictEqual } from 'node:util';
 import type { FetchFunction } from '@ai-sdk/provider-utils';
-import type { RawData, WebSocket as WsWebSocket } from 'ws';
+import type { RawData } from 'ws';
 import { CODEX_RESPONSES_WEBSOCKETS_BETA } from '../constants.js';
 
 const RESPONSES_LITE_HEADER = 'x-openai-internal-codex-responses-lite';
@@ -83,6 +84,9 @@ interface FunctionCallState {
   /** Stable item id reused across added → delta → done for this one call. */
   itemId: string;
   callId: string;
+  // Never match an upstream frame against a locally generated placeholder.
+  sourceCallId?: string;
+  sourceItemId?: string;
   name: string;
   /** Argument deltas appended in arrival order. */
   args: string;
@@ -99,16 +103,27 @@ interface FunctionCallState {
   doneSeen: boolean;
   /** An authoritative `output_item.done` has been emitted downstream. */
   done: boolean;
+  /** Already paired with an item in the final output array. */
+  inOutput?: boolean;
+  rejected?: boolean;
+}
+
+interface MessageState {
+  id: string;
+  upstreamId?: string;
+  index: number;
+  text: string;
+  done: boolean;
+  inOutput?: boolean;
 }
 
 export interface ResponsesLiteNormalizeState {
   nextId: number;
-  lastMessageItemId?: string;
+  lastMessage?: MessageState;
   lastOutputIndex: number;
-  textDeltaForwarded: boolean;
-  messageAddedIds: Set<string>;
-  messageDoneIds: Set<string>;
+  messages: MessageState[];
   functionCalls: FunctionCallState[];
+  finalCallIds?: Set<string>;
   /** Last function call touched — the only anchor a delta with no identity has. */
   lastFunctionCall?: FunctionCallState;
 }
@@ -117,9 +132,7 @@ export function createResponsesLiteNormalizeState(): ResponsesLiteNormalizeState
   return {
     nextId: 1,
     lastOutputIndex: 0,
-    textDeltaForwarded: false,
-    messageAddedIds: new Set(),
-    messageDoneIds: new Set(),
+    messages: [],
     functionCalls: [],
   };
 }
@@ -152,42 +165,63 @@ interface FunctionCallHint {
   itemId?: string;
   callId?: string;
   outputIndex?: number;
+  name?: string;
 }
 
-/**
- * Find the call a frame belongs to, or start tracking a new one.
- *
- * Identity is checked strongest-first (`call_id`, then item id, then output
- * index). A frame carrying no identity at all belongs to the most recently
- * touched call. An output-index match is rejected when both sides know a
- * *different* `call_id`, so two calls can never merge.
- */
-function resolveFunctionCall(state: ResponsesLiteNormalizeState, hint: FunctionCallHint): FunctionCallState {
-  if (hint.callId) {
-    const byCallId = state.functionCalls.find(entry => entry.callId === hint.callId);
-    if (byCallId) return byCallId;
+/** Match upstream IDs first. A reused index identifies an open call, or
+ * a unique earlier call when the final output repeats it with missing IDs. */
+function resolveFunctionCall(
+  state: ResponsesLiteNormalizeState,
+  hint: FunctionCallHint,
+  phase: 'added' | 'arguments' | 'done' | 'completed',
+): FunctionCallState | undefined {
+  const { callId, itemId, outputIndex } = hint;
+  const calls = state.functionCalls;
+  const compatible = (entry: FunctionCallState) =>
+    !(callId && entry.sourceCallId && entry.sourceCallId !== callId)
+    && !(itemId && entry.sourceItemId && entry.sourceItemId !== itemId);
+  const byCall = callId ? calls.find(c => c.sourceCallId === callId) : undefined;
+  const byItem = itemId ? calls.find(c => c.sourceItemId === itemId) : undefined;
+  if (byCall && byItem && byCall !== byItem) return undefined;
+  let match = byCall ?? byItem;
+  if (match && !compatible(match)) return undefined;
+  if (!match && phase !== 'added') {
+    if (phase === 'completed') {
+      // The final list can omit earlier reasoning items and shift indexes.
+      // Pair only once, and fail closed if repeated calls are indistinguishable.
+      const entries = calls.filter(c => !c.inOutput && compatible(c)
+        && (!hint.name || !c.name || c.name === hint.name));
+      const indexed = entries.filter(c => c.outputIndex === outputIndex);
+      const possible = indexed.length ? indexed : entries;
+      if (possible.length > 1) return undefined;
+      match = possible[0];
+    } else {
+      const active = (c: FunctionCallState) => !c.doneSeen && compatible(c)
+        && (outputIndex === undefined || c.outputIndex === outputIndex);
+      if (outputIndex === undefined && state.lastFunctionCall && active(state.lastFunctionCall)) {
+        match = state.lastFunctionCall;
+      } else {
+        for (let i = calls.length - 1; i >= 0; i--) {
+          if (active(calls[i])) { match = calls[i]; break; }
+        }
+      }
+      // A second sparse done without a new start may be a replay. Do not
+      // synthesize a second action unless the two have distinct identities.
+      if (!match && phase === 'done' && calls.some(c => c.doneSeen && compatible(c)
+        && (outputIndex === undefined || c.outputIndex === outputIndex))) return undefined;
+    }
   }
-  if (hint.itemId) {
-    const byItemId = state.functionCalls.find(entry => entry.itemId === hint.itemId);
-    if (byItemId) return byItemId;
+  if (match) {
+    if (callId) match.callId = match.sourceCallId = callId;
+    if (itemId) match.sourceItemId = itemId;
+    return match;
   }
-  if (hint.outputIndex !== undefined) {
-    // An index can be reused across sequential calls, so it identifies at most
-    // the call *currently open* at that index. Search newest-first and prefer a
-    // call that has not completed — matching the oldest entry would send a
-    // second call's argument deltas to the first one.
-    const open = [...state.functionCalls].reverse().find(entry => (
-      entry.outputIndex === hint.outputIndex
-      && !entry.done
-      && !(hint.callId && entry.callId !== hint.callId)
-    ));
-    if (open) return open;
-  }
-  if (hint.callId === undefined && hint.itemId === undefined && hint.outputIndex === undefined && state.lastFunctionCall) {
-    return state.lastFunctionCall;
-  }
+  let id = itemId ?? nextId(state, 'fc');
+  while (calls.some(c => c.itemId === id)) id = nextId(state, 'fc');
   const entry: FunctionCallState = {
-    itemId: hint.itemId ?? nextId(state, 'fc'),
+    itemId: id,
+    sourceItemId: itemId,
+    sourceCallId: callId,
     callId: hint.callId ?? hint.itemId ?? nextId(state, 'call'),
     name: '',
     args: '',
@@ -207,18 +241,18 @@ function absorbFunctionItem(entry: FunctionCallState, item: Record<string, unkno
   entry.upstream = { ...entry.upstream, ...item };
   const name = asString(item.name);
   if (name) entry.name = name;
-  const callId = asString(item.call_id);
-  if (callId) entry.callId = callId;
   // `added` carries `arguments: ''` as a placeholder — only done/completed items
   // are authoritative about the final argument string.
-  if (authoritative && typeof item.arguments === 'string') entry.upstreamArgs = item.arguments;
+  if (authoritative) entry.upstreamArgs = asString(item.arguments) ?? entry.upstreamArgs;
 }
 
 /** The argument string to complete this call with, or undefined if unknowable. */
 function resolveFunctionArgs(entry: FunctionCallState): string | undefined {
-  if (entry.upstreamArgs) return entry.upstreamArgs;
-  if (entry.args) return entry.args;
-  return entry.upstreamArgs;
+  const args = entry.upstreamArgs || entry.args;
+  if (!args) return undefined;
+  // A partial delta stream can still be repaired by completed.output.
+  try { return isRecord(JSON.parse(args)) ? args : undefined; }
+  catch { return undefined; }
 }
 
 function functionItemPayload(entry: FunctionCallState, extra: Record<string, unknown>): Record<string, unknown> {
@@ -243,6 +277,7 @@ function functionAddedEvent(entry: FunctionCallState): Record<string, unknown> {
 
 function functionDoneEvent(entry: FunctionCallState, args: string): Record<string, unknown> {
   entry.done = true;
+  entry.upstreamArgs = args;
   return {
     type: 'response.output_item.done',
     output_index: entry.outputIndex,
@@ -255,8 +290,13 @@ function functionDoneEvent(entry: FunctionCallState, args: string): Record<strin
  * identity and arguments. Returns nothing when the call is already complete —
  * that is what keeps `response.completed` recovery from duplicating a tool call.
  */
-function completeFunctionCall(entry: FunctionCallState, args: string): unknown[] {
+function completeFunctionCall(entry: FunctionCallState, args: string, state: ResponsesLiteNormalizeState): unknown[] {
   if (entry.done) return [];
+  if (!entry.sourceCallId) {
+    while (state.finalCallIds?.has(entry.callId) || state.functionCalls.some(c => c !== entry && c.callId === entry.callId)) {
+      entry.callId = nextId(state, 'call');
+    }
+  }
   const events: unknown[] = [];
   if (!entry.added) events.push(functionAddedEvent(entry));
   if (!entry.deltaForwarded && args.length > 0) {
@@ -284,68 +324,146 @@ function messageText(item: Record<string, unknown>): string {
   return out;
 }
 
-function synthesizeMessage(item: Record<string, unknown>, outputIndex: number, state: ResponsesLiteNormalizeState): unknown[] {
-  const text = messageText(item);
-  if (!text) return [];
-  const id = asString(item.id) ?? nextId(state, 'msg');
-  state.lastMessageItemId = id;
-  state.textDeltaForwarded = true;
-  state.messageAddedIds.add(id);
-  state.messageDoneIds.add(id);
-  return [
-    { type: 'response.output_item.added', output_index: outputIndex, item: { type: 'message', id } },
-    { type: 'response.output_text.delta', item_id: id, delta: text },
-    { type: 'response.output_item.done', output_index: outputIndex, item: { type: 'message', id } },
-  ];
+// A progress message is not evidence that the final answer was streamed.
+// Keep the id already exposed to the SDK even if a real id arrives late.
+function messageEvents(
+  state: ResponsesLiteNormalizeState, event: Record<string, unknown>,
+  item: Record<string, unknown>, index?: number,
+): unknown[] {
+  const added = event.type === 'response.output_item.added';
+  const delta = event.type === 'response.output_text.delta';
+  const final = event.type === undefined;
+  const upstreamId = asString(delta ? event.item_id : item.id);
+  let text = delta || added ? '' : messageText(item);
+  let message = upstreamId ? state.messages.find(m => m.upstreamId === upstreamId) : undefined;
+  if (!message && !added) {
+    const fits = (m: MessageState) => !m.inOutput && (!upstreamId || !m.upstreamId)
+      && (!text || text.startsWith(m.text)) && (!m.done || (!delta && !!text));
+    if (index === undefined) {
+      if (state.lastMessage && fits(state.lastMessage)) message = state.lastMessage;
+    } else {
+      message = state.messages.find(m => !m.done && m.index === index && fits(m))
+        ?? state.messages.find(m => m.index === index && fits(m));
+    }
+    // Terminal output can omit earlier items, changing the index of an
+    // anonymous block. Pair it only once, even when two messages repeat.
+    if (!message && final && text) message = state.messages.find(m => !m.upstreamId && m.text && fits(m));
+    if (message) message.upstreamId ??= upstreamId;
+  }
+  const events: unknown[] = [];
+  // Some snapshots extend an already closed block. The SDK cannot accept
+  // deltas for a closed id, so send just the new suffix in a fresh block.
+  if (message?.done) {
+    if (final) message.inOutput = true;
+    if (!text.startsWith(message.text) || text.length <= message.text.length) return [];
+    text = text.slice(message.text.length);
+    message.text += text;
+    message = undefined;
+  }
+  if (!message) {
+    if (!added && !delta && !text) return [];
+    let id = upstreamId ?? nextId(state, 'msg');
+    while (state.messages.some(m => m.id === id)) id = nextId(state, 'msg');
+    message = { id, upstreamId, index: index ?? state.lastOutputIndex, text: '', done: false };
+    state.messages.push(message);
+    events.push({ ...(added ? event : {}), type: 'response.output_item.added', output_index: message.index,
+      item: added ? { ...item, id } : { type: 'message', id } });
+  }
+  state.lastMessage = message;
+  if (final) message.inOutput = true;
+  state.lastOutputIndex = message.index;
+  if (delta) {
+    const chunk = typeof event.delta === 'string' ? event.delta : '';
+    message.text += chunk;
+    events.push({ ...event, item_id: message.id, delta: chunk });
+  } else if (!added) {
+    if (text.length > message.text.length && text.startsWith(message.text)) {
+      events.push({ type: 'response.output_text.delta', item_id: message.id, delta: text.slice(message.text.length) });
+      message.text = text;
+    }
+    message.done = true;
+    events.push({ ...event, type: 'response.output_item.done', output_index: message.index, item: { ...item, id: message.id } });
+  }
+  return events;
 }
 
-function synthesizeFunctionCall(item: Record<string, unknown>, outputIndex: number, state: ResponsesLiteNormalizeState): unknown[] {
+function incompleteCall(entry?: FunctionCallState) {
+  return normalizeErrorEvent({ error: {
+    type: 'invalid_response', code: 'incomplete_function_call',
+    message: 'Incomplete or ambiguous upstream function call' + (entry ? ' "' + entry.callId + '"' : '') + '.',
+  } });
+}
+
+// Accept equivalent JSON and let a complete final snapshot repair a fragment.
+function contradictsInput(entry: FunctionCallState, input: unknown): boolean {
+  const previous = entry.upstreamArgs;
+  if (!previous || typeof input !== 'string' || !input || input === previous) return false;
+  try { return !isDeepStrictEqual(JSON.parse(input), JSON.parse(previous)); }
+  catch { return entry.done; }
+}
+
+function functionEvents(
+  state: ResponsesLiteNormalizeState, event: Record<string, unknown>,
+  item: Record<string, unknown>, outputIndex: number | undefined,
+  phase: 'added' | 'done' | 'completed',
+): unknown[] {
   const entry = resolveFunctionCall(state, {
-    itemId: asString(item.id),
-    callId: asString(item.call_id),
-    outputIndex,
-  });
-  absorbFunctionItem(entry, item, true);
+    itemId: asString(item.id), callId: asString(item.call_id), name: asString(item.name), outputIndex,
+  }, phase);
+  if (!entry) return [incompleteCall()];
+  if (phase === 'completed') entry.inOutput = true;
+  if (entry.name && asString(item.name) && item.name !== entry.name) return [incompleteCall(entry)];
+  if (phase !== 'added' && ((item.status != null && item.status !== 'completed') || contradictsInput(entry, item.arguments))) {
+    // Delay failure until a nominal success. An incomplete response may
+    // still have a legitimate reason such as the output token limit.
+    entry.rejected = true;
+    entry.doneSeen = true;
+  }
+  if (entry.done || entry.rejected) return [];
+  absorbFunctionItem(entry, item, phase !== 'added');
   state.lastFunctionCall = entry;
   state.lastOutputIndex = entry.outputIndex;
-  const args = resolveFunctionArgs(entry);
-  if (args === undefined) {
-    // `completed.output` is authoritative for identity but still omitted the
-    // arguments. Defaulting to `""` here would fabricate the very call the
-    // deferral path exists to avoid — mark it seen so it is reported instead.
-    entry.doneSeen = true;
-    return [];
+  // The SDK correlates tool-input-start and tool-call by call_id. Do not
+  // publish a placeholder that a late upstream ID would invalidate.
+  if (phase === 'added') {
+    if (entry.added || !entry.sourceCallId || !entry.name) return [];
+    return [{ ...event, ...functionAddedEvent(entry) }];
   }
-  return completeFunctionCall(entry, args);
+  entry.doneSeen = true;
+  if (!entry.name || (!entry.sourceCallId && phase !== 'completed')) return [];
+  const args = resolveFunctionArgs(entry);
+  if (!args) return [];
+  if (phase === 'completed') return completeFunctionCall(entry, args, state);
+  const events: unknown[] = [];
+  if (!entry.added) events.push(functionAddedEvent(entry));
+  events.push({ ...event, ...functionDoneEvent(entry, args) });
+  return events;
 }
 
-function recoverFromCompletedOutput(response: Record<string, unknown>, state: ResponsesLiteNormalizeState): unknown[] {
+function recoverFromCompletedOutput(
+  response: Record<string, unknown>, state: ResponsesLiteNormalizeState, complete: boolean,
+): unknown[] {
   const recovered: unknown[] = [];
   if (Array.isArray(response.output)) {
+    for (const item of response.output) {
+      if (isRecord(item) && typeof item.call_id === 'string') (state.finalCallIds ??= new Set()).add(item.call_id);
+    }
     response.output.forEach((item, index) => {
-      if (!isRecord(item) || typeof item.type !== 'string') return;
-      if (item.type === 'message' && !state.textDeltaForwarded) {
-        recovered.push(...synthesizeMessage(item, index, state));
-      } else if (item.type === 'function_call') {
-        recovered.push(...synthesizeFunctionCall(item, index, state));
+      if (!isRecord(item)) return;
+      if (item.type === 'message') {
+        recovered.push(...messageEvents(state, {}, item, index));
+      } else if (complete && item.type === 'function_call') {
+        recovered.push(...functionEvents(state, {}, item, index, 'completed'));
       }
     });
   }
-  // Upstream said these calls were done but never supplied arguments, and
-  // `response.completed` did not repeat them either. There is no honest
-  // completion available: `arguments: ""` is not valid JSON and would recreate
-  // the empty-argument tool call this normalization exists to prevent. Report
-  // the malformed stream instead of inventing one.
+  if (!complete) return recovered;
   for (const entry of state.functionCalls) {
-    if (entry.done || !entry.doneSeen) continue;
-    recovered.push(normalizeErrorEvent({
-      error: {
-        type: 'invalid_response',
-        code: 'incomplete_function_call',
-        message: `Provider ended the response without arguments for function call "${entry.callId}"`
-          + `${entry.name ? ` (${entry.name})` : ''}.`,
-      },
-    }));
+    if (entry.rejected) return [...recovered, incompleteCall(entry)];
+    if (entry.done) continue;
+    const args = entry.doneSeen && entry.name && resolveFunctionArgs(entry);
+    if (!args) return [...recovered, incompleteCall(entry)];
+    recovered.push(...completeFunctionCall(entry, args, state));
   }
   return recovered;
 }
@@ -364,23 +482,9 @@ export function normalizeResponsesLiteEvent(event: unknown, state: ResponsesLite
   if (event.type === 'response.output_item.added' && isRecord(event.item)) {
     const outputIndex = typeof event.output_index === 'number' ? event.output_index : state.lastOutputIndex;
     state.lastOutputIndex = outputIndex;
-    if (event.item.type === 'message') {
-      const id = asString(event.item.id) ?? nextId(state, 'msg');
-      state.lastMessageItemId = id;
-      state.messageAddedIds.add(id);
-      return [{ ...event, output_index: outputIndex, item: { ...event.item, id } }];
-    }
+    if (event.item.type === 'message') return messageEvents(state, event, event.item, outputIndex);
     if (event.item.type === 'function_call') {
-      const entry = resolveFunctionCall(state, {
-        itemId: asString(event.item.id),
-        callId: asString(event.item.call_id),
-        outputIndex,
-      });
-      absorbFunctionItem(entry, event.item, false);
-      entry.outputIndex = outputIndex;
-      entry.added = true;
-      state.lastFunctionCall = entry;
-      return [{ ...event, output_index: outputIndex, item: functionItemPayload(entry, { arguments: '' }) }];
+      return functionEvents(state, event, event.item, outputIndex, 'added');
     }
     return [{ ...event, output_index: outputIndex }];
   }
@@ -388,76 +492,52 @@ export function normalizeResponsesLiteEvent(event: unknown, state: ResponsesLite
   if (event.type === 'response.output_item.done' && isRecord(event.item)) {
     const outputIndex = typeof event.output_index === 'number' ? event.output_index : state.lastOutputIndex;
     if (event.item.type === 'function_call') {
-      const entry = resolveFunctionCall(state, {
-        itemId: asString(event.item.id),
-        callId: asString(event.item.call_id),
-        outputIndex,
-      });
-      absorbFunctionItem(entry, event.item, true);
-      entry.outputIndex = outputIndex;
-      entry.doneSeen = true;
-      state.lastFunctionCall = entry;
-      state.lastOutputIndex = outputIndex;
-      const args = resolveFunctionArgs(entry);
-      // Nothing to complete with, and no name to complete under: defer to the
-      // authoritative `response.completed.output` instead of fabricating a call.
-      if (args === undefined || !entry.name) return [];
-      if (entry.done) return [];
-      const events: unknown[] = [];
-      if (!entry.added) events.push(functionAddedEvent(entry));
-      events.push({ ...event, output_index: outputIndex, item: functionItemPayload(entry, { arguments: args, status: 'completed' }) });
-      entry.done = true;
-      return events;
+      return functionEvents(state, event, event.item, typeof event.output_index === 'number' ? outputIndex : undefined, 'done');
     }
     if (event.item.type === 'message') {
-      const id = asString(event.item.id) ?? state.lastMessageItemId ?? nextId(state, 'msg');
-      state.lastMessageItemId = id;
-      state.messageDoneIds.add(id);
-      return [{ ...event, output_index: outputIndex, item: { ...event.item, id } }];
+      return messageEvents(state, event, event.item, typeof event.output_index === 'number' ? event.output_index : undefined);
     }
     return [{ ...event, output_index: outputIndex }];
   }
 
   if (event.type === 'response.output_text.delta') {
-    const itemId = asString(event.item_id) ?? state.lastMessageItemId ?? nextId(state, 'msg');
-    state.lastMessageItemId = itemId;
-    state.textDeltaForwarded = true;
-    const events: unknown[] = [];
-    if (!state.messageAddedIds.has(itemId)) {
-      events.push({
-        type: 'response.output_item.added',
-        output_index: state.lastOutputIndex,
-        item: { type: 'message', id: itemId },
-      });
-      state.messageAddedIds.add(itemId);
-    }
-    events.push({ ...event, item_id: itemId, delta: typeof event.delta === 'string' ? event.delta : '' });
-    return events;
+    return messageEvents(state, event, {}, typeof event.output_index === 'number' ? event.output_index : undefined);
   }
 
-  if (event.type === 'response.function_call_arguments.delta') {
+  if (event.type === 'response.function_call_arguments.delta' || event.type === 'response.function_call_arguments.done') {
     const entry = resolveFunctionCall(state, {
-      itemId: asString(event.item_id),
+      itemId: asString(event.item_id), callId: asString(event.call_id),
       outputIndex: typeof event.output_index === 'number' ? event.output_index : undefined,
-    });
-    const delta = typeof event.delta === 'string' ? event.delta : '';
-    entry.args += delta;
-    entry.deltaForwarded = true;
+    }, 'arguments');
+    if (!entry) return [incompleteCall()];
+    if (event.type === 'response.function_call_arguments.done' && contradictsInput(entry, event.arguments)) {
+      entry.rejected = true;
+      return [];
+    }
+    if (entry.done) return [];
     state.lastFunctionCall = entry;
     state.lastOutputIndex = entry.outputIndex;
+    if (event.type === 'response.function_call_arguments.done') {
+      entry.upstreamArgs = asString(event.arguments) ?? entry.upstreamArgs;
+      return entry.added ? [{ ...event, item_id: entry.itemId, output_index: entry.outputIndex }] : [];
+    }
+    const delta = typeof event.delta === 'string' ? event.delta : '';
+    entry.args += delta;
+    // Preserve standalone fragments even on an early socket close. The SDK
+    // ignores them unless another tool already occupies this output index.
+    if (!entry.added && state.functionCalls.some(c => c.added && !c.done && c.outputIndex === entry.outputIndex)) return [];
+    entry.deltaForwarded = true;
     return [{ ...event, item_id: entry.itemId, output_index: entry.outputIndex, delta }];
   }
 
   if (event.type === 'response.completed' || event.type === 'response.incomplete') {
     const response = isRecord(event.response) ? event.response : {};
-    const recovered = recoverFromCompletedOutput(response, state);
-    if (state.lastMessageItemId && state.textDeltaForwarded && !state.messageDoneIds.has(state.lastMessageItemId)) {
-      recovered.push({
-        type: 'response.output_item.done',
-        output_index: state.lastOutputIndex,
-        item: { type: 'message', id: state.lastMessageItemId },
-      });
-      state.messageDoneIds.add(state.lastMessageItemId);
+    const recovered = recoverFromCompletedOutput(response, state, event.type === 'response.completed');
+    for (const message of state.messages) {
+      if (message.done) continue;
+      recovered.push({ type: 'response.output_item.done', output_index: message.index,
+        item: { type: 'message', id: message.id } });
+      message.done = true;
     }
     return [...recovered, event];
   }
@@ -550,7 +630,8 @@ export function createResponsesWebSocketFetch(wsUrl: string, log?: (msg: string)
     const outgoing = JSON.stringify({ type: 'response.create', ...payload });
 
     const encoder = new TextEncoder();
-    let socket: WsWebSocket;
+    const signal = init?.signal;
+    let release: () => void;
     const activity = streamActivity.getStore();
     let frameCount = 0;
     let closed = false;
@@ -558,10 +639,18 @@ export function createResponsesWebSocketFetch(wsUrl: string, log?: (msg: string)
 
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
+        if (signal?.aborted) { controller.close(); return; }
+        // Let ws abort rejected upgrades and emit a status-only error. Listening
+        // for unexpected-response disables that cleanup, even for a stalled body.
+        const socket = new WebSocket(wsUrl, { headers });
         const close = () => {
           if (closed) return;
+          release();
+          controller.close();
+        };
+        release = () => {
           closed = true;
-          try { controller.close(); } catch { /* already closed */ }
+          signal?.removeEventListener('abort', close);
           try { socket.close(); } catch { /* ignore */ }
         };
         const fail = (message: string) => {
@@ -575,15 +664,10 @@ export function createResponsesWebSocketFetch(wsUrl: string, log?: (msg: string)
           close();
         };
 
-        socket = new WebSocket(wsUrl, { headers });
-
         socket.on('open', () => {
           if (closed) { socket.close(); return; }
           debug(`open — sending ${outgoing.length}B payload`);
           socket.send(outgoing);
-        });
-        socket.on('unexpected-response', (_req, res) => {
-          debug(`unexpected-response status=${res.statusCode}`);
         });
 
         socket.on('message', (data: RawData) => {
@@ -617,20 +701,13 @@ export function createResponsesWebSocketFetch(wsUrl: string, log?: (msg: string)
         socket.on('error', (err: Error) => fail(err.message));
         socket.on('close', (code: number, reason: Buffer) => {
           debug(`close code=${code} frames=${frameCount}${reason?.length ? ` reasonChars=${reason.length}` : ''}`);
-          if (closed) return;
-          if (code === 1000 || code === 1005) { close(); return; }
-          fail(`WebSocket closed (${code})${reason?.length ? `: ${reason.toString('utf8')}` : ''}`);
+          fail(`WebSocket closed before a terminal response (${code})`);
         });
 
-        const signal = init?.signal;
-        if (signal) {
-          if (signal.aborted) { close(); return; }
-          signal.addEventListener('abort', close, { once: true });
-        }
+        signal?.addEventListener('abort', close, { once: true });
       },
       cancel() {
-        closed = true;
-        try { socket?.close(); } catch { /* ignore */ }
+        if (!closed) release();
       },
     });
 

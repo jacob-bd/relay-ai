@@ -1,4 +1,13 @@
 // src/registry/validate.ts
+import { isDeepStrictEqual } from 'node:util';
+import type { RegistryProvider } from './types.js';
+
+/** Only the account and its endpoint matter here. Names and model preferences can change independently. */
+export function sameProviderTarget(current: RegistryProvider, expected: RegistryProvider): boolean {
+  return current.id === expected.id && current.addedAt === expected.addedAt
+    && current.templateId === expected.templateId && current.authRef === expected.authRef
+    && current.authType === expected.authType && isDeepStrictEqual(current.api, expected.api);
+}
 
 /** Stable provider slug: lowercase alphanumeric + internal hyphens. */
 export const PROVIDER_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;

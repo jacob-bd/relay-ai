@@ -210,28 +210,19 @@ model = "claude-sonnet-4-6"
 model_provider = "openai"
 openai_base_url = "http://127.0.0.1:<random-port>/v1"
 model_catalog_json = "/Users/you/.relay-ai/codex/app-models-anthropic.json"
-model_context_window = 1000000
-model_auto_compact_token_limit = 700000
-thread_unload_delay_secs = 172800
 ```
 
-`model_context_window` tells Codex the model's actual context limit. `model_auto_compact_token_limit` (set to 70% of the limit) tells Codex when to trigger auto-compaction, leaving enough headroom for the compaction request itself to succeed. Both fields are removed on restore.
+The model catalog supplies each model's context window. Relay leaves your own `model_context_window` and `model_auto_compact_token_limit` settings alone.
 
-#### Idle conversations and `thread_unload_delay_secs`
+#### Switching between the phone and desktop
 
-`thread_unload_delay_secs` (48 hours, `172800`) controls how long Codex keeps a conversation loaded after you switch away from it. Codex's default is 30 minutes. Once it unloads the conversation, the ChatGPT app still treats it as loaded, and your next message fails with `Error submitting message — thread not found: <id>` until the app is restarted. Your conversation is not lost; it is still saved on disk.
+Launch normally with `relay-ai codex-app`. Relay leaves `thread_unload_delay_secs` alone. Codex uses your own value if you set one, or its default of 30 minutes after the last client leaves a thread.
 
-**To change it:** set your own value in `~/.codex/config.toml` before running `relay-ai codex-app`:
+**“This is open in another app. Close it there to continue here”** means another app server may still hold the thread's writer lock. The desktop app and the phone's remote-control daemon run separate servers. A task can finish while its thread stays loaded. Switching away may also leave the desktop subscribed for a while, so handoff can take longer than 30 minutes.
 
-```toml
-thread_unload_delay_secs = 604800   # 7 days
-```
+Earlier Relay versions raised the delay to 48 hours to avoid a “thread not found” error on desktop. In isolated tests, the Mac client (26.1218.51550) reopened an unloaded thread before sending. Relay still restores the original setting when recovering an interrupted session from an older version. Threads already loaded by a running server keep their previous delay.
 
-- A value **above 48 hours** is kept as-is.
-- A value **below 48 hours** is raised to 48 hours for the session (a short value would bring the error back).
-- At the end of the session (Ctrl+C or `--restore`) your original value is put back, or the key is removed if you had none.
-
-Cost of a longer delay: each conversation you open stays loaded until the app quits, using roughly 15–30 MB. Quitting the app clears everything regardless of the delay.
+If the phone daemon holds the lock, **wait for phone-started tasks to finish first.** Running `codex app-server daemon stop` interrupts those tasks and releases only the daemon's locks. Never delete lock files. See [troubleshooting](TROUBLESHOOTING.md#codex-says-this-is-open-in-another-app).
 
 The app deliberately keeps `model_provider = "openai"` and redirects the built-in provider with `openai_base_url`. Codex records the provider on every local thread and filters its history by provider; using a separate custom provider would hide existing OpenAI/ChatGPT threads while a relay-ai session is active. No conversations are deleted.
 
@@ -431,7 +422,7 @@ When the ChatGPT account signed in to the Codex app reaches its usage limit, the
 
 Your conversations are stored on your computer, so with any of these options you can reopen the stuck conversation, pick a Relay model, and continue.
 
-**On macOS, Native + Relay handles this for you:**
+**Use Native + Relay on macOS, Windows or Linux.**
 
 ```bash
 relay-ai codex-app --with-native
@@ -442,12 +433,14 @@ This also applies when you choose **Native + Relay** in the launch prompt or in 
 - **What it does:** when OpenAI reports that your plan is out, Relay changes the copy of that message the app window reads to "99% used", so the app's own "out of usage" banner is hidden. The Relay terminal tells you instead. Native GPT models, voice and other ChatGPT features still fail with OpenAI's own usage error, because OpenAI's servers enforce the real limit. Automatic chat titles may not appear.
 - **When it stops:** every usage message is judged on its own, and nothing is changed while you have usage left. Once OpenAI reports usage again, messages pass through unchanged. Relay also asks the app to refresh just after the reported reset time.
 - **What it touches:** nothing on disk. ChatGPT is started with a private debugging pipe (no network port), and the change lasts only while that window is open. Keep the terminal open: if Relay stops, ChatGPT closes too. If you quit ChatGPT and reopen it yourself, or the app restarts to update, the change is gone; launch it through Relay again.
+- **On Linux**, start Relay from a terminal in your desktop session. Update ChatGPT if Send stays blocked. We verified the simulated limit and reset on Ubuntu 24.04 with ChatGPT 26.1218.51550. The same test timed out on 26.924.22138.
+- **On Windows**, Relay launches the desktop program directly, including for Microsoft Store installations. If Relay cannot find or start the program, it warns you and uses the normal app shortcut. In that case Send may still be blocked.
 - **Permissions:** because ChatGPT is started from your terminal, macOS may show requests (for example for computer use) under the terminal's name. Allowing one grants it to the terminal app.
 - **Risks:** a ChatGPT update can break it, and OpenAI may object to the app being shown altered usage. Relay warns you when it can't read the app's usage, and opens ChatGPT normally if this way of starting it fails. To avoid it altogether, use `--relay-only`.
 
 The `--codex-usage-unlock` flag from 0.22.22 is no longer needed. It is still accepted, but only prints a notice.
 
-**On Windows and Linux, or in Relay-only mode, use one of these:**
+**In Relay-only mode or if Relay opens ChatGPT normally, use one of these options.**
 
 **Option A — sign in with an API key (no ChatGPT account):**
 

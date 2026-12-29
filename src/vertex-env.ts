@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { getVertexModelsPath } from './paths.js';
+import { getConfigPath, getLegacyAppHome, getVertexModelsPath } from './paths.js';
 
 export interface VertexModelEntry {
   id: string;
@@ -62,8 +62,14 @@ export function hasApplicationDefaultCredentials(
 }
 
 export function loadVertexModelEntries(env: EnvLike = process.env): VertexModelEntry[] {
-  const configPath = getVertexModelsPath(env);
-  if (!existsSync(configPath)) return DEFAULT_VERTEX_MODELS;
+  let configPath = getVertexModelsPath(env);
+  if (!existsSync(configPath)) {
+    // Match ensureAppHomeMigrated when reading a legacy profile without moving it.
+    const legacy = getLegacyAppHome(env);
+    if (existsSync(getConfigPath(env)) || !existsSync(join(legacy, 'config.json'))) return DEFAULT_VERTEX_MODELS;
+    configPath = join(legacy, 'vertex-models.json');
+    if (!existsSync(configPath)) return DEFAULT_VERTEX_MODELS;
+  }
 
   try {
     const parsed = JSON.parse(readFileSync(configPath, 'utf8'));

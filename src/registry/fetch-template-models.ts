@@ -8,7 +8,7 @@ import type { CachedModel } from './types.js';
 import { makeTraceLogger, getProviderDebugLogPath } from '../trace-log.js';
 import { wireApiKey } from '../no-key-sentinel.js';
 import { mergeHeaders } from '../opencode-session.js';
-import { classifyFreeStatus, isFreeStatus } from '../free-models.js';
+import { classifyFreeStatus, isFreeStatus, isPaidCost } from '../free-models.js';
 import { clampModelTimeoutMs, endpointModelTimeoutMs } from './endpoint-timeout.js';
 import { isUntrustedCertificateError, untrustedCertificateMessage, UNTRUSTED_CERTIFICATE_CODE } from '../tls-trust.js';
 
@@ -61,10 +61,10 @@ function modelsUrl(baseUrl: string, template: ProviderTemplate): string {
   return `${trimmed}/v1/models`;
 }
 
-function toNumber(value: string | number | undefined): number | undefined {
-  if (value === undefined) return undefined;
+function toNumber(value: unknown): number | undefined {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return undefined;
   const num = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(num) ? num : undefined;
+  return Number.isFinite(num) && num >= 0 ? num : undefined;
 }
 
 function perMillion(value: number | undefined): number | undefined {
@@ -72,45 +72,50 @@ function perMillion(value: number | undefined): number | undefined {
   return Number((value * 1_000_000).toPrecision(12));
 }
 
-function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedModel['cost'] | undefined {
-  if (!pricing) return undefined;
+// null means malformed, distinct from a provider that doesn't publish a price.
+function parseNativePricing(pricing: ProviderModelListRow['pricing']): CachedModel['cost'] | null {
+  if (pricing == null) return undefined;
+  if (typeof pricing !== 'object' || Array.isArray(pricing)) return null;
 
-  const inputPerToken =
-    toNumber(pricing.prompt) ??
-    toNumber(pricing.input) ??
-    toNumber(pricing.input_cost_per_token) ??
-    toNumber(pricing.inputCostPerToken);
-  const outputPerToken =
-    toNumber(pricing.completion) ??
-    toNumber(pricing.output) ??
-    toNumber(pricing.output_cost_per_token) ??
-    toNumber(pricing.outputCostPerToken);
-
-  const inputPerMillion =
-    toNumber(pricing.input_per_1m_tokens) ??
-    toNumber(pricing.input_per_million) ??
-    toNumber(pricing.inputPer1MTokens);
-  const outputPerMillion =
-    toNumber(pricing.output_per_1m_tokens) ??
-    toNumber(pricing.output_per_million) ??
-    toNumber(pricing.outputPer1MTokens);
-
-  const input = perMillion(inputPerToken) ?? inputPerMillion;
-  const output = perMillion(outputPerToken) ?? outputPerMillion;
-  if (input === undefined && output === undefined) return undefined;
-
+  // Try all aliases in provider order. An omitted side can default to zero,
+  // but an explicitly malformed price cannot establish free access.
+  const price = (perToken: unknown[], perMillionFields: unknown[]) => {
+    let fallback: 0 | null | undefined;
+    let unpublished = false;
+    for (const fields of [perToken, perMillionFields]) {
+      for (const raw of fields) {
+        if (raw === undefined) continue;
+        if (raw === null) { unpublished = true; continue; }
+        const value = fields === perToken ? perMillion(toNumber(raw)) : toNumber(raw);
+        if (value && Number.isFinite(value)) return value;
+        if (value !== 0) fallback = null;
+        else if (fallback === undefined) fallback = 0;
+      }
+    }
+    return fallback === undefined && unpublished ? null : fallback;
+  };
+  const input = price(
+    [pricing.prompt, pricing.input, pricing.input_cost_per_token, pricing.inputCostPerToken],
+    [pricing.input_per_1m_tokens, pricing.input_per_million, pricing.inputPer1MTokens],
+  );
+  const output = price(
+    [pricing.completion, pricing.output, pricing.output_cost_per_token, pricing.outputCostPerToken],
+    [pricing.output_per_1m_tokens, pricing.output_per_million, pricing.outputPer1MTokens],
+  );
+  // Providers send null for a cache price they do not have. That says nothing about billing.
+  const listed = (...values: unknown[]) => values.filter(value => value !== null);
+  const cacheRead = price(listed(pricing.input_cache_read, pricing.cache_read), listed(pricing.cache_read_input_per_million));
+  const cacheWrite = price(listed(pricing.input_cache_write, pricing.cache_write), listed(pricing.cache_write_input_per_million));
   const cost: CachedModel['cost'] = {
     input: input ?? 0,
     output: output ?? 0,
+    ...(cacheRead != null ? { cache_read: cacheRead } : {}),
+    ...(cacheWrite != null ? { cache_write: cacheWrite } : {}),
   };
-
-  const cacheRead = perMillion(toNumber(pricing.input_cache_read) ?? toNumber(pricing.cache_read))
-    ?? toNumber(pricing.cache_read_input_per_million);
-  const cacheWrite = perMillion(toNumber(pricing.input_cache_write) ?? toNumber(pricing.cache_write))
-    ?? toNumber(pricing.cache_write_input_per_million);
-  if (cacheRead !== undefined) cost.cache_read = cacheRead;
-  if (cacheWrite !== undefined) cost.cache_write = cacheWrite;
-
+  // A single positive rate proves billing even when a sibling field is corrupt.
+  if (isPaidCost(cost)) return cost;
+  if ([input, output, cacheRead, cacheWrite].includes(null)) return null;
+  if (input === undefined && output === undefined) return undefined;
   return cost;
 }
 
@@ -122,8 +127,11 @@ function parseCloudflarePricing(priceValue: unknown): CachedModel['cost'] | unde
     if (typeof item !== 'object' || !item) continue;
     const row = item as Record<string, unknown>;
     const unit = String(row.unit || '').toLowerCase();
-    const price = Number(row.price);
-    if (!Number.isFinite(price)) continue;
+    const price = toNumber(row.price);
+    if (price === undefined) {
+      if (unit.includes('input') || unit.includes('output')) return undefined;
+      continue;
+    }
     if (unit.includes('input')) input = price;
     else if (unit.includes('output')) output = price;
   }
@@ -139,24 +147,28 @@ const LEGACY_NON_TOOL_MODELS = new Set([
   '@cf/mistral/mistral-7b-instruct-v0.2-lora',
 ]);
 
-function parseModelList(body: OpenAiModelListResponse, npm: string): CachedModel[] {
-  const rows = body.data ?? body.models ?? body.result ?? [];
+function parseModelList(body: OpenAiModelListResponse, template: ProviderTemplate): CachedModel[] {
+  const { npm } = template;
+  const rows = body?.data ?? body?.models ?? body?.result;
+  if (!Array.isArray(rows)) return [];
   const format = modelFormatForNpm(npm);
   const models: CachedModel[] = [];
 
   for (const row of rows) {
-    const rawId = (row.name?.startsWith('@cf/') || row.name?.startsWith('@hf/') ? row.name : row.id)?.trim();
+    const name = typeof row?.name === 'string' ? row.name : undefined;
+    const idField = name?.startsWith('@cf/') || name?.startsWith('@hf/') ? name : row?.id;
+    const rawId = typeof idField === 'string' ? idField.trim() : '';
     if (!rawId) continue;
 
     let contextWindowFromProps: number | undefined;
     let isFreeFromProps: boolean | undefined;
     let costFromProps: CachedModel['cost'] | undefined;
-    if (Array.isArray(row.properties)) {
+    if (template.id === 'cloudflare' && Array.isArray(row.properties)) {
       if (LEGACY_NON_TOOL_MODELS.has(rawId)) continue;
 
-      const cwProp = row.properties.find(p => p.property_id === 'context_window');
+      const cwProp = row.properties.find(p => p?.property_id === 'context_window');
       if (cwProp?.value) contextWindowFromProps = toNumber(cwProp.value as string | number);
-      const priceProp = row.properties.find(p => p.property_id === 'price');
+      const priceProp = row.properties.find(p => p?.property_id === 'price');
       const isRestrictedPaidPlan = rawId.includes('/glm-') || rawId.includes('/kimi-');
       if (isRestrictedPaidPlan) {
         costFromProps = parseCloudflarePricing(priceProp?.value);
@@ -172,9 +184,10 @@ function parseModelList(body: OpenAiModelListResponse, npm: string): CachedModel
 
     const { id, upstreamModelId } = normalizeGoogleModelId(rawId, npm);
     const family = id.replace(/^@[a-z0-9_-]+\//i, '').split(/[-/:]/)[0] ?? id;
-    const cost = costFromProps ?? parseNativePricing(row.pricing);
+    const parsedCost = costFromProps ?? parseNativePricing(row.pricing);
+    const cost = parsedCost ?? undefined;
     const freeStatus = classifyFreeStatus({
-      model: { cost, isFree: row.isFree },
+      model: { cost, isFree: isFreeFromProps ?? (parsedCost !== null && row.isFree) },
       // Cloudflare standard models carry a list price but are covered by the free
       // daily Neuron allowance, so free access is a provider rule, not a price.
       freeAccess: isFreeFromProps === true,
@@ -187,7 +200,7 @@ function parseModelList(body: OpenAiModelListResponse, npm: string): CachedModel
     const contextWindow = reportedWindow ?? resolveContextWindow(id);
     models.push({
       id,
-      name: normalizeGoogleDisplayName(row.name, id),
+      name: normalizeGoogleDisplayName(name, id),
       upstreamModelId,
       family,
       brand: deriveBrand(family),
@@ -343,7 +356,7 @@ export async function fetchTemplateModels(
       // The catalog also contains models served only via Responses or Messages.
       const chat = '/v1/chat/completions';
       const data = json.data
-        ?.filter(row => Array.isArray(row.supported_endpoints) && row.supported_endpoints.includes(chat))
+        ?.filter(row => Array.isArray(row?.supported_endpoints) && row.supported_endpoints.includes(chat))
         .map(row => ({
           ...row,
           supported_parameters: Array.isArray(row.supported_parameters)
@@ -353,7 +366,7 @@ export async function fetchTemplateModels(
       json = { data };
     }
 
-    const models = parseModelList(json, template.npm);
+    const models = parseModelList(json, template);
     if (models.length === 0) {
       return {
         models: [],

@@ -2,8 +2,9 @@
 // into Anthropic /v1/messages SSE format for the Claude Code client.
 
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import type { ServerResponse } from 'node:http';
-import { encodeToolUseId } from '../proxy-shared.js';
+import { encodeToolUseId, isToolInput, wrapToolInput } from '../proxy-shared.js';
 
 type JsonRecord = Record<string, unknown>;
 type LogFn = (message: string | (() => string)) => void;
@@ -13,9 +14,45 @@ function writeEvent(res: ServerResponse, event: string, data: unknown): void {
 }
 
 function parseCloudCodeChunk(line: string): JsonRecord | null {
-  const text = line.startsWith('data: ') ? line.slice(6).trim() : line.trim();
+  const text = line.startsWith('data:') ? line.slice(5).trim() : line.trim();
   if (!text || text === '[DONE]') return null;
-  try { return JSON.parse(text) as JsonRecord; } catch { return null; }
+  // Ignore SSE metadata and comments, but never silently skip a broken data event.
+  if (!line.startsWith('data:') && !text.startsWith('{')) return null;
+  let chunk: JsonRecord;
+  try { chunk = JSON.parse(text) as JsonRecord; }
+  catch { throw new Error('Invalid Cloud Code stream event'); }
+  const error = (chunk?.error ?? (chunk?.response as JsonRecord | undefined)?.error) as JsonRecord | undefined;
+  if (error) throw new Error(typeof error.message === 'string' ? error.message : 'Cloud Code stream failed');
+  return chunk;
+}
+
+// Both client modes consume the same SSE transport. A provider can leave the
+// socket open after its terminal event, so release the reader on early return.
+async function* readCloudCodeChunks(body: ReadableStream<Uint8Array>, signal?: AbortSignal) {
+  const reader = body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', cancel, { once: true });
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      signal?.throwIfAborted();
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split('\n');
+      buffer = done ? '' : lines.pop() ?? '';
+      for (const line of lines) {
+        signal?.throwIfAborted();
+        const chunk = parseCloudCodeChunk(line);
+        if (chunk) yield chunk;
+      }
+      if (done) return;
+    }
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+    cancel();
+    reader.releaseLock();
+  }
 }
 
 function getCandidate(chunk: JsonRecord): JsonRecord | null {
@@ -31,9 +68,19 @@ function getParts(candidate: JsonRecord): JsonRecord[] {
   return parts ?? [];
 }
 
+function readFunctionCall(value: unknown) {
+  if (!isToolInput(value) || typeof value.name !== 'string' || !value.name.trim()) {
+    throw new Error('Invalid Cloud Code function call');
+  }
+  return { name: value.name, args: wrapToolInput(value.args ?? {}) };
+}
+
 function getFinishReason(candidate: JsonRecord): string | null {
-  const r = candidate.finishReason as string | undefined;
-  return r ?? null;
+  const r = candidate.finishReason;
+  if (r == null || r === '') return null;
+  if (typeof r !== 'string') throw new Error('Invalid Cloud Code finishReason');
+  if (r === 'MALFORMED_FUNCTION_CALL' || r === 'UNEXPECTED_TOOL_CALL') throw new Error('Cloud Code failed: ' + r);
+  return r;
 }
 
 function getUsage(chunk: JsonRecord): { input: number; output: number } | null {
@@ -54,7 +101,8 @@ function partThoughtSignature(part: JsonRecord): string | undefined {
   return typeof nested === 'string' && nested.length > 0 ? nested : undefined;
 }
 
-function mapStopReason(finishReason: string): string {
+function mapStopReason(finishReason: string, hasTools: boolean): string {
+  if (hasTools) return 'tool_use'; // Cloud Code sends each call whole, even at a length limit.
   if (finishReason === 'STOP') return 'end_turn';
   if (finishReason === 'MAX_TOKENS') return 'max_tokens';
   if (finishReason === 'SAFETY') return 'stop_sequence';
@@ -121,8 +169,11 @@ export async function streamCloudCodeToAnthropic(
   res: ServerResponse,
   upstreamRes: Response,
   model: string,
+  signal: AbortSignal,
   log?: LogFn,
+  toolsDisabled = false,
 ): Promise<void> {
+  if (!upstreamRes.body) throw new Error('Cloud Code returned an empty stream');
   const state: StreamState = {
     messageId: `msg_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
     model,
@@ -156,132 +207,94 @@ export async function streamCloudCodeToAnthropic(
   });
   writeEvent(res, 'ping', { type: 'ping' });
 
-  if (!upstreamRes.body) {
-    writeEvent(res, 'message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 0 } });
-    writeEvent(res, 'message_stop', { type: 'message_stop' });
-    res.end();
-    return;
-  }
-  const reader = upstreamRes.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let finalStopReason = 'end_turn';
+  for await (const chunk of readCloudCodeChunks(upstreamRes.body, signal)) {
+    if (res.writableNeedDrain) await once(res, 'drain', { signal });
+    const usage = getUsage(chunk);
+    if (usage) state.usage = usage;
 
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    const candidate = getCandidate(chunk);
+    if (!candidate) continue;
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
+    const parts = getParts(candidate);
+    const finishReason = getFinishReason(candidate);
 
-      for (const line of lines) {
-        const chunk = parseCloudCodeChunk(line);
-        if (!chunk) continue;
+    for (const part of parts) {
+      const signature = partThoughtSignature(part);
+      if (signature) state.pendingThoughtSignature = signature;
 
-        const usage = getUsage(chunk);
-        if (usage) state.usage = usage;
-
-        const candidate = getCandidate(chunk);
-        if (!candidate) continue;
-
-        const parts = getParts(candidate);
-        const finishReason = getFinishReason(candidate);
-
-        for (const part of parts) {
-          const signature = partThoughtSignature(part);
-          if (signature) state.pendingThoughtSignature = signature;
-
-          if (part.thought === true && typeof part.text === 'string') {
-            state.suppressedThoughtChars += part.text.length;
-            continue;
-          } else if (typeof part.text === 'string' && part.text !== '') {
-            // Text part
-            if (!state.textBlockOpen) openTextBlock(res, state);
-            state.emittedTextChars += part.text.length;
-            writeEvent(res, 'content_block_delta', {
-              type: 'content_block_delta',
-              index: state.blockIdx,
-              delta: { type: 'text_delta', text: part.text },
-            });
-          } else if (part.functionCall && typeof part.functionCall === 'object') {
-            // Tool call — accumulate; emitted at finish
-            const fc = part.functionCall as JsonRecord;
-            state.toolCalls.push({
-              name: (fc.name as string | undefined) ?? '',
-              args: (fc.args as JsonRecord | undefined) ?? {},
-              signature: signature ?? state.pendingThoughtSignature,
-            });
-            state.pendingThoughtSignature = undefined;
-          }
-        }
-
-        if (finishReason) {
-          finalStopReason = mapStopReason(finishReason);
-          log?.(() => {
-            const toolNames = state.toolCalls.map(tc => tc.name).filter(Boolean).join(',');
-            return `cloud-code stream finish=${finishReason} mapped=${finalStopReason} ${summarizeParts(parts)} emittedTextChars=${state.emittedTextChars} suppressedThoughtChars=${state.suppressedThoughtChars} queuedToolCalls=${state.toolCalls.length} queuedToolNames=${toolNames || '-'} outputTokens=${state.usage.output}`;
-          });
-
-          // Close open text block
-          if (state.textBlockOpen) {
-            closeBlock(res, state);
-          }
-
-          // Emit accumulated tool use blocks
-          for (const tc of state.toolCalls) {
-            const rawToolId = `toolu_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
-            const toolId = encodeToolUseId(rawToolId, tc.signature);
-            writeEvent(res, 'content_block_start', {
-              type: 'content_block_start',
-              index: state.blockIdx,
-              content_block: { type: 'tool_use', id: toolId, name: tc.name, input: {} },
-            });
-            writeEvent(res, 'content_block_delta', {
-              type: 'content_block_delta',
-              index: state.blockIdx,
-              delta: { type: 'input_json_delta', partial_json: JSON.stringify(tc.args) },
-            });
-            writeEvent(res, 'content_block_stop', {
-              type: 'content_block_stop',
-              index: state.blockIdx,
-            });
-            state.blockIdx++;
-          }
-
-          // If nothing was emitted yet (e.g. empty response), open and close a text block.
-          if (state.blockIdx === 0) {
-            openTextBlock(res, state);
-            closeBlock(res, state);
-          }
-
-          const anthropicStopReason = state.toolCalls.length > 0 ? 'tool_use' : finalStopReason;
-          writeEvent(res, 'message_delta', {
-            type: 'message_delta',
-            delta: { stop_reason: anthropicStopReason, stop_sequence: null },
-            usage: { output_tokens: state.usage.output },
-          });
-          writeEvent(res, 'message_stop', { type: 'message_stop' });
-          res.end();
-          return;
-        }
+      if (part.thought === true && typeof part.text === 'string') {
+        state.suppressedThoughtChars += part.text.length;
+        continue;
+      } else if (typeof part.text === 'string' && part.text !== '') {
+        // Text part
+        if (!state.textBlockOpen) openTextBlock(res, state);
+        state.emittedTextChars += part.text.length;
+        writeEvent(res, 'content_block_delta', {
+          type: 'content_block_delta',
+          index: state.blockIdx,
+          delta: { type: 'text_delta', text: part.text },
+        });
+      } else if (!toolsDisabled && part.functionCall != null) {
+        // Tool call — accumulate; emitted at finish
+        state.toolCalls.push({
+          ...readFunctionCall(part.functionCall),
+          signature: signature ?? state.pendingThoughtSignature,
+        });
+        state.pendingThoughtSignature = undefined;
       }
     }
-  } catch {
-    // Stream ended abruptly — close gracefully if headers were sent.
-  }
 
-  // Stream ended without a finishReason — close open blocks and finish.
-  if (state.textBlockOpen) closeBlock(res, state);
-  if (state.blockIdx === 0) { openTextBlock(res, state); closeBlock(res, state); }
-  writeEvent(res, 'message_delta', {
-    type: 'message_delta',
-    delta: { stop_reason: finalStopReason, stop_sequence: null },
-    usage: { output_tokens: state.usage.output },
-  });
-  writeEvent(res, 'message_stop', { type: 'message_stop' });
-  res.end();
+    if (finishReason) {
+      const finalStopReason = mapStopReason(finishReason, state.toolCalls.length > 0);
+      log?.(() => {
+        const toolNames = state.toolCalls.map(tc => tc.name).filter(Boolean).join(',');
+        return `cloud-code stream finish=${finishReason} mapped=${finalStopReason} ${summarizeParts(parts)} emittedTextChars=${state.emittedTextChars} suppressedThoughtChars=${state.suppressedThoughtChars} queuedToolCalls=${state.toolCalls.length} queuedToolNames=${toolNames || '-'} outputTokens=${state.usage.output}`;
+      });
+
+      // Close open text block
+      if (state.textBlockOpen) {
+        closeBlock(res, state);
+      }
+
+      // Emit accumulated tool use blocks
+      for (const tc of state.toolCalls) {
+        if (res.writableNeedDrain) await once(res, 'drain', { signal });
+        const rawToolId = `toolu_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+        const toolId = encodeToolUseId(rawToolId, tc.signature);
+        writeEvent(res, 'content_block_start', {
+          type: 'content_block_start',
+          index: state.blockIdx,
+          content_block: { type: 'tool_use', id: toolId, name: tc.name, input: {} },
+        });
+        writeEvent(res, 'content_block_delta', {
+          type: 'content_block_delta',
+          index: state.blockIdx,
+          delta: { type: 'input_json_delta', partial_json: JSON.stringify(tc.args) },
+        });
+        writeEvent(res, 'content_block_stop', {
+          type: 'content_block_stop',
+          index: state.blockIdx,
+        });
+        state.blockIdx++;
+      }
+
+      // If nothing was emitted yet (e.g. empty response), open and close a text block.
+      if (state.blockIdx === 0) {
+        openTextBlock(res, state);
+        closeBlock(res, state);
+      }
+
+      writeEvent(res, 'message_delta', {
+        type: 'message_delta',
+        delta: { stop_reason: finalStopReason, stop_sequence: null },
+        usage: { output_tokens: state.usage.output },
+      });
+      writeEvent(res, 'message_stop', { type: 'message_stop' });
+      res.end();
+      return;
+    }
+  }
+  throw new Error('Cloud Code stream ended before finishReason');
 }
 
 /**
@@ -292,21 +305,20 @@ export async function collectCloudCodeToAnthropic(
   upstreamRes: Response,
   model: string,
   log?: LogFn,
+  signal?: AbortSignal,
+  toolsDisabled = false,
 ): Promise<JsonRecord> {
-  const text = await upstreamRes.text();
+  if (!upstreamRes.body) throw new Error('Cloud Code returned an empty stream');
   const messageId = `msg_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
 
   const content: JsonRecord[] = [];
-  let stopReason = 'end_turn';
+  let stopReason: string | undefined;
   let inputTokens = 0;
   let outputTokens = 0;
   let pendingThoughtSignature: string | undefined;
   let suppressedThoughtChars = 0;
 
-  for (const line of text.split('\n')) {
-    const chunk = parseCloudCodeChunk(line);
-    if (!chunk) continue;
-
+  for await (const chunk of readCloudCodeChunks(upstreamRes.body, signal)) {
     const usage = getUsage(chunk);
     if (usage) { inputTokens = usage.input; outputTokens = usage.output; }
 
@@ -324,14 +336,14 @@ export async function collectCloudCodeToAnthropic(
         const existing = content.find(b => b.type === 'text') as JsonRecord | undefined;
         if (existing) existing.text = (existing.text as string) + part.text;
         else content.push({ type: 'text', text: part.text });
-      } else if (part.functionCall && typeof part.functionCall === 'object') {
-        const fc = part.functionCall as JsonRecord;
+      } else if (!toolsDisabled && part.functionCall != null) {
+        const fc = readFunctionCall(part.functionCall);
         const rawToolId = `toolu_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
         content.push({
           type: 'tool_use',
           id: encodeToolUseId(rawToolId, signature ?? pendingThoughtSignature),
           name: fc.name,
-          input: fc.args ?? {},
+          input: fc.args,
         });
         pendingThoughtSignature = undefined;
       }
@@ -339,7 +351,7 @@ export async function collectCloudCodeToAnthropic(
 
     const fr = getFinishReason(candidate);
     if (fr) {
-      stopReason = content.some(b => b.type === 'tool_use') ? 'tool_use' : mapStopReason(fr);
+      stopReason = mapStopReason(fr, content.some(b => b.type === 'tool_use'));
       log?.(() => {
         const toolNames = content
           .filter(b => b.type === 'tool_use')
@@ -348,9 +360,11 @@ export async function collectCloudCodeToAnthropic(
           .join(',');
         return `cloud-code collect finish=${fr} mapped=${stopReason} ${summarizeParts(getParts(candidate))} suppressedThoughtChars=${suppressedThoughtChars} contentBlocks=${content.length} toolNames=${toolNames || '-'} outputTokens=${outputTokens}`;
       });
+      break;
     }
   }
 
+  if (!stopReason) throw new Error('Cloud Code stream ended before finishReason');
   if (content.length === 0) content.push({ type: 'text', text: '' });
 
   return {

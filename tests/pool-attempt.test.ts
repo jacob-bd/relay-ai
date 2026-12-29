@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createServer, type ServerResponse } from 'node:http';
 import { streamText } from 'ai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
@@ -28,6 +28,104 @@ function streamOf(parts: PoolEvent[], onClose: () => void = () => {}): PoolRoute
 
 const signal = () => new AbortController().signal;
 const finish: PoolEvent = { type: 'finish', finishReason: 'stop' };
+
+describe('pool admission and cancellation boundaries', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each(['deadline', 'cancel'])('stops waiting for admission on %s without opening or cooling a route', async stop => {
+    vi.useFakeTimers();
+    const client = new AbortController();
+    const pending = Promise.withResolvers<undefined>();
+    const open = vi.fn(streamOf([finish]).open);
+    const recordAttemptFailure = vi.fn(async () => {});
+    const onAttempt = vi.fn();
+    const onFailure = vi.fn();
+    const settled = vi.fn();
+    let preparation!: AbortSignal;
+    const routes: PoolRoute[] = [
+      { id: 'skipped', open, admit: async () => {
+        await new Promise(resolve => setTimeout(resolve, 200));
+        return 'not eligible';
+      } },
+      { id: 'stalled', open, recordAttemptFailure, admit: signal => { preparation = signal; return pending.promise; } },
+      { id: 'backup', open },
+    ];
+    const result = runPoolAttempts(routes, client.signal, limits, () => true, onAttempt, onFailure)
+      .next().then(settled, settled);
+    await vi.advanceTimersByTimeAsync(limits.totalMs - 1);
+    expect(preparation.aborted).toBe(false);
+    expect(settled).not.toHaveBeenCalled();
+    if (stop === 'cancel') client.abort(new Error('client left'));
+    await vi.advanceTimersByTimeAsync(stop === 'cancel' ? 0 : 1);
+    const outcome = settled.mock.calls[0]?.[0];
+    // Even a preparation that ignores cancellation can resolve or reject after the request has ended.
+    if (stop === 'cancel') pending.resolve(undefined);
+    else pending.reject(new Error('late preparation failure'));
+    await result;
+    if (stop === 'cancel') expect(outcome).toBe(client.signal.reason);
+    else expect(outcome).toMatchObject({ code: 'total-deadline', committed: false });
+    expect(preparation.aborted).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    expect(onAttempt).not.toHaveBeenCalled();
+    expect(onFailure).not.toHaveBeenCalled();
+    expect(recordAttemptFailure).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('checks the deadline after synchronous preparation before counting an attempt', async () => {
+    vi.useFakeTimers();
+    const open = vi.fn(streamOf([finish]).open);
+    const onAttempt = vi.fn();
+    const route: PoolRoute = { id: 'slow', open, async admit() {
+      vi.setSystemTime(Date.now() + limits.totalMs);
+      return undefined;
+    } };
+    const iterator = runPoolAttempts([route], signal(), limits, () => true, onAttempt);
+    await expect(iterator.next()).rejects.toMatchObject({ code: 'total-deadline', committed: false });
+    expect(onAttempt).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('does not open after cancellation at the attempt callback', async () => {
+    const client = new AbortController();
+    const open = vi.fn(streamOf([finish]).open);
+    const iterator = runPoolAttempts([{ id: 'first', open }], client.signal, limits, () => true, () => client.abort());
+    const result = iterator.next();
+    await expect(result).rejects.toBe(client.signal.reason);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it.each(['open', 'next'])('observes a late rejection when %s itself triggers cancellation', async operation => {
+    const client = new AbortController();
+    const reason = new Error('client left');
+    const pending = Promise.withResolvers<never>();
+    const cancel = () => { client.abort(reason); return pending.promise; };
+    const route: PoolRoute = { id: 'first', open() {
+      if (operation === 'open') return cancel();
+      return Promise.resolve({ [Symbol.asyncIterator]: () => ({ next: cancel }) });
+    } };
+    const iterator = runPoolAttempts([route], client.signal, limits, () => true);
+    await expect(iterator.next()).rejects.toBe(reason);
+    pending.reject(new Error('late ' + operation + ' failure'));
+    // Let Vitest catch an unhandled rejection if the coordinator abandoned the operation.
+    await new Promise<void>(resolve => setImmediate(resolve));
+  });
+
+  it('does not pull from a committed stream after the consumer cancels', async () => {
+    const client = new AbortController();
+    const next = vi.fn(async () => ({ done: false as const, value: { type: 'text-delta', text: 'hello' } }));
+    const close = vi.fn(async () => ({ done: true as const, value: undefined }));
+    const route: PoolRoute = { id: 'first', async open() {
+      return { [Symbol.asyncIterator]: () => ({ next, return: close }) };
+    } };
+    const iterator = runPoolAttempts([route], client.signal, limits, () => true);
+    await iterator.next();
+    client.abort();
+    await expect(iterator.next()).rejects.toBe(client.signal.reason);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('downstream consumer failures are not provider failures', () => {
   it('rethrows the consumer error without onFailure, retry or fallback', async () => {

@@ -66,14 +66,24 @@ async function wsTurn(body: Record<string, unknown>) {
 }
 
 describe('current Codex proxy boundaries that pool integration must change', () => {
-  it('reproduces same-model account collision even with provider-qualified selection', async () => {
+  it.each(['http', 'ws'] as const)('sends the selected account and credentials on %s with or without a session', async transport => {
     const before = requests.length;
-    await http({ model: 'groq__same-model', input: 'select first account' });
-    const captured = requests[before];
-    // Lookup chooses the first route, but modelId-keyed clients were overwritten
-    // by the second route. This passing characterization records a defect.
-    expect(captured.path).toContain('/groq-2/');
-    expect(captured.authorization).toBe('Bearer fake-groq-2');
+    const send = transport === 'ws' ? wsTurn : http;
+    // A qualified selection used to dispatch on the last account's launch model,
+    // or the first account used within this conversation, regardless of selection.
+    for (const client_metadata of [undefined, { session_id: 'shared-' + transport }]) {
+      await send({ model: 'groq__same-model', input: 'select first account', client_metadata });
+      await send({ model: 'groq-2__same-model', input: 'select second account', client_metadata });
+    }
+    expect(requests).toHaveLength(before + 4);
+    for (const offset of [0, 2]) {
+      const first = requests[before + offset];
+      const second = requests[before + offset + 1];
+      expect.soft(first.path).toContain('/groq/');
+      expect.soft(first.authorization).toBe('Bearer fake-groq');
+      expect.soft(second.path).toContain('/groq-2/');
+      expect(second.authorization).toBe('Bearer fake-groq-2');
+    }
   });
 
   it('reproduces HTTP continuation history loss rather than certifying portability', async () => {

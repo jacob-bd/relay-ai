@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import { WebSocket } from 'ws';
 import type { LanguageModel } from 'ai';
-import { readBody, extractApiKey, sendJson } from './http-utils.js';
+import { readBody, extractApiKey, pipeResponseBody, responseAbortSignal, sendJson } from './http-utils.js';
 import { routeLookupIds } from './context-model-id.js';
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
@@ -358,6 +358,8 @@ export interface CodexProxyRoute {
   providerId?: string;
   authType?: 'api' | 'oauth' | 'none';
   oauthAccountId?: string;
+  useResponsesLite?: boolean;
+  preferWebSockets?: boolean;
   providerData?: Record<string, unknown>;
   supportedParameters?: string[];
   reasoning?: boolean;
@@ -379,6 +381,56 @@ export interface CodexProxyHandle {
 
 const PROXY_PLACEHOLDER_KEY = 'proxy-local';
 export const MAX_CODEX_REQUEST_BYTES = 32 * 1024 * 1024;
+
+// Grow with bytes received, never with a peer's declared length. Shared by
+// partial TCP frames and fragmented messages, including empty continuations.
+class WebSocketBytes {
+  private storage: Buffer = Buffer.alloc(0);
+  length = 0;
+
+  get bytes(): Buffer {
+    return this.length === this.storage.length ? this.storage : this.storage.subarray(0, this.length);
+  }
+
+  append(chunk: Buffer) {
+    if (!chunk.length) return;
+    const needed = this.length + chunk.length;
+    if (!this.length) {
+      this.storage = chunk;
+    } else {
+      if (needed > this.storage.length) {
+        const capacity = Math.max(needed, Math.min(MAX_CODEX_REQUEST_BYTES + 14, this.storage.length * 2));
+        const next = Buffer.allocUnsafe(capacity);
+        this.storage.copy(next, 0, 0, this.length);
+        this.storage = next;
+      }
+      chunk.copy(this.storage, this.length);
+    }
+    this.length = needed;
+  }
+
+  consume(count = this.length) {
+    this.length -= count;
+    // Don't pin a large frame while waiting for the rest of a tiny next header.
+    if (!this.length) this.storage = Buffer.alloc(0);
+    else if (count >= 64 * 1024 && this.length < count) {
+      this.storage = Buffer.from(this.storage.subarray(count, count + this.length));
+    } else this.storage = this.storage.subarray(count);
+  }
+}
+
+function parseResponseRequest(raw: string): Record<string, unknown> {
+  const body = JSON.parse(raw);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Expected a JSON object');
+  return body;
+}
+
+function mixedRequestPath(url: string, capability: string) {
+  let pathname: string;
+  try { pathname = new URL(url, 'http://127.0.0.1').pathname; }
+  catch { return null; }
+  return parseMixedProxyPath(pathname, capability);
+}
 
 function codexRouteLookupIds(requestedModel: string): string[] {
   const ids = routeLookupIds(requestedModel);
@@ -407,7 +459,13 @@ export function findCodexProxyRoute(
   const providerSeparator = bareRequestedModel.indexOf('__');
   if (providerSeparator > 0) {
     const requestedProvider = bareRequestedModel.slice(0, providerSeparator);
-    const requestedIds = codexRouteLookupIds(bareRequestedModel.slice(providerSeparator + 2));
+    const requestedId = bareRequestedModel.slice(providerSeparator + 2);
+    // An organization is part of a model id. Try both catalog conventions
+    // before legacy lookups that drop everything up to the first slash.
+    const exact = routes.find(route => route.providerId === requestedProvider && route.modelId === bareRequestedModel)
+      ?? routes.find(route => route.providerId === requestedProvider && route.modelId === requestedId);
+    if (exact) return exact;
+    const requestedIds = codexRouteLookupIds(requestedId);
     const providerRoute = routes.find(route => {
       if (route.providerId !== requestedProvider) return false;
       const routeIds = codexRouteLookupIds(route.modelId);
@@ -482,18 +540,24 @@ export function modelCacheKey(modelId: string, sessionId?: string): string {
   return sessionId ? `${modelId}\u0000session:${sessionId}` : modelId;
 }
 
+// Each proxy owns a fixed route array. Two accounts may expose the same
+// model id, so a multi-route cache uses the route slot, never the alias.
+function cacheRouteId(routes: CodexProxyRoute[], route: CodexProxyRoute): string {
+  return routes.length === 1 ? route.modelId : String(routes.indexOf(route));
+}
+
 export async function resolveModel(
   routes: CodexProxyRoute[],
   models: Map<string, LanguageModel>,
-  requestedModel: string,
+  requestedModel: string | CodexProxyRoute,
   options: {
     sessionId?: string;
     create?: (route: CodexProxyRoute, sessionId: string) => Promise<LanguageModel>;
   } = {},
 ): Promise<{ route: CodexProxyRoute; languageModel: LanguageModel } | undefined> {
-  const route = findCodexProxyRoute(routes, requestedModel);
+  const route = typeof requestedModel === 'string' ? findCodexProxyRoute(routes, requestedModel) : requestedModel;
   if (!route) return undefined;
-  const key = modelCacheKey(route.modelId, options.sessionId);
+  const key = modelCacheKey(cacheRouteId(routes, route), options.sessionId);
   let languageModel = models.get(key);
   if (!languageModel) {
     if (!options.sessionId || !options.create) return undefined;
@@ -583,8 +647,8 @@ export interface RelayBodyContext {
 /** Why a failed attempt is retried once: overflow, image too large, or images unsupported. */
 export type RelayRetryKind = 'context' | 'image' | 'no-image';
 
-/** Route model ids that refused images this session; later turns drop images up front. */
-const textOnlyModels = new Set<string>();
+/** Remember a refusal for this launch's route only, even if another account lists the same model. */
+let textOnlyModels = new WeakSet<CodexProxyRoute>();
 
 export function relayRetryKind(message: string, code?: string): RelayRetryKind | undefined {
   if (code === 'context_length_exceeded' || overflowError(message)) return 'context';
@@ -598,7 +662,7 @@ function retryLogText(kind: RelayRetryKind): string {
 }
 
 export function __resetTextOnlyModelsForTests(): void {
-  textOnlyModels.clear();
+  textOnlyModels = new WeakSet();
 }
 
 /**
@@ -615,8 +679,8 @@ export async function prepareRelayBody(
   let next: Record<string, unknown> = lifted.input === body.input && !Array.isArray(body.tools)
     ? { ...body }
     : { ...body, input: lifted.input, ...(lifted.tools.length || Array.isArray(body.tools) ? { tools: lifted.tools } : {}) };
-  if (ctx.stripImages) textOnlyModels.add(ctx.route.modelId);
-  if (textOnlyModels.has(ctx.route.modelId)) {
+  if (ctx.stripImages) textOnlyModels.add(ctx.route);
+  if (textOnlyModels.has(ctx.route)) {
     const stripped = stripImagesInInput(next.input as ResponsesInputItem[]);
     if (stripped.removed > 0) {
       next = { ...next, input: stripped.input };
@@ -701,9 +765,12 @@ export function noteProviderOverflow(key: string, sentChars: number, message: st
  */
 export function createOverflowGate(write: (chunk: string) => void, armed: boolean) {
   let decided = !armed;
+  let ended = false;
   let held: { kind: RelayRetryKind; message: string } | undefined;
   return {
     write(chunk: string) {
+      if (ended) return;
+      ended = /^event: response\.(?:failed|completed|incomplete)\n/.test(chunk);
       if (decided) { write(chunk); return; }
       if (chunk.startsWith('event: response.failed')) {
         const data = chunk.split('\n').find(line => line.startsWith('data: '));
@@ -726,12 +793,29 @@ export function createOverflowGate(write: (chunk: string) => void, armed: boolea
   };
 }
 
+/** A replay may supply an earlier response id. Fail the response the client actually saw. */
+function poolResponseWriter(write: (chunk: string) => void) {
+  let id: string | undefined;
+  const gate = createOverflowGate(chunk => {
+    if (chunk.startsWith('event: response.created\n')) {
+      const data = chunk.split('\n').find(line => line.startsWith('data: '));
+      if (data) id = JSON.parse(data.slice(6)).response?.id;
+    }
+    write(chunk);
+  }, false);
+  return {
+    write: gate.write,
+    fail: () => writeResponsesErrorStream(FREE_POOL_MODEL_ID, 'Free pool request failed', gate.write, 503, id),
+  };
+}
+
 async function prepareExternalCodexBody(
   body: Record<string, unknown>,
   context: {
     relay: ReturnType<typeof createNativePayloadRelay> | undefined;
     mixedNative: CodexProxyOptions['mixedNative'];
     headers: CodexRequestHeaders;
+    signal: AbortSignal;
   },
 ): Promise<Record<string, unknown>> {
   const externalBody = isCodexSubagentRequest(body, context.headers)
@@ -743,6 +827,7 @@ async function prepareExternalCodexBody(
     {
       relay: context.relay,
       native: {
+        signal: context.signal,
         nativeBaseUrl: context.mixedNative?.nativeBaseUrl ?? 'https://chatgpt.com/backend-api/codex',
         nativeModelId: context.mixedNative?.nativePayloadRelayModel ?? 'gpt-5.5',
         headers: Object.fromEntries(Object.entries(context.headers).flatMap(([key, value]) => [
@@ -809,6 +894,8 @@ export async function startCodexProxy(
   const nativePayloadRelay = mixedNative ? createNativePayloadRelay({}) : undefined;
   silenceSdkWarnings();
 
+  // Keep cache identity and refreshed credentials local to this launch.
+  routes = routes.map(route => ({ ...route }));
   const models = new Map<string, LanguageModel>();
   const createModel = (route: CodexProxyRoute, sessionId?: string) => createLanguageModel({
     npm: route.npm,
@@ -818,6 +905,8 @@ export async function startCodexProxy(
     providerId: route.providerId ?? route.modelId,
     authType: route.authType,
     oauthAccountId: route.oauthAccountId,
+    useResponsesLite: route.useResponsesLite,
+    preferWebSockets: route.preferWebSockets,
     providerData: route.providerData,
     vertex: route.vertex,
     headers: route.headers,
@@ -827,7 +916,7 @@ export async function startCodexProxy(
   });
   // Launch-time models serve requests that carry no conversation id. Session
   // models are created on demand so OpenAI prompt-cache keys follow the thread.
-  for (const route of routes) models.set(route.modelId, await createModel(route));
+  for (const route of routes) models.set(cacheRouteId(routes, route), await createModel(route));
 
   return new Promise((resolve, reject) => {
     const log = debug
@@ -839,10 +928,9 @@ export async function startCodexProxy(
     };
     process.on('unhandledRejection', onRejection);
 
-    const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const url = req.url ?? '/';
-      const parsedUrl = new URL(url, 'http://127.0.0.1');
-      const mixedPath = mixedNative ? parseMixedProxyPath(parsedUrl.pathname, mixedNative.capability) : null;
+      const mixedPath = mixedNative ? mixedRequestPath(url, mixedNative.capability) : null;
       if (mixedNative && !mixedPath) {
         sendJson(res, 404, { error: { message: 'Not found', type: 'invalid_request_error' } });
         return;
@@ -852,9 +940,10 @@ export async function startCodexProxy(
         return;
       }
       const effectivePath = mixedPath?.suffix ?? url;
+      const tracePath = debug ? effectivePath.split('?', 1)[0] : undefined;
 
       if (debug) {
-        log(`-> ${req.method} ${effectivePath} content-type=${req.headers['content-type'] ?? '(none)'} content-encoding=${req.headers['content-encoding'] ?? '(none)'} content-length=${req.headers['content-length'] ?? '(none)'}`);
+        log(`-> ${req.method} ${tracePath} content-type=${req.headers['content-type'] ?? '(none)'} content-encoding=${req.headers['content-encoding'] ?? '(none)'} content-length=${req.headers['content-length'] ?? '(none)'}`);
       }
 
       if (!requireAuth && req.method === 'POST') {
@@ -949,15 +1038,14 @@ export async function startCodexProxy(
           return;
         }
 
-        const controller = new AbortController();
-        res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+        const signal = responseAbortSignal(res);
         try {
           const nativeResponse = await forwardNativeCodexHttp({
             body,
             inboundHeaders: req.headers,
             path: mixedPath.suffix,
             nativeBaseUrl: mixedNative.nativeBaseUrl,
-            signal: controller.signal,
+            signal,
             fetchImpl: mixedNative.nativeFetchImpl,
           });
           const headers: Record<string, string> = {};
@@ -989,7 +1077,7 @@ export async function startCodexProxy(
           rawBody = await readBody(req);
         } catch (err) {
           if (debug) {
-            log(`Error: failed to read/decode request body on POST ${url}: ${formatUpstreamError(err)} content-encoding=${req.headers['content-encoding'] ?? '(none)'}`);
+            log(`Error: failed to read/decode request body on POST ${tracePath}: ${formatUpstreamError(err)} content-encoding=${req.headers['content-encoding'] ?? '(none)'}`);
           }
           sendJson(res, 400, { error: { message: 'Invalid request body', type: 'invalid_request_error' } });
           return;
@@ -997,12 +1085,10 @@ export async function startCodexProxy(
 
         let body: Record<string, unknown>;
         try {
-          body = JSON.parse(rawBody);
-        } catch (err) {
-          if (debug) {
-            const headers = JSON.stringify(req.headers);
-            log(`Error: Invalid JSON body on POST ${url}: ${formatUpstreamError(err)} headers=${headers} rawBody=${JSON.stringify(rawBody.slice(0, 2000))}`);
-          }
+          body = parseResponseRequest(rawBody);
+        } catch {
+          // JSON.parse errors can include the input too. Only log size and route.
+          if (debug) log(`Error: Invalid JSON body on POST ${tracePath} body_bytes=${Buffer.byteLength(rawBody)}`);
           sendJson(res, 400, { error: { message: 'Invalid JSON body', type: 'invalid_request_error' } });
           return;
         }
@@ -1042,21 +1128,23 @@ export async function startCodexProxy(
           const keepalive = body.stream === true
             ? startPoolSseKeepalive(res, { frame: GENERIC_SSE_KEEPALIVE })
             : undefined;
+          const writer = poolResponseWriter(chunk => {
+            keepalive?.stop();
+            if (res.destroyed) throw new Error('Client disconnected');
+            if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+            res.write(chunk);
+          });
           try {
-            const response = await opts.pool.respond(req.headers, body, abort.signal, chunk => {
-              keepalive?.stop();
-              if (res.destroyed) throw new Error('Client disconnected');
-              if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-              res.write(chunk);
-            });
+            const response = await opts.pool.respond(req.headers, body, abort.signal, writer.write);
             keepalive?.stop();
             if (body.stream) res.end();
             else sendJson(res, 200, response);
           } catch (poolError) {
             keepalive?.stop();
             if (debug) log(`pool request failed: ${poolErrorDetail(poolError) ?? (poolError instanceof Error ? poolError.message : 'unknown')}`);
+            if (res.destroyed || res.writableEnded) return;
             if (!res.headersSent) sendJson(res, 503, { error: { message: 'Free pool could not complete this request safely', type: 'api_error' } });
-            else if (!res.writableEnded) { writeResponsesErrorStream(modelId, 'Free pool request failed', chunk => res.write(chunk), 503); res.end(); }
+            else { writer.fail(); res.end(); }
           } finally {
             keepalive?.stop();
           }
@@ -1085,19 +1173,26 @@ export async function startCodexProxy(
               transport: 'http', requestedModel: modelId, dispatch: 'native', phase: 'dispatch',
               provider: 'openai-native', routeModel: modelId, upstreamModel: modelId,
             });
-            const controller = new AbortController();
-            req.once('aborted', () => controller.abort());
+            const signal = responseAbortSignal(res);
             try {
               const nativeResponse = await forwardNativeCodexHttp({
                 body: rawBody,
                 inboundHeaders: req.headers,
                 nativeBaseUrl: mixedNative.nativeBaseUrl,
-                signal: controller.signal,
+                signal,
                 fetchImpl: mixedNative.nativeFetchImpl,
               });
               const contentType = nativeResponse.headers.get('content-type');
-              res.writeHead(nativeResponse.status, contentType ? { 'content-type': contentType } : undefined);
-              res.end(Buffer.from(await nativeResponse.arrayBuffer()));
+              const headers = contentType ? { 'content-type': contentType } : undefined;
+              if (nativeResponse.body && /^text\/event-stream\b/i.test(contentType ?? '')) {
+                res.writeHead(nativeResponse.status, headers);
+                await pipeResponseBody(res, nativeResponse.body.getReader(), signal);
+                if (!res.writableEnded) throw new Error('Native stream interrupted');
+              } else {
+                const data = Buffer.from(await nativeResponse.arrayBuffer());
+                res.writeHead(nativeResponse.status, headers);
+                res.end(data);
+              }
               audit({
                 transport: 'http', requestedModel: modelId, dispatch: 'native', phase: 'complete',
                 provider: 'openai-native', routeModel: modelId, upstreamModel: modelId,
@@ -1109,23 +1204,26 @@ export async function startCodexProxy(
                 provider: 'openai-native', routeModel: modelId, upstreamModel: modelId,
                 outcome: 'error', status: 'forward-failed',
               });
-              if (!res.writableEnded) sendJson(res, 502, { error: { message: 'Native Codex request failed', type: 'upstream_error' } });
+              if (res.destroyed || res.writableEnded) return;
+              if (res.headersSent) res.destroy();
+              else sendJson(res, 502, { error: { message: 'Native Codex request failed', type: 'upstream_error' } });
             }
             return;
           }
         }
+        const signal = responseAbortSignal(res);
         const sessionId = extractConversationId(req.headers, body);
         if (debug) log(`HTTP session identity: model=${modelId} session=${sessionId ? 'yes' : 'none'}`);
-        const resolveRoute = (requested: string) => resolveModel(
+        const resolveRoute = (requested: string | CodexProxyRoute) => resolveModel(
           routes,
           models,
           requested,
           { ...(sessionId ? { sessionId } : {}), create: createModel },
         );
-        let resolved = await resolveRoute(subagentRoute ? subagentRoute.modelId : modelId);
+        let resolved = await resolveRoute(subagentRoute ?? modelId);
         if (!resolved) {
           const fallbackRoute = routes[0];
-          const fallback = fallbackRoute ? await resolveRoute(fallbackRoute.modelId) : undefined;
+          const fallback = fallbackRoute ? await resolveRoute(fallbackRoute) : undefined;
           if (fallback) {
             if (debug) {
               log(`resolveModel fallback: requested="${modelId}" → ${fallbackRoute.modelId}`);
@@ -1151,6 +1249,7 @@ export async function startCodexProxy(
         try {
           const routedBody = await prepareExternalCodexBody(body, {
             relay: nativePayloadRelay,
+            signal,
             mixedNative,
             headers: req.headers,
           });
@@ -1163,8 +1262,6 @@ export async function startCodexProxy(
           );
           const budgetKey = conversationKey(conversationId, httpBudgetFallbackKey(routedBody));
           const label = routeLogLabel(modelId, route, relayDispatch);
-          const abort = new AbortController();
-          res.once('close', () => { if (!res.writableEnded) abort.abort(new Error('client disconnected')); });
           // remote compaction v2: the trigger carries no prompt, so ask the model for a
           // summary and return it as the single `compaction` item Codex requires.
           const v2Compaction = isCodexV2CompactionRequest(body);
@@ -1206,11 +1303,12 @@ export async function startCodexProxy(
               const effort = (body as { reasoning?: { effort?: string } }).reasoning?.effort;
               log(`model=${route.modelId} effort=${effort ?? '(none)'} maxOutputTokens=${String(params.maxOutputTokens ?? '(omitted)')} providerOptions=${JSON.stringify(params.providerOptions)}`);
             }
+            params.abortSignal = signal;
             return params;
           };
           let retryKind: RelayRetryKind | undefined;
           const prepare = (attempt: number) => prepareRelayBody(routedBody, {
-            route, languageModel, key: budgetKey, label, log, signal: abort.signal,
+            route, languageModel, key: budgetKey, label, log, signal,
             force: attempt > 0 && retryKind === 'context', forceImages: attempt > 0 && retryKind === 'image',
                 stripImages: attempt > 0 && retryKind === 'no-image',
           });
@@ -1240,10 +1338,11 @@ export async function startCodexProxy(
             // frame right away; a retried attempt reuses the same id.
             const responseId = newResponseId();
             if (!v2Compaction) writeResponsesCreated(modelId, responseId, rawWrite);
+            let write = rawWrite;
             try {
             for (let attempt = 0; attempt < 2; attempt++) {
               const prepared = await prepare(attempt);
-              if (abort.signal.aborted) {
+              if (signal.aborted) {
                 audit({
                   transport: 'http', requestedModel: modelId, dispatch: relayDispatch, phase: 'complete',
                   provider: route.providerId ?? 'relay', routeModel: route.modelId,
@@ -1253,7 +1352,7 @@ export async function startCodexProxy(
               }
               const params = buildParams(prepared.body);
               const gate = createOverflowGate(rawWrite, attempt === 0 && !v2Compaction);
-              const write = gate.write;
+              write = gate.write;
               let streamFailure: ResponsesStreamSummary | undefined;
               let usage: ResponsesStreamSummary['usage'];
               let thrown: { status: number | string } | undefined;
@@ -1278,10 +1377,12 @@ export async function startCodexProxy(
                 const status = upstreamHttpStatus(err, msg);
                 thrown = { status };
                 if (debug) log(`sdk error: ${route.modelId}: ${msg}`);
-                writeResponsesErrorStream(modelId, msg, write, typeof status === 'number' ? status : 500);
+                writeResponsesErrorStream(modelId, msg, write, typeof status === 'number' ? status : 500, responseId);
               }
+              if (signal.aborted) break;
               const held = gate.held();
               if (held) {
+                write = rawWrite;
                 retryKind = held.kind;
                 if (held.kind === 'context') noteProviderOverflow(budgetKey, prepared.sentChars, held.message);
                 if (debug) log(`${retryLogText(held.kind)} from provider; retrying once: model=${route.modelId}`);
@@ -1305,13 +1406,13 @@ export async function startCodexProxy(
                 provider: route.providerId ?? 'relay', routeModel: route.modelId,
                 upstreamModel: route.auditUpstreamModelId ?? route.upstreamModelId, outcome: 'error', status: 500,
               });
-              if (!res.writableEnded) writeResponsesErrorStream(modelId, msg, rawWrite, 500);
+              if (!res.writableEnded) writeResponsesErrorStream(modelId, msg, write, 500, responseId);
             }
             res.end();
           } else {
             for (let attempt = 0; attempt < 2; attempt++) {
               const prepared = await prepare(attempt);
-              if (abort.signal.aborted) break;
+              if (signal.aborted) break;
               const params = buildParams(prepared.body);
               try {
                 const response = v2Compaction
@@ -1340,6 +1441,7 @@ export async function startCodexProxy(
                 break;
               } catch (err) {
                 const msg = formatUpstreamError(err);
+                if (signal.aborted) break;
                 const kind = attempt === 0 && !v2Compaction ? relayRetryKind(msg) : undefined;
                 if (kind) {
                   retryKind = kind;
@@ -1379,6 +1481,17 @@ export async function startCodexProxy(
       }
 
       sendJson(res, 404, { error: { message: 'Not found', type: 'invalid_request_error' } });
+    };
+
+    const server = createServer((req, res) => {
+      // Session-specific model creation can reject before the SDK request begins.
+      void handleRequest(req, res).catch(err => {
+        if (res.destroyed || res.writableEnded) return;
+        if (res.headersSent) return res.destroy();
+        const message = formatUpstreamError(err);
+        log(`request failed: ${message}`);
+        sendJson(res, 500, { error: { message, type: 'api_error' } });
+      });
     });
 
 
@@ -1401,10 +1514,11 @@ export async function startCodexProxy(
         .digest('base64');
     }
 
-    function wsDecodeFrame(buf: Buffer): { payload: Buffer; complete: boolean; opcode: number; fin: boolean; consumed: number } | null {
+    function wsDecodeFrame(buf: Buffer, fragmentBytes: number): { payload: Buffer; opcode: number; fin: boolean; consumed: number } | null {
       if (buf.length < 2) return null;
       const b0 = buf[0]!;
       const b1 = buf[1]!;
+      const opcode = b0 & 0x0f;
       const fin = (b0 & 0x80) !== 0;
       const masked = (b1 & 0x80) !== 0;
       let payloadLen = b1 & 0x7f;
@@ -1416,11 +1530,13 @@ export async function startCodexProxy(
       } else if (payloadLen === 127) {
         if (buf.length < 10) return null;
         const declaredLength = buf.readBigUInt64BE(2);
-        if (declaredLength > BigInt(MAX_CODEX_REQUEST_BYTES)) return { payload: Buffer.alloc(0), complete: true, opcode: -1, fin, consumed: buf.length };
+        if (declaredLength > BigInt(MAX_CODEX_REQUEST_BYTES)) return { payload: Buffer.alloc(0), opcode: -1, fin, consumed: buf.length };
         payloadLen = Number(declaredLength);
         offset = 10;
       }
-      if (payloadLen > MAX_CODEX_REQUEST_BYTES) return { payload: Buffer.alloc(0), complete: true, opcode: -1, fin, consumed: buf.length };
+      if (opcode === 0 && fragmentBytes + payloadLen > MAX_CODEX_REQUEST_BYTES) {
+        return { payload: Buffer.alloc(0), opcode: -1, fin, consumed: buf.length };
+      }
       const maskLen = masked ? 4 : 0;
       if (buf.length < offset + maskLen + payloadLen) return null;
       const mask = masked ? buf.slice(offset, offset + 4) : null;
@@ -1429,9 +1545,8 @@ export async function startCodexProxy(
       for (let i = 0; i < payloadLen; i++) {
         payload[i] = buf[offset + i]! ^ (mask ? mask[i % 4]! : 0);
       }
-      const opcode = b0 & 0x0f;
-      if (![0x0, 0x1, 0x8, 0x9, 0xa].includes(opcode)) return { payload: Buffer.alloc(0), complete: true, opcode: -1, fin, consumed: offset + payloadLen };
-      return { payload, complete: true, opcode, fin, consumed: offset + payloadLen };
+      if (![0x0, 0x1, 0x8, 0x9, 0xa].includes(opcode)) return { payload: Buffer.alloc(0), opcode: -1, fin, consumed: offset + payloadLen };
+      return { payload, opcode, fin, consumed: offset + payloadLen };
     }
 
     function wsEncodeTextFrame(text: string): Buffer {
@@ -1462,16 +1577,12 @@ export async function startCodexProxy(
       return Buffer.from([0x89, 0x00]); // ping, no payload
     }
 
-    function wsPongFrame(payload = ''): Buffer {
-      const bytes = Buffer.from(payload, 'utf8');
-      if (bytes.length > 125) return Buffer.from([0x8a, 0x00]);
-      return Buffer.concat([Buffer.from([0x8a, bytes.length]), bytes]);
-    }
-
+    // Node's HTTP server no longer owns a socket after the upgrade.
+    const upgraded = new Set<Socket>();
     server.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
+      socket.on('error', () => socket.destroy());
       if (mixedNative) {
-        const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
-        const mixedPath = parseMixedProxyPath(pathname, mixedNative.capability);
+        const mixedPath = mixedRequestPath(req.url ?? '/', mixedNative.capability);
         if (!mixedPath || mixedPath.suffix !== '/v1/responses') {
           socket.write('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
           socket.destroy();
@@ -1509,12 +1620,15 @@ export async function startCodexProxy(
         '\r\n',
       );
 
-      let frameBuf = Buffer.alloc(0);
-      let fragmentedText: Buffer[] | undefined;
-      let fragmentedBytes = 0;
+      upgraded.add(socket);
+      const frameBuf = new WebSocketBytes();
+      let fragmentedText: WebSocketBytes | undefined;
       let externalActive = false;
       let poolActive = false;
-      let nativeActive = false;
+      // A completed native bridge can stay open while the next turn uses a
+      // different route. That old bridge no longer owns the downstream socket.
+      let nativeSelected = false;
+      let nativeBusy = false;
       let nativeUpstream: WebSocket | undefined;
       let nativeSendTurn: ((body: Record<string, unknown>, modelId: string) => void) | undefined;
       let socketClosing = false;
@@ -1566,6 +1680,9 @@ export async function startCodexProxy(
       const closeSocket = (code = 1000) => {
         if (socketClosing || socket.destroyed) return;
         socketClosing = true;
+        frameBuf.consume();
+        fragmentedText = undefined;
+        socketAbort.abort();
         socket.write(wsCloseFrame(code));
         socket.end();
       };
@@ -1594,18 +1711,18 @@ export async function startCodexProxy(
       };
 
       const onData = (chunk: Buffer) => {
-        frameBuf = Buffer.concat([frameBuf, chunk]);
+        if (socketClosing || socket.destroyed) return;
+        frameBuf.append(chunk);
         while (!socketClosing) {
-          const frame = wsDecodeFrame(frameBuf);
+          const frame = wsDecodeFrame(frameBuf.bytes, fragmentedText?.length ?? 0);
           if (!frame) return;
-          frameBuf = frameBuf.slice(frame.consumed);
+          frameBuf.consume(frame.consumed);
           if (frame.opcode === 0x9) {
             if (!frame.fin || frame.payload.length > 125) {
-              socket.write(wsCloseFrame(1002));
-              socket.end();
+              closeSocket(1002);
               return;
             }
-            socket.write(wsPongFrame(frame.payload.toString('utf8')));
+            socket.write(Buffer.concat([Buffer.from([0x8a, frame.payload.length]), frame.payload]));
             continue;
           }
           if (frame.opcode === 0xa) continue;
@@ -1614,50 +1731,35 @@ export async function startCodexProxy(
             return;
           }
           if (frame.opcode === -1) {
-            socket.write(wsCloseFrame(1009));
-            socket.end();
+            closeSocket(1009);
             return;
           }
           if (frame.opcode === 0x1) {
             if (fragmentedText) {
-              socket.write(wsCloseFrame(1002));
-              socket.end();
+              closeSocket(1002);
               return;
             }
             if (!frame.fin) {
-              fragmentedText = [frame.payload];
-              fragmentedBytes = frame.payload.length;
+              fragmentedText = new WebSocketBytes();
+              fragmentedText.append(frame.payload);
               continue;
             }
           } else if (frame.opcode === 0x0) {
             if (!fragmentedText) {
-              socket.write(wsCloseFrame(1002));
-              socket.end();
+              closeSocket(1002);
               return;
             }
-            fragmentedBytes += frame.payload.length;
-            if (fragmentedBytes > MAX_CODEX_REQUEST_BYTES) {
-              fragmentedText = undefined;
-              socket.write(wsCloseFrame(1009));
-              socket.end();
-              return;
-            }
-            fragmentedText.push(frame.payload);
+            fragmentedText.append(frame.payload);
             if (!frame.fin) continue;
           } else {
-            socket.write(wsCloseFrame(1003));
-            socket.end();
+            closeSocket(1003);
             return;
           }
 
-          const frameText = frame.opcode === 0x0
-            ? Buffer.concat(fragmentedText ?? []).toString('utf8')
-            : frame.payload.toString('utf8');
+          const frameText = (fragmentedText?.bytes ?? frame.payload).toString('utf8');
           fragmentedText = undefined;
-          fragmentedBytes = 0;
-          if (externalActive || poolActive) {
-            // Neither the external SDK stream nor the pool can safely multiplex
-            // turns. Closing with policy violation makes the client fail closed
+          if (externalActive || poolActive || nativeBusy) {
+            // Each transport can only track one turn at a time. Fail closed
             // instead of starting a second provider request that could be
             // retried or double-billed.
             closeSocket(1008);
@@ -1666,8 +1768,8 @@ export async function startCodexProxy(
 
           void (async () => {
           let body: Record<string, unknown>;
-          try { body = JSON.parse(frameText); } catch {
-            if (debug) log(`WS Error: Invalid JSON body: rawBody=${JSON.stringify(frameText.slice(0, 2000))}`);
+          try { body = parseResponseRequest(frameText); } catch {
+            if (debug) log(`WS Error: Invalid JSON body body_bytes=${Buffer.byteLength(frameText)}`);
             sendWsEvent(`event: error\ndata: ${JSON.stringify({ error: { message: 'Invalid JSON', type: 'invalid_request_error' } })}\n\n`);
             closeSocket(); return;
           }
@@ -1698,6 +1800,7 @@ export async function startCodexProxy(
           }
 
           const modelId = String(body.model ?? '');
+          nativeSelected = false;
           if (modelId === FREE_POOL_MODEL_ID) {
             // Pool access is granted only by an explicitly configured runtime.
             // With requireAuth false the proxy already applies the same loopback
@@ -1708,33 +1811,31 @@ export async function startCodexProxy(
             }
             poolActive = true;
             currentRequestModel = modelId;
-            const poolAbort = new AbortController();
-            const abortPool = () => poolAbort.abort();
-            socket.once('close', abortPool);
             const wsKeepalive = startPoolWsKeepalive(() => {
               if (socketClosing || socket.destroyed) return false;
               socket.write(wsPingFrame());
               return true;
             });
+            const writer = poolResponseWriter(chunk => {
+              wsKeepalive.stop();
+              sendWsEvent(chunk);
+            });
             try {
-              const response = await opts.pool.respond(req.headers, body, poolAbort.signal, chunk => {
-                wsKeepalive.stop();
-                sendWsEvent(chunk);
-              });
+              const response = await opts.pool.respond(req.headers, body, socketAbort.signal, writer.write);
               wsKeepalive.stop();
               if (body.stream !== true && !socketClosing && !socket.destroyed) {
-                sendWsEvent('event: response.completed\ndata: ' + JSON.stringify({ type: 'response.completed', response }) + '\n\n');
+                const type = response.status === 'incomplete' ? 'response.incomplete' : 'response.completed';
+                sendWsEvent('event: ' + type + '\ndata: ' + JSON.stringify({ type, response }) + '\n\n');
               }
             } catch (err) {
               wsKeepalive.stop();
               if (debug) log('WS pool error: ' + (err instanceof Error ? err.message : String(err)));
               if (!socketClosing && !socket.destroyed) {
-                writeResponsesErrorStream(modelId, 'Free pool request failed', sendWsEvent, 503);
+                writer.fail();
               }
             } finally {
               wsKeepalive.stop();
               poolActive = false;
-              socket.off('close', abortPool);
             }
             return;
           }
@@ -1767,12 +1868,14 @@ export async function startCodexProxy(
               if (debug && nativeBody !== body) {
                 log(`WS native history normalized: model=${modelId} converted Relay compaction for native verification`);
               }
-              if (nativeActive && nativeUpstream) {
+              nativeSelected = true;
+              nativeBusy = true;
+              if (nativeUpstream) {
                 if (nativeUpstream.readyState === WebSocket.OPEN) {
                   if (debug) log(`WS native forwarding next turn: model=${modelId}`);
                   nativeSendTurn?.(nativeBody, modelId);
-                } else if (debug) {
-                  log(`WS native cannot forward next turn: upstream_state=${nativeUpstream.readyState}`);
+                } else {
+                  closeSocket(1011);
                 }
                 return;
               }
@@ -1799,13 +1902,19 @@ export async function startCodexProxy(
                   error: { type: 'upstream_error', message },
                 })));
               };
-              const closeBoth = (message?: string, closeCode = 1011) => {
-                if (finished) return;
+              const dispose = () => {
                 finished = true;
-                nativeActive = false;
+                nativeBusy = false;
                 nativeSendTurn = undefined;
-                if (nativeUpstream === upstream) nativeUpstream = undefined;
+                nativeUpstream = undefined;
                 clearTimers();
+                socketAbort.signal.removeEventListener('abort', dispose);
+                upstream?.terminate();
+              };
+              const closeBoth = (message?: string) => {
+                if (finished) return;
+                dispose();
+                if (!nativeSelected) return;
                 if (debug && message) {
                   log(`WS native upstream failed: model=${nativeTurnModelId} opened=${nativeOpened} frames=${nativeFrameCount} message=${message}`);
                 }
@@ -1817,8 +1926,7 @@ export async function startCodexProxy(
                   });
                 }
                 if (message && !nativeCompleted) sendNativeError(message);
-                try { upstream?.close(); } catch { /* ignore */ }
-                closeSocket(closeCode);
+                closeSocket(nativeCompleted ? 1000 : 1011);
               };
               const sendNativeTurn = (turnBody: Record<string, unknown>, turnModelId: string) => {
                 if (!upstream || upstream.readyState !== WebSocket.OPEN) {
@@ -1838,9 +1946,10 @@ export async function startCodexProxy(
                 upstream = new WebSocket(target.url, { headers: target.headers });
                 nativeUpstream = upstream;
                 nativeSendTurn = sendNativeTurn;
-                nativeActive = true;
+                socketAbort.signal.addEventListener('abort', dispose, { once: true });
                 connectTimer = setTimeout(() => closeBoth('Native Codex WebSocket connection timed out'), 15_000);
                 upstream.once('open', () => {
+                  if (finished) return;
                   nativeOpened = true;
                   if (connectTimer) clearTimeout(connectTimer);
                   if (debug) log(`WS native upstream open: model=${modelId}`);
@@ -1848,11 +1957,11 @@ export async function startCodexProxy(
                 });
                 upstream.once('unexpected-response', (_request, response) => {
                   if (debug) log(`WS native upstream HTTP rejection: model=${modelId} status=${response.statusCode}`);
-                  response.resume();
+                  response.destroy();
                   closeBoth(`Native Codex WebSocket rejected (${response.statusCode})`);
                 });
                 upstream.on('message', data => {
-                  if (socket.destroyed) return;
+                  if (finished || !nativeSelected || socketClosing || socket.destroyed) return;
                   nativeFrameCount += 1;
                   if (firstFrameTimer) clearTimeout(firstFrameTimer);
                   const text = Array.isArray(data)
@@ -1862,11 +1971,12 @@ export async function startCodexProxy(
                   try {
                     const parsed = JSON.parse(text) as { type?: unknown };
                     if (typeof parsed.type === 'string') eventType = parsed.type;
-                    if (eventType === 'response.completed' || eventType === 'response.failed' || eventType === 'response.incomplete') {
+                    if (eventType === 'response.completed' || eventType === 'response.failed' || eventType === 'response.incomplete' || eventType === 'error') {
                       nativeCompleted = true;
+                      nativeBusy = false;
                       audit({
-                        transport: 'ws', requestedModel: modelId, dispatch: 'native', phase: 'complete',
-                        provider: 'openai-native', routeModel: modelId, upstreamModel: modelId,
+                        transport: 'ws', requestedModel: nativeTurnModelId, dispatch: 'native', phase: 'complete',
+                        provider: 'openai-native', routeModel: nativeTurnModelId, upstreamModel: nativeTurnModelId,
                         outcome: eventType === 'response.completed' ? 'ok' : 'error', status: eventType,
                       });
                     }
@@ -1880,18 +1990,7 @@ export async function startCodexProxy(
                 upstream.once('close', (code: number, reason: Buffer) => {
                   const detail = reason?.length ? ` reason=${reason.toString('utf8').slice(0, 200)}` : '';
                   if (debug) log(`WS native upstream close: model=${modelId} code=${code}${detail} frames=${nativeFrameCount}`);
-                  if (nativeUpstream === upstream) nativeUpstream = undefined;
-                  nativeActive = false;
-                  if (!finished) closeBoth(nativeCompleted ? undefined : `Native Codex WebSocket closed before completion (${code})`);
-                });
-                socket.once('close', () => {
-                  if (debug) log(`WS native downstream close: model=${modelId} frames=${nativeFrameCount} completed=${nativeCompleted}`);
-                  finished = true;
-                  nativeActive = false;
-                  nativeSendTurn = undefined;
-                  if (nativeUpstream === upstream) nativeUpstream = undefined;
-                  clearTimers();
-                  try { upstream?.close(); } catch { /* ignore */ }
+                  closeBoth(nativeCompleted ? undefined : `Native Codex WebSocket closed before completion (${code})`);
                 });
               } catch (err) {
                 closeBoth(`Native Codex WebSocket setup failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -1902,16 +2001,16 @@ export async function startCodexProxy(
           externalActive = true;
           const sessionId = extractConversationId(req.headers, body);
           if (debug) log(`WS session identity: model=${modelId} session=${sessionId ? 'yes' : 'none'}`);
-          const resolveRoute = (requested: string) => resolveModel(
+          const resolveRoute = (requested: string | CodexProxyRoute) => resolveModel(
             routes,
             models,
             requested,
             { ...(sessionId ? { sessionId } : {}), create: createModel },
           );
-          let resolved = await resolveRoute(subagentRoute ? subagentRoute.modelId : modelId);
+          let resolved = await resolveRoute(subagentRoute ?? modelId);
           if (!resolved) {
             const fb = routes[0];
-            const fallback = fb ? await resolveRoute(fb.modelId) : undefined;
+            const fallback = fb ? await resolveRoute(fb) : undefined;
             if (fb && fallback) {
               if (debug) log(`WS resolveModel fallback: requested="${modelId}" → ${fb.modelId}`);
               resolved = fallback;
@@ -1939,9 +2038,12 @@ export async function startCodexProxy(
             externalActive = false;
             return;
           }
+          const responseId = newResponseId();
+          let write = sendWsEvent;
           try {
             const routedBody = await prepareExternalCodexBody(continuation.body, {
               relay: nativePayloadRelay,
+              signal: socketAbort.signal,
               mixedNative,
               headers: req.headers,
             });
@@ -1959,7 +2061,6 @@ export async function startCodexProxy(
             const budgetKey = conversationKey(conversationId, httpBudgetFallbackKey(routedBody));
             const label = routeLogLabel(modelId, route, relayDispatch);
             const v2Compaction = isCodexV2CompactionRequest(body);
-            const responseId = newResponseId();
             if (!v2Compaction) writeResponsesCreated(modelId, responseId, sendWsEvent);
             let retryKind: RelayRetryKind | undefined;
             for (let attempt = 0; attempt < 2; attempt++) {
@@ -2006,15 +2107,17 @@ export async function startCodexProxy(
                 const effort = (body as { reasoning?: { effort?: string } }).reasoning?.effort;
                 log(`WS model=${route.modelId} effort=${effort ?? '(none)'} maxOutputTokens=${String(params.maxOutputTokens ?? '(omitted)')} providerOptions=${JSON.stringify(params.providerOptions)}`);
               }
+              params.abortSignal = socketAbort.signal;
               const gate = createOverflowGate(sendWsEvent, attempt === 0 && !v2Compaction);
+              write = gate.write;
               let usage: ResponsesStreamSummary['usage'];
               let thrown: { status: number | string } | undefined;
               streamFailure = undefined;
               try {
                 if (v2Compaction) {
-                  await streamCompactionResponse(languageModel, params, modelId, gate.write);
+                  await streamCompactionResponse(languageModel, params, modelId, write);
                 } else
-                await streamResponsesResponse(languageModel, params, modelId, gate.write, summary => {
+                await streamResponsesResponse(languageModel, params, modelId, write, summary => {
                   if (summary.errorMessage || summary.aborted || summary.incompleteReason) streamFailure = summary;
                   usage = summary.usage;
                   if (debug) {
@@ -2031,10 +2134,12 @@ export async function startCodexProxy(
                 const status = upstreamHttpStatus(err, msg);
                 thrown = { status };
                 if (debug) log(`WS sdk error: ${route.modelId}: ${msg}`);
-                writeResponsesErrorStream(modelId, msg, gate.write, typeof status === 'number' ? status : 500);
+                writeResponsesErrorStream(modelId, msg, write, typeof status === 'number' ? status : 500, responseId);
               }
+              if (socketAbort.signal.aborted) break;
               const held = gate.held();
               if (held) {
+                write = sendWsEvent;
                 retryKind = held.kind;
                 if (held.kind === 'context') noteProviderOverflow(budgetKey, prepared.sentChars, held.message);
                 if (debug) log(`WS ${retryLogText(held.kind)} from provider; retrying once: model=${route.modelId}`);
@@ -2065,15 +2170,27 @@ export async function startCodexProxy(
               upstreamModel: route.auditUpstreamModelId ?? route.upstreamModelId, outcome: 'error', status,
             });
             if (debug) log(`WS sdk error: ${route.modelId}: ${msg}`);
-            writeResponsesErrorStream(modelId, msg, sendWsEvent, status);
+            writeResponsesErrorStream(modelId, msg, write, status, responseId);
           }
           externalActive = false;
-          })();
+          })().catch(err => {
+            if (socketClosing || socket.destroyed) return;
+            if (!externalActive) return closeSocket(1011);
+            externalActive = false;
+            writeResponsesErrorStream(currentRequestModel, formatUpstreamError(err), sendWsEvent, 500);
+          });
         }
       };
 
-      socket.on('error', () => socket.destroy());
-      socket.once('close', () => { externalResponseStates.clear(); socketAbort.abort(new Error('client disconnected')); });
+      // Upgraded HTTP sockets are half-open. A peer can disappear without a WS close frame.
+      socket.once('end', () => socket.destroy());
+      socket.once('close', () => {
+        upgraded.delete(socket);
+        frameBuf.consume();
+        fragmentedText = undefined;
+        externalResponseStates.clear();
+        socketAbort.abort();
+      });
       socket.on('data', onData);
       onData(head);
     });
@@ -2095,6 +2212,8 @@ export async function startCodexProxy(
         close: () => {
           process.off('unhandledRejection', onRejection);
           server.close();
+          server.closeAllConnections();
+          for (const socket of upgraded) socket.destroy();
         },
       });
     });

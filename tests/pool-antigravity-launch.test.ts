@@ -12,13 +12,30 @@ const providers = [provider('a', 200000), provider('b', 300000)];
 const members = providers.map(item => ({ providerId: item.id, modelId: 'm' }));
 const receipts: PoolCapabilityReceipt[] = providers.map(item => ({
   member: { providerId: item.id, modelId: 'm' },
-  endpointRevision: poolEndpointRevision({ providerId: item.id, npm: item.models[0].npm, baseURL: item.models[0].apiBaseUrl, upstreamModelId: 'm' }),
+  endpointRevision: poolEndpointRevision({ providerId: item.id, npm: item.models[0].npm!, baseURL: item.models[0].apiBaseUrl, upstreamModelId: 'm' }),
   verifiedAt: 0, expiresAt: 100, targets: ['codex', 'claude', 'antigravity'], tools: true,
   maxOutputTokens: 4096, contextWindow: item.models[0].contextWindow!, contextSource: 'provider',
   reasoningAccounting: 'inside-output', effortLevels: ['high'], billingSafe: true,
 }));
 const apiKeys = new Map([['a', 'key-a'], ['b', 'key-b']]);
 describe('Antigravity pool launch rows', () => {
+  it('requires a verified window at the Antigravity floor even after increasing the live limit', () => {
+    const smaller = receipts.map(receipt => ({ ...receipt, contextWindow: 128000 }));
+    expect(buildAntigravityPoolRoutes({
+      pool: { members, effort: 'auto', receipts: smaller }, providers, receipts: smaller, apiKeys,
+      effortMode: 'rows', maxRows: 3, now: 10,
+    })).toEqual([]);
+  });
+  it('excludes estimates and caps admission after a smaller provider limit', () => {
+    const estimated = provider('a', 200000);
+    estimated.models[0].contextWindowEstimated = true;
+    const rows = buildAntigravityPoolRoutes({
+      pool: { members, effort: 'auto', receipts }, providers: [estimated, provider('b', 180000)],
+      receipts, apiKeys, effortMode: 'rows', maxRows: 3, now: 10,
+    });
+    expect(rows[0].poolMembers?.map(route => [route.providerId, route.poolEvidence?.receipt.contextWindow]))
+      .toEqual([['b', 180000]]);
+  });
   it('builds one hyphen-only row carrying both member routes for failover', () => {
     const rows = buildAntigravityPoolRoutes({
       pool: { members, effort: 'auto', receipts }, providers, receipts, apiKeys,

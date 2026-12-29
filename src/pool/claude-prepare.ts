@@ -1,10 +1,8 @@
-import { createLanguageModel } from '../provider-factory.js';
 import { resolveLocalProviderApiKey } from '../provider-catalog.js';
-import { providerRefreshToken } from '../provider-runtime.js';
 import { poolFreeStatus } from '../free-models.js';
 import type { FreePoolPreferences, LocalProvider } from '../types.js';
 import { translateRequest, type AnthropicRequest, type SdkCallParams } from '../sdk-adapter.js';
-import { currentPoolReceipt, poolEndpointRevision, type PoolCapabilityReceipt } from './capabilities.js';
+import { currentPoolReceipt, poolMemberModel, poolModelRevision, type PoolCapabilityReceipt } from './capabilities.js';
 import { lazyPoolRoute } from './lazy-route.js';
 import { sdkPoolRoute } from './sdk-route.js';
 import type { DispatchRoute } from './dispatch.js';
@@ -17,7 +15,7 @@ import { poolOutputCap } from './output-limit.js';
 import { claudePoolSignatures } from './claude-signatures.js';
 import { poolRouteKey } from './continuation.js';
 import { splitToolUseId } from '../proxy-shared.js';
-import { poolProviderHeaders } from './session-id.js';
+import { createPoolLanguageModel } from './provider-model.js';
 
 export function omitClaudeEffort(
   body: Record<string, unknown>, level: string | null,
@@ -58,13 +56,10 @@ export async function prepareClaudePoolRoutes(options: ClaudeRouteOptions): Prom
     options.signal.throwIfAborted();
     const skip = (reason: string) => options.onSkip?.(member, reason);
     const provider = options.providers.find(item => item.id === member.providerId);
-    const model = provider?.models.find(item => item.id === member.modelId);
+    const model = poolMemberModel(provider, member.modelId);
     if (!provider || !model || !model.npm || model.modelFormat === 'cloud-code') { skip('not available in the registry'); continue; }
-    const revision = poolEndpointRevision({
-      providerId: provider.id, authRef: provider.authRef, npm: model.npm,
-      baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
-    });
-    const receipt = currentPoolReceipt(options.receipts, member, revision, Date.now());
+    const revision = poolModelRevision(provider, model);
+    const receipt = currentPoolReceipt(options.receipts, member, revision, Date.now(), model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes('claude')) { skip('no fresh verification for Claude (run Test)'); continue; }
     const freeStatus = poolFreeStatus({ model, providerId: provider.id });
     if (freeStatus !== 'verified_free') { skip('not verified free'); continue; }
@@ -131,13 +126,7 @@ export async function prepareClaudePoolRoutes(options: ClaudeRouteOptions): Prom
         if (until !== undefined && until > Date.now()) { return gone('cooling down after a failure'); }
         const apiKey = await resolveLocalProviderApiKey(provider);
         if (!apiKey) { return gone('no credential'); }
-        const languageModel = await createLanguageModel({
-          npm: npm, modelId: model.upstreamModelId, apiKey,
-          baseURL: model.apiBaseUrl, providerId: provider.id, authType: provider.authType,
-          oauthAccountId: provider.oauthAccountId, providerData: provider.providerData,
-          headers: poolProviderHeaders(provider, model, options.sessionId), sessionId: options.sessionId,
-          refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef),
-        });
+        const languageModel = await createPoolLanguageModel(provider, model, apiKey, options.sessionId);
         return { route: sdkPoolRoute({
           member, revision, freeStatus, catalogVerified: true, accessVerified: true,
           billingSafe: true, targets: receipt.targets, toolsVerified: receipt.tools,

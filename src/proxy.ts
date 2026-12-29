@@ -3,14 +3,14 @@ import { ANTHROPIC_SSE_PING, startPoolSseKeepalive } from './pool/keepalive.js';
 // src/proxy.ts — Local Anthropic-to-OpenAI translation proxy
 // Adapted from cucoleadan/opencode-cowork-proxy (MIT)
 import { createServer } from 'node:http';
-import type { ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { appendFileSync, openSync, writeSync, closeSync } from 'node:fs';
-import { readBody, extractApiKey, sendJson } from './http-utils.js';
+import { readBody, extractApiKey, responseAbortSignal, sendJson } from './http-utils.js';
 import { formatAnthropicModelEntry, formatAnthropicModelList } from './server/models.js';
-import { estimateAnthropicInputTokens } from './anthropic-endpoints.js';
+import { anthropicMessagesEndpoint, anthropicModelsEndpoint, estimateAnthropicInputTokens } from './anthropic-endpoints.js';
 import { claudeCodeClientModelId, routeLookupIds, stripOneMContextSuffix } from './context-model-id.js';
 import {getProxyDebugLogPath, redactTraceLine, resetTraceLog, localTimestamp } from './trace-log.js';
-import { fetchWithOAuthRetry, relayAnthropicMessages, UpstreamUnreachableError } from './upstream-forward.js';
+import { fetchWithOAuthRetry, relayAnthropicMessages, routeTokenRefresh, UpstreamUnreachableError } from './upstream-forward.js';
 import {
   CLAUDE_CODE_CLI_VERSION,
   injectClaudeCodeBillingSystemLine,
@@ -110,7 +110,7 @@ export interface ProxyRoute {
   oauthAccountId?: string;
   providerData?: Record<string, unknown>;
   /** Called once on upstream HTTP 401 to get a refreshed OAuth token. Retry happens only if token differs from current apiKey. */
-  refreshToken?: () => Promise<string | null>;
+  refreshToken?: (rejectedToken?: string) => Promise<string | null>;
   supportedParameters?: string[];
   reasoning?: boolean;
   interleavedReasoningField?: string;
@@ -130,7 +130,7 @@ export interface ProxyRoute {
  * Unique claude-* ids stay bare. Other ids get an 'anthropic-{providerId}__' prefix.
  * Uses stable provider id (slug), not display name — renaming a provider does not break aliases.
  */
-export function aliasModelId(realId: string, providerId: string): string {
+export function aliasModelId(realId: string, providerId: string, forceScoped = false): string {
   const sanitized = providerId.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   // Custom backends and these providers can serve the same claude-* IDs as
   // Anthropic. Scope them so the switcher keeps each account's route and key.
@@ -138,7 +138,7 @@ export function aliasModelId(realId: string, providerId: string): string {
   const isNumberedAccount = providerKind(sanitized) !== sanitized;
   const sharesClaudeIds = sanitized.startsWith('custom-')
     || ['vertex-anthropic', 'aigrow', 'straitly'].includes(sanitized);
-  if (realId.startsWith('claude-') && !sharesClaudeIds && !isNumberedAccount) return realId;
+  if (!forceScoped && realId.startsWith('claude-') && !sharesClaudeIds && !isNumberedAccount) return realId;
   return `anthropic-${sanitized}__${realId}`;
 }
 
@@ -207,7 +207,7 @@ export function startProxyCatalog(
   });
   const modelsPayload = JSON.stringify(formatAnthropicModelList(catalogEntries));
 
-  const server = createServer(async (req, res) => {
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     plog(() => `${req.method} ${req.url}`);
 
     // HEAD / — health check ping from Claude Code
@@ -218,10 +218,10 @@ export function startProxyCatalog(
     }
 
     // GET /v1/models — Claude Code validates the model on startup and populates /model picker
-    if (req.method === 'GET' && req.url?.startsWith('/v1/models')) {
-      const modelPathMatch = req.url.match(/^\/v1\/models\/([^?]+)/);
-      if (modelPathMatch) {
-        const id = decodeURIComponent(modelPathMatch[1]);
+    const modelsEndpoint = req.method === 'GET' && anthropicModelsEndpoint(req.url);
+    if (modelsEndpoint) {
+      if (modelsEndpoint !== 'list') {
+        const { id } = modelsEndpoint;
         if (options.pool && routeLookupIds(id).includes(CLAUDE_POOL_MODEL_ID)) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(formatAnthropicModelEntry(CLAUDE_POOL_MODEL_ID, options.pool.displayName, options.pool.contextWindow)));
@@ -243,7 +243,8 @@ export function startProxyCatalog(
     }
 
     // POST /v1/messages — the main translation path (Claude Code appends ?beta=true or similar)
-    if (req.method === 'POST' && req.url?.startsWith('/v1/messages')) {
+    const endpoint = req.method === 'POST' && anthropicMessagesEndpoint(req.url);
+    if (endpoint) {
       const inboundKey = extractApiKey(req);
       if (inboundKey !== proxyToken) {
         anthropicError(res, 401, 'Invalid proxy token');
@@ -259,6 +260,17 @@ export function startProxyCatalog(
         return;
       }
 
+      if (!anthropicBody || typeof anthropicBody.model !== 'string') {
+        anthropicError(res, 400, 'Request body must include a model string');
+        return;
+      }
+      // Counting must not consume a pending subagent marker or spend provider quota.
+      if (endpoint === 'count_tokens') {
+        res.setHeader('x-relay-token-count-source', 'local-estimate');
+        sendJson(res, 200, { input_tokens: estimateAnthropicInputTokens(anthropicBody) });
+        return;
+      }
+
       const correlatedSubagent = subagentRouteRegistry.consume(req.headers, anthropicBody);
       if (correlatedSubagent) anthropicBody = correlatedSubagent.body;
       const originalModel = anthropicBody.model;
@@ -267,8 +279,7 @@ export function startProxyCatalog(
       // Per-request route resolution: look up the alias, fall back to default
       if (options.pool && (originalModel === CLAUDE_POOL_MODEL_ID
         || routeLookupIds(String(originalModel)).includes(CLAUDE_POOL_MODEL_ID))) {
-        const abort = new AbortController();
-        res.once('close', () => { if (!res.writableFinished) abort.abort(); });
+        const signal = responseAbortSignal(res);
         const keepalive = clientWantsStream
           ? startPoolSseKeepalive(res, { frame: ANTHROPIC_SSE_PING })
           : undefined;
@@ -285,7 +296,7 @@ export function startProxyCatalog(
               });
             }
             res.write(chunk);
-          }, abort.signal, sessionId, line => plog(() => line));
+          }, signal, sessionId, line => plog(() => line));
           keepalive?.stop();
           if (result.ok) {
             if (result.message) sendJson(res, 200, result.message);
@@ -377,9 +388,9 @@ export function startProxyCatalog(
             message => plog(message),
             claudeCodeSessionId,
             upstreamHeaders,
-            route.refreshToken,
-            refreshed => { route.apiKey = refreshed; },
-            true,
+            routeTokenRefresh(route, route.refreshToken),
+            undefined,
+            'retry-empty',
           );
         } catch (err) {
           const message = err instanceof UpstreamUnreachableError ? err.message : String(err);
@@ -424,6 +435,7 @@ export function startProxyCatalog(
             upstreamModelId: route.realModelId,
           },
         });
+        params.abortSignal = responseAbortSignal(res);
         plog(() =>
           `sdk: npm=${route.npm} model=${route.realModelId}, stream=${clientWantsStream}, ` +
           `tools=${anthropicBody.tools?.length ?? 0}, msgs=${params.messages.length}`,
@@ -446,6 +458,7 @@ export function startProxyCatalog(
             preferWebSockets: route.preferWebSockets,
             onDebug: (msg: string) => plog(() => msg),
           });
+          if (params.abortSignal.aborted) return;
           if (clientWantsStream) {
             res.writeHead(200, {
               'Content-Type': 'text/event-stream',
@@ -492,6 +505,7 @@ export function startProxyCatalog(
           return;
         }
         const envelope = anthropicToCloudCode(anthropicBody, route.realModelId, projectId);
+        const toolsDisabled = anthropicBody.tool_choice?.type === 'none';
         const cloudContents = (envelope.request.contents as Array<{ role?: string; parts?: unknown[] }> | undefined) ?? [];
         const cloudToolResults = cloudContents.reduce((count, msg) => (
           count + ((msg.parts ?? []) as Array<Record<string, unknown>>).filter(p => p.functionResponse).length
@@ -504,8 +518,10 @@ export function startProxyCatalog(
         const baseUrl = upstreamUrl.replace(/\/+$/, '');
         const cloudCodeUrl = `${baseUrl}/v1internal:streamGenerateContent?alt=sse`;
         plog(() => `cloud-code: model=${route.realModelId}, project=${projectId.slice(0, 8)}… msgs=${cloudContents.length} toolCalls=${cloudToolCalls} toolResults=${cloudToolResults} tools=${cloudTools} maxOutput=${cloudMaxOutput ?? 'unset'} stream=${clientWantsStream}`);
+        const signal = responseAbortSignal(res);
         const fetchCloudCode = (token: string) =>
           fetch(cloudCodeUrl, {
+            signal,
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -516,9 +532,9 @@ export function startProxyCatalog(
           });
 
         try {
-          const retryResult = await fetchWithOAuthRetry(apiKey, fetchCloudCode, route.refreshToken);
-          const upstream = retryResult.response;
-          if (retryResult.refreshed) route.apiKey = retryResult.apiKey;
+          const { response: upstream } = await fetchWithOAuthRetry(
+            apiKey, fetchCloudCode, routeTokenRefresh(route, route.refreshToken), signal,
+          );
 
           if (!upstream.ok) {
             const errBody = await upstream.text();
@@ -527,16 +543,17 @@ export function startProxyCatalog(
             return;
           }
           if (clientWantsStream) {
-            await streamCloudCodeToAnthropic(res, upstream, route.realModelId, plog);
+            await streamCloudCodeToAnthropic(res, upstream, route.realModelId, signal, plog, toolsDisabled);
           } else {
-            const response = await collectCloudCodeToAnthropic(upstream, route.realModelId, plog);
+            const response = await collectCloudCodeToAnthropic(upstream, route.realModelId, plog, signal, toolsDisabled);
             sendJson(res, 200, response);
           }
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           plog(() => `cloud-code fetch error: ${message}`);
+          if (signal.aborted || res.destroyed || res.writableEnded) return;
           if (!res.headersSent) anthropicError(res, 502, message);
-          else res.end();
+          else res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'api_error', message } })}\n\n`);
         }
         return;
       }
@@ -548,8 +565,17 @@ export function startProxyCatalog(
 
     // Everything else → 404
     anthropicError(res, 404, `Unknown endpoint: ${req.method} ${req.url}`);
-  });
+  };
 
+  const server = createServer((req, res) => {
+    void handleRequest(req, res).catch(error => {
+      plog(() => `Request failed: ${String(error)}`);
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) res.destroy();
+      else if (error instanceof TypeError) anthropicError(res, 400, 'Invalid request body');
+      else anthropicError(res, 500, 'Request failed');
+    });
+  });
   return new Promise((resolve, reject) => {
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -566,6 +592,7 @@ export function startProxyCatalog(
           process.off('unhandledRejection', onRejection);
           process.off('uncaughtException', onException);
           server.close();
+          server.closeAllConnections();
         },
       });
     });

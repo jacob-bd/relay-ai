@@ -67,8 +67,9 @@ billing-safe. A passing receipt makes the member **Ready** on the Free Pool page
 Receipts are stored in `~/.relay-ai/config.json` under `freePool.receipts` (override the home folder with
 `RELAY_AI_HOME`). They **do not expire with time**. A receipt stays valid until the member's endpoint
 changes or the member is removed. The endpoint revision covers the provider account, auth reference, npm
-package, base URL, upstream model id and static headers, so changing any of those, or moving to another
-account, invalidates the old Test. A failed Test clears the saved receipt, and the model stops routing
+package, base URL, upstream model id and static headers. It also tracks WebSockets and Responses Lite
+when OpenAI OAuth uses them. After a transport change, run Test again. Removing a provider clears its
+receipts and keeps the saved pool order. A failed Test clears the saved receipt, and the model stops routing
 until it passes again. There is no background retest.
 
 `relay-ai pool verify` rechecks saved members and skips ones that are already Ready, so its printed
@@ -399,9 +400,10 @@ identical retry after a post-commit failure. It is duplicate suppression, not tu
 Requests are Responses API shaped. `PoolContinuationStore` keeps the resolved history Relay owns for
 `previous_response_id`: 1 hour TTL, at most 2000 entries, 2000 items and 4 MB per snapshot, 128 MB total,
 least recently used evicted first. A `previous_response_id` without owned history is refused with
-`unsupported-continuation`, rather than rebuilt from whatever the client sent. Call ids keep their route
-of origin, so a switch strips foreign signatures and reasoning. `CodexRetryGuard` keys a request by the
-client turn id plus a hash of the translated body: an identical in-flight retry is `busy`, an identical
+`unsupported-continuation`. Each signed tool call keeps its own route and signature in the snapshot,
+including when later turns reuse its ID. A switch strips foreign signatures and reasoning.
+`CodexRetryGuard` keys a request by the client turn ID and a hash that includes this private history.
+An identical in-flight retry is `busy`, an identical
 success is replayed from memory, and an identical post-commit failure stays blocked for its TTL.
 `PoolSessionRoutes` pins the conversation to the answering member. Remote compaction is requested with a
 `compaction_trigger` input item; the member is given no tools and a summary instruction, its text is held

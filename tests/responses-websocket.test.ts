@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, getEventListeners } from 'node:events';
 
 // Fake `ws` WebSocket that records constructor args and lets tests drive events.
 const { fakeSockets } = vi.hoisted(() => ({ fakeSockets: [] as FakeWebSocket[] }));
@@ -168,6 +168,7 @@ describe('createResponsesWebSocketFetch', () => {
     else if (terminal === 'completed') socket.emit('message', Buffer.from(JSON.stringify({ type: 'response.completed' })));
     else socket.emit('error', new Error('boom'));
 
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
     expect(() => socket.emit('message', Buffer.from(JSON.stringify({ type: 'response.output_text.delta', delta: 'late' })))).not.toThrow();
     expect(() => socket.emit('message', Buffer.from('late non-JSON frame'))).not.toThrow();
     expect(() => socket.emit('error', new Error('late error'))).not.toThrow();
@@ -183,9 +184,25 @@ describe('createResponsesWebSocketFetch', () => {
     }
   });
 
-  it.each(['cancel', 'abort', 'already-aborted'] as const)('does not send a request when the socket opens after %s', async terminal => {
+  it('never opens a socket for an already-aborted request', async () => {
+    const wsFetch = createResponsesWebSocketFetch(WS_URL);
+    const res = await wsFetch('https://x', { method: 'POST', body: '{}', signal: AbortSignal.abort() });
+    expect(fakeSockets).toHaveLength(0);
+    expect(await readAll(res)).toBe('');
+  });
+
+  it('closes only once when the reader discards a queued terminal event', async () => {
+    const wsFetch = createResponsesWebSocketFetch(WS_URL);
+    const res = await wsFetch('https://x', { method: 'POST', body: '{}' });
+    const socket = lastSocket();
+    socket.emit('open');
+    socket.emit('message', Buffer.from(JSON.stringify({ type: 'response.completed' })));
+    await res.body!.cancel();
+    expect(socket.close).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['cancel', 'abort'] as const)('does not send a request when the socket opens after %s', async terminal => {
     const controller = new AbortController();
-    if (terminal === 'already-aborted') controller.abort();
     const wsFetch = createResponsesWebSocketFetch(WS_URL);
     const res = await wsFetch('https://x', { method: 'POST', body: '{}', signal: controller.signal });
     const socket = lastSocket();
@@ -224,6 +241,104 @@ describe('createResponsesWebSocketFetch', () => {
 });
 
 describe('normalizeResponsesLiteEvent', () => {
+  it('keeps fallback identifiers distinct from later provider call ids', () => {
+    const state = createResponsesLiteNormalizeState();
+    const item = { type: 'function_call', name: 'check', arguments: '{}' };
+    const events = normalizeResponsesLiteEvent({ type: 'response.completed', response: {
+      output: [item, { ...item, name: 'other', id: 'fc_b', call_id: 'call_2' }],
+    } }, state) as { type: string; item?: { call_id: string } }[];
+    const ids = events.filter(e => e.type === 'response.output_item.done').map(e => e.item!.call_id);
+    expect(ids[1]).toBe('call_2');
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it('does not discard recovered text when a final call has no arguments', () => {
+    const state = createResponsesLiteNormalizeState();
+    const events = normalizeResponsesLiteEvent({ type: 'response.completed', response: { output: [
+      { type: 'message', text: 'answer' }, { type: 'function_call', name: 'check', call_id: 'x' },
+    ] } }, state);
+    expect(events).toMatchObject([
+      { type: 'response.output_item.added' }, { type: 'response.output_text.delta', delta: 'answer' },
+      { type: 'response.output_item.done' }, { type: 'error' }, { type: 'response.completed' },
+    ]);
+  });
+
+  it('keeps independent anonymous items when the final list contains identical calls', () => {
+    const state = createResponsesLiteNormalizeState();
+    const item = { type: 'function_call', name: 'check', arguments: '{}' };
+    const events = normalizeResponsesLiteEvent({ type: 'response.completed', response: { output: [item, item] } }, state);
+    const done = events.filter(event => (event as { type: string }).type === 'response.output_item.done');
+    expect(done).toMatchObject([{ output_index: 0 }, { output_index: 1 }]);
+  });
+
+  it('does not confuse an upstream item with a generated id on an earlier call', () => {
+    const state = createResponsesLiteNormalizeState();
+    const out = [];
+    for (const [index, id] of ['a', 'b'].entries()) {
+      const item = { type: 'function_call', call_id: id, name: id, id: index ? 'fc_1' : undefined };
+      out.push(...normalizeResponsesLiteEvent({ type: 'response.output_item.added', output_index: index, item }, state));
+      out.push(...normalizeResponsesLiteEvent({ type: 'response.output_item.done', output_index: index,
+        item: { ...item, arguments: '{}' } }, state));
+    }
+    const calls = out.filter(e => (e as { type: string }).type === 'response.output_item.done') as { item: { id: string; call_id: string } }[];
+    expect(calls.map(call => call.item.call_id)).toEqual(['a', 'b']);
+    expect(new Set(calls.map(call => call.item.id)).size).toBe(2);
+  });
+
+  it('uses explicit delta call ids and the remaining active call, retaining original indexes', () => {
+    const state = createResponsesLiteNormalizeState();
+    const a = { type: 'function_call', name: 'a', call_id: 'call_a' };
+    const b = { type: 'function_call', name: 'b', call_id: 'call_b' };
+    const push = (type: string, patch: object) => normalizeResponsesLiteEvent({ type: 'response.' + type, ...patch }, state);
+    push('output_item.added', { output_index: 0, item: a });
+    push('output_item.added', { output_index: 1, item: b });
+    push('function_call_arguments.delta', { call_id: 'call_a', delta: '{"x":1}' });
+    const first = push('output_item.done', { item: a });
+    push('function_call_arguments.delta', { delta: '{"y":2}' });
+    const second = push('output_item.done', { item: b });
+    expect([...first, ...second]).toMatchObject([
+      { output_index: 0, item: { call_id: 'call_a', arguments: '{"x":1}' } },
+      { output_index: 1, item: { call_id: 'call_b', arguments: '{"y":2}' } },
+    ]);
+  });
+
+  it('signals an unfinished tool when a nominal success has no item completion', () => {
+    const state = createResponsesLiteNormalizeState();
+    normalizeResponsesLiteEvent({ type: 'response.output_item.added', output_index: 0,
+      item: { type: 'function_call', name: 'write', call_id: 'call_a' } }, state);
+    normalizeResponsesLiteEvent({ type: 'response.function_call_arguments.delta', delta: '{}' }, state);
+    expect(normalizeResponsesLiteEvent({ type: 'response.completed' }, state)).toContainEqual(
+      expect.objectContaining({ type: 'error', error: expect.objectContaining({ code: 'incomplete_function_call' }) }));
+  });
+
+  it('tracks the index of each open message independently of subsequent items', () => {
+    const state = createResponsesLiteNormalizeState();
+    for (const [output_index, id] of ['a', 'b'].entries()) {
+      normalizeResponsesLiteEvent({ type: 'response.output_item.added', output_index, item: { type: 'message', id } }, state);
+      const events = normalizeResponsesLiteEvent({ type: 'response.output_text.delta', output_index, delta: id }, state);
+      expect(events).toMatchObject([{ item_id: id, delta: id }]);
+    }
+    normalizeResponsesLiteEvent({ type: 'response.output_item.added', output_index: 2, item: { type: 'reasoning', id: 'r' } }, state);
+    expect(normalizeResponsesLiteEvent({ type: 'response.completed' }, state)).toMatchObject([
+      { type: 'response.output_item.done', output_index: 0, item: { id: 'a' } },
+      { type: 'response.output_item.done', output_index: 1, item: { id: 'b' } },
+      { type: 'response.completed' },
+    ]);
+  });
+
+  it('appends only missing final text without adding a second block for a known id', () => {
+    const state = createResponsesLiteNormalizeState();
+    normalizeResponsesLiteEvent({ type: 'response.output_item.added', output_index: 2, item: { type: 'message', id: 'm' } }, state);
+    normalizeResponsesLiteEvent({ type: 'response.output_text.delta', item_id: 'm', delta: 'he' }, state);
+    const item = { type: 'message', id: 'm', text: 'hello' };
+    expect(normalizeResponsesLiteEvent({ type: 'response.output_item.done', item }, state)).toMatchObject([
+      { type: 'response.output_text.delta', item_id: 'm', delta: 'llo' },
+      { type: 'response.output_item.done', output_index: 2, item: { id: 'm' } },
+    ]);
+    expect(normalizeResponsesLiteEvent({ type: 'response.completed', response: { output: [item] } }, state))
+      .toMatchObject([{ type: 'response.completed' }]);
+  });
+
   it('fills item_id on text deltas that the SDK would otherwise drop', () => {
     const state = createResponsesLiteNormalizeState();
     const events = normalizeResponsesLiteEvent({ type: 'response.output_text.delta', delta: 'hi' }, state);

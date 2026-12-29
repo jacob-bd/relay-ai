@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import {
   CLAUDE_POOL_MODEL_ID,
-  ClaudePoolRuntime,
   GENERIC_SSE_KEEPALIVE,
+  RecentSessions,
   addFavorite,
   addProviderFromTemplate,
   aliasModelId,
@@ -41,6 +41,7 @@ import {
   isFavorite,
   launchOrRestartClaudeApp,
   launchOrRestartCodexApp,
+  linuxLaunchEnv,
   localModelToRoute,
   logActiveModel,
   logConnected,
@@ -50,7 +51,6 @@ import {
   navOption,
   openCodexApp,
   prepareClaudeAutoPool,
-  prepareClaudePoolRoutes,
   printApiKeyPanel,
   printCloudProviderPanel,
   printDryRunPanel,
@@ -76,18 +76,21 @@ import {
   startServer,
   supportsClaudeTransparentMode,
   upstreamModelId,
-  waitForCodexAppQuit
-} from "./chunk-CZ7B3PRC.js";
+  waitForCodexAppQuit,
+  windowsMainExecutableCandidates
+} from "./chunk-P7EYKD7E.js";
 import {
-  extractApiKey,
-  readBody,
-  sendJson,
   warnDisabledPoolMembers
-} from "./chunk-KG363GHW.js";
+} from "./chunk-5ZYHFJAX.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
 import "./chunk-K3VLZXMD.js";
+import {
+  addManualModel,
+  removeManualModel
+} from "./chunk-XMSCVIN5.js";
+import "./chunk-GBK2ZG2W.js";
 import {
   TRUST_SYSTEM_CERTS_NOTICE,
   UNTRUSTED_CERTIFICATE_CODE,
@@ -114,7 +117,7 @@ import {
   toggleProviderEnabled,
   updateCustomEndpointProvider,
   zenRegistryStub
-} from "./chunk-MJEFYQZ3.js";
+} from "./chunk-P7RUNSRU.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -126,8 +129,6 @@ import {
   POOL_MAX_TOOLS,
   PREVIEW_PROXY_PORT,
   PoolAttemptError,
-  RELAY_POOL_MODEL_ID,
-  RELAY_POOL_PROVIDER_ID,
   appendCompactionInstruction,
   buildAppCatalogFile,
   buildCatalogFile,
@@ -139,7 +140,7 @@ import {
   codexPoolCatalogModel,
   collectSummaryText,
   conversationKey,
-  createRelayPoolModel,
+  currentCatalogReceipts,
   decodeCompactionContent,
   dispatchFreePool,
   estimateInputItemChars,
@@ -151,7 +152,6 @@ import {
   generateResponsesResponse,
   lazyPoolRoute,
   liftAdditionalToolsInput,
-  loadPoolState,
   makeCompactionItem,
   newResponseId,
   noteModelFamily,
@@ -168,14 +168,13 @@ import {
   renderMultiAgentV2Feature,
   sdkPoolRoute,
   serializeCatalog,
-  servableMembers,
   streamCompactionResponse,
   streamResponsesResponse,
   supportsMultiAgentV2,
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-HAUFVTYN.js";
+} from "./chunk-VNOOPZBG.js";
 import {
   PoolHealthStore,
   buildAntigravityRoutes,
@@ -184,12 +183,15 @@ import {
   buildListModelConfigsResponse,
   cachedModelToLocal,
   describePoolFailure,
+  effectiveProviderBaseUrl,
   effortLabel,
   evaluateAgySwitchCompatibility,
   favoriteEffortLevels,
+  fetchPoolCatalog,
   fetchProviderCatalog,
   formatRegistryAuthLabel,
   injectRelayModels,
+  isLikelyPlaceholderKey,
   isOAuthImportProvider,
   launchModelsForProvider,
   listCredentialSkippedProviders,
@@ -206,24 +208,15 @@ import {
   providersForTarget,
   recordPoolActivity,
   resolveLocalProviderApiKey,
+  resolveProviderTemplate,
   resolveProvidersForDisplay,
+  resolveRefreshCredential,
   resolveRelayCatalogSlots,
   retryPoolFailure,
   routableModelsForTarget,
+  syntheticTemplate,
   toOAuthRegistryId
-} from "./chunk-KVDSCTKW.js";
-import {
-  effectiveProviderBaseUrl,
-  isLikelyPlaceholderKey,
-  resolveProviderTemplate,
-  resolveRefreshCredential,
-  syntheticTemplate
-} from "./chunk-XJRXQSP2.js";
-import {
-  addManualModel,
-  removeManualModel
-} from "./chunk-NEGDDOQX.js";
-import "./chunk-4M3NTTNW.js";
+} from "./chunk-3HFV4HHD.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -231,14 +224,8 @@ import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
 import {
-  EFFORT_RANK,
-  MODEL_DISPLAY_NAME_MAX_LENGTH,
   OPENCODE_SESSION_HEADER,
-  VERTEX_ANTHROPIC_PROVIDER_ID,
-  addVertexModelEntry,
-  appendCodexBodyDump,
   applyClaudeCodeOAuthIdentity,
-  contextWindowError,
   createLanguageModel,
   currentPoolReceipt,
   deepMergeProviderOptions,
@@ -247,63 +234,26 @@ import {
   formatUpstreamError,
   formatUpstreamErrorTrace,
   generateTextStreamingIfRequired,
-  getAgentProviderModels,
-  getAntigravityDebugLogPath,
+  generatedParts,
   getAppPathOverride,
-  getClaudeDebugLogPath,
-  getCodexProxyDebugLogPath,
-  getGeminiProxyDebugLogPath,
-  getModelDisplayNameOverride,
-  getProviderModels,
-  getProxyDebugLogPath,
   getReasoningCapabilities,
   getTrustSystemCertificates,
-  isFreeStatus,
-  isModelsDevCacheStale,
-  isValidProviderId,
-  isVertexAnthropicProvider,
-  isVertexAnthropicRegistered,
-  loadModelsDevCache,
   loadPreferences,
-  loadRegistry,
-  localIsoTimestamp,
-  localTimestamp,
-  makeTraceLogger,
   maxToolsForNpm,
-  migrateLegacyCloudProviders,
-  modelIdError,
-  normalizeModelDisplayName,
   openCodeGoHeaders,
+  openSdkStream,
   parseFreePool,
-  poolEndpointRevision,
-  poolFreeStatus,
-  prepareClaudeTraceLog,
-  prepareProviderTraceLog,
-  printTraceLog,
+  poolModelRevision,
   receiptInForce,
   recordLaunchSelection,
-  refreshModelsDevCacheAsync,
-  removeVertexModelEntries,
-  resetCodexBodyDumpLog,
   runCodexCommand,
   runCodexCommandSync,
   savePreferences,
-  saveRegistry,
-  serializeToolResultContent,
   setTrustSystemCertificates,
-  shouldHideModel,
-  silenceSdkWarnings,
-  stripToolUseIdSuffix,
-  supportsManualModels,
   thinkingProviderOptions,
-  uniqueProviderName,
   upstreamHttpStatus,
-  validateProviderName,
-  vertexAnthropicCachedModels,
-  vertexModelDisplayName,
-  withAnthropicThinkingDisplay,
-  writeSecureLogLine
-} from "./chunk-XV6UMAJN.js";
+  withAnthropicThinkingDisplay
+} from "./chunk-TTQFWLXZ.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -313,45 +263,103 @@ import {
   CODEX_RESPONSES_WEBSOCKETS_BETA,
   CODEX_SUBAGENT_MODEL_CAP,
   CONFLICTING_ENV_VARS,
+  EFFORT_RANK,
   GLOBAL_OPENCODE_KEYRING_ACCOUNT,
   MAX_MODEL_CATALOG,
+  MODEL_DISPLAY_NAME_MAX_LENGTH,
   VERSION,
   VERTEX_ANTHROPIC_NPM,
+  VERTEX_ANTHROPIC_PROVIDER_ID,
+  addVertexModelEntry,
+  appendCodexBodyDump,
   buildAntigravityChildEnv,
   buildChildEnv,
   claudeCodeClientModelId,
   claudeCodeContextWindow,
+  contextWindowError,
   detectConflicts,
+  extractApiKey,
+  fetchWithOAuthRetry,
+  forceRefreshProviderCredential,
+  getAgentProviderModels,
+  getAntigravityDebugLogPath,
+  getClaudeDebugLogPath,
+  getCodexProxyDebugLogPath,
+  getModelDisplayNameOverride,
+  getProviderModels,
+  getProxyDebugLogPath,
+  grabRoundTripSignature,
+  isClinePassOAuth,
+  isFreeStatus,
+  isModelsDevCacheStale,
   isProviderKind,
+  isProviderTool,
   isSecretServiceAvailable,
+  isToolInput,
+  isValidProviderId,
+  isVertexAnthropicProvider,
+  isVertexAnthropicRegistered,
+  loadModelsDevCache,
+  loadRegistry,
+  localIsoTimestamp,
+  localTimestamp,
+  makeTraceLogger,
   migrateGlobalOpencodeCredential,
+  migrateLegacyCloudProviders,
+  modelIdError,
+  normalizeModelDisplayName,
   oauthCredentialToKeychainJson,
+  pipeResponseBody,
+  poolFreeStatus,
   preferredRelayCredentialAuthRef,
+  prepareClaudeTraceLog,
+  prepareProviderTraceLog,
+  printTraceLog,
   providerKind,
+  readBody,
   readFromCredentialStore,
   readGlobalOpencodeCredential,
   readOpencodeAuthFile,
   readStoredOAuthCredential,
   readStoredProviderCredential,
+  refreshModelsDevCacheAsync,
+  removeVertexModelEntries,
+  resetCodexBodyDumpLog,
   resolveApiKey,
   resolveContextWindow,
   resolveProviderCredential,
+  responseAbortSignal,
   routeLookupIds,
+  routeTokenRefresh,
+  sameProviderTarget,
   saveProviderCredential,
+  saveRegistry,
   saveToCredentialStore,
+  sendJson,
+  serializeToolResultContent,
+  shouldHideModel,
+  silenceSdkWarnings,
+  streamFinishError,
+  stripToolUseIdSuffix,
   supportsAdditionalOAuthAccounts,
-  supportsNativeOAuth
-} from "./chunk-FOIUB3EQ.js";
+  supportsManualModels,
+  supportsNativeOAuth,
+  uniqueProviderName,
+  validateProviderName,
+  vertexAnthropicCachedModels,
+  vertexModelDisplayName,
+  wrapToolInput,
+  writeSecureLogLine
+} from "./chunk-6Q7XEG3O.js";
 import {
   filterTemplates,
   getTemplateById,
-  init_provider_templates,
   listAccountTemplates,
   listAddableTemplates,
   listSupportedTemplates,
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
-} from "./chunk-YXIZAIDM.js";
+} from "./chunk-75RZD75S.js";
 import {
   DEFAULT_VERTEX_MODELS,
   hasApplicationDefaultCredentials,
@@ -360,19 +368,18 @@ import {
   resetVertexModelEntries,
   resolveVertexProject,
   saveVertexModelEntries
-} from "./chunk-W32XKRNU.js";
+} from "./chunk-MOCB2MGN.js";
 import {
   getAppHome,
   getConfigPath,
   getLogsPath,
   getProvidersPath
 } from "./chunk-XEH2JMTL.js";
-import "./chunk-JIDIH7DS.js";
 
 // src/cli.ts
-import pc11 from "picocolors";
-import * as p16 from "@clack/prompts";
-import { realpathSync } from "fs";
+import pc10 from "picocolors";
+import * as p14 from "@clack/prompts";
+import { realpathSync as realpathSync2 } from "fs";
 import { fileURLToPath } from "url";
 
 // src/launch.ts
@@ -903,7 +910,7 @@ async function importFromOpencode(options = {}) {
       }
       continue;
     }
-    const existingIdx = registry.providers.findIndex((p17) => p17.id === entry.id);
+    const existingIdx = registry.providers.findIndex((p15) => p15.id === entry.id);
     const existing = existingIdx >= 0 ? registry.providers[existingIdx] : void 0;
     if (existing && options.resolveConflict) {
       const choice = await options.resolveConflict({
@@ -951,7 +958,7 @@ async function importFromOpencode(options = {}) {
     if (isOAuth) oauthImported += 1;
   }
   const alreadyReportedIds = new Set(skipped.map((s) => s.id));
-  const registryProviderIds = new Set(registry.providers.map((p17) => p17.id));
+  const registryProviderIds = new Set(registry.providers.map((p15) => p15.id));
   for (const provider of listCredentialSkippedProviders(
     raw,
     authEntries,
@@ -999,7 +1006,7 @@ async function resolveOrCollectApiKey(simulate = false, trace = false) {
     if (existing) return existing;
   }
   const isMac = process.platform === "darwin";
-  const isWindows6 = process.platform === "win32";
+  const isWindows5 = process.platform === "win32";
   const isLinux = process.platform === "linux";
   if (simulate) {
     printDryRunPanel();
@@ -1013,7 +1020,7 @@ async function resolveOrCollectApiKey(simulate = false, trace = false) {
     };
     const storedKey = await readFromCredentialStore(keyDiag);
     if (storedKey) {
-      const storeName = isMac ? "macOS Keychain" : isWindows6 ? "Windows Credential Manager" : "Secret Service";
+      const storeName = isMac ? "macOS Keychain" : isWindows5 ? "Windows Credential Manager" : "Secret Service";
       p.log.success(`Found key in ${storeName}`);
       process.env["OPENCODE_API_KEY"] = storedKey;
       return storedKey;
@@ -1043,7 +1050,7 @@ async function resolveOrCollectApiKey(simulate = false, trace = false) {
         { value: "session", label: "This session only", hint: "Not saved anywhere \u2014 you'll be asked again next time" }
       ];
     }
-    if (isWindows6) {
+    if (isWindows5) {
       return [
         { value: "credential-manager", label: "Windows Credential Manager", hint: "Key stored securely; relay-ai reads it automatically next time" },
         { value: "setx", label: "Persistent environment variable (plaintext)", hint: "Runs setx \u2014 key visible in System Properties \u2192 Environment Variables" },
@@ -1065,7 +1072,7 @@ async function resolveOrCollectApiKey(simulate = false, trace = false) {
   const saveChoice = await p.select({
     message: "Where should we save the key?",
     options: saveOptions,
-    initialValue: isMac ? "keychain" : isWindows6 ? "credential-manager" : secretServiceAvailable ? "secret-service" : "profile"
+    initialValue: isMac ? "keychain" : isWindows5 ? "credential-manager" : secretServiceAvailable ? "secret-service" : "profile"
   });
   if (p.isCancel(saveChoice)) {
     p.cancel("Cancelled.");
@@ -1206,10 +1213,10 @@ async function runFirstRunWizard(trace = false) {
       p2.log.error("OpenCode CLI not found. Install from https://opencode.ai \u2014 or use Quick start / providers add instead.");
       return runFirstRunWizard(trace);
     }
-    const spinner11 = p2.spinner();
-    spinner11.start("Importing from OpenCode CLI...");
+    const spinner10 = p2.spinner();
+    spinner10.start("Importing from OpenCode CLI...");
     const result = await importFromOpencode();
-    spinner11.stop("");
+    spinner10.stop("");
     if (result.error) {
       p2.log.error(result.error);
       return runFirstRunWizard(trace);
@@ -1863,6 +1870,9 @@ function parseMixedProxyPath(pathname, capability) {
   if (suffix !== "/v1/models" && suffix !== "/v1/responses" && suffix !== "/health" && !isNativeCodexImagePath(suffix)) return null;
   return { capability, suffix };
 }
+function toCodexProxyRoute({ tier: _tier, ...route }) {
+  return route;
+}
 function codexCompatibleProviders(providers, agent = "codex") {
   return providersForTarget(providers, agent);
 }
@@ -1889,6 +1899,8 @@ function resolveCodexRoute(provider, model, apiKey) {
     providerId: provider.id,
     authType: provider.authType,
     oauthAccountId: provider.oauthAccountId,
+    useResponsesLite: model.useResponsesLite,
+    preferWebSockets: model.preferWebSockets,
     providerData: provider.providerData,
     supportedParameters: model.supportedParameters,
     reasoning: model.reasoning,
@@ -2089,25 +2101,9 @@ function buildCodexProxyRoutesFromResolved(resolved, providersById) {
     }
     const route = resolveCodexRoute(provider, model, r.apiKey);
     return {
+      ...toCodexProxyRoute(route),
       modelId: codexCliFavoritesSlug(r.providerId, model.id),
-      npm: route.npm,
-      apiKey: route.apiKey,
-      baseURL: route.baseURL,
-      upstreamModelId: route.upstreamModelId,
-      providerId: route.providerId,
-      authType: route.authType,
-      oauthAccountId: route.oauthAccountId,
-      providerData: route.providerData,
-      contextWindow: route.contextWindow,
-      // Reasoning metadata decides whether a picked effort can be translated
-      // at all (e.g. OpenRouter's supportedParameters gate). Dropping these
-      // silently turned every effort selection into a no-op on the wire.
-      supportedParameters: route.supportedParameters,
-      reasoning: route.reasoning,
-      interleavedReasoningField: route.interleavedReasoningField,
-      reasoningEffortLevels: route.reasoningEffortLevels,
-      reasoningEffortConflict: route.reasoningEffortConflict,
-      headers: route.headers
+      refreshToken: r.refreshToken ?? route.refreshToken
     };
   }).filter((r) => r !== void 0);
   if (skippedOAuth.length > 0) {
@@ -2189,7 +2185,6 @@ async function resolveCodexMixedModels(input) {
 // src/providers-command.ts
 import pc4 from "picocolors";
 import * as p8 from "@clack/prompts";
-init_provider_templates();
 
 // src/manual-model-wizard.ts
 import * as p6 from "@clack/prompts";
@@ -2210,15 +2205,15 @@ async function runManualModelAddFlow(provider) {
   const contextText = typeof context === "string" ? context.trim() : "";
   const confirmed = await p6.confirm({ message: "Test & add? Sends three small requests to this provider; API charges may apply.", initialValue: true });
   if (p6.isCancel(confirmed) || !confirmed) return 0;
-  const spinner11 = p6.spinner();
-  spinner11.start("Testing generation, streaming and tool round-trip (up to 90 seconds)\u2026");
+  const spinner10 = p6.spinner();
+  spinner10.start("Testing generation, streaming and tool round-trip (up to 90 seconds)\u2026");
   const result = await addManualModel({
     providerId: provider.id,
     modelId: String(modelId),
     displayName: String(displayName),
     ...contextText ? { contextWindow: Number(contextText) } : {}
   });
-  spinner11.stop(result.ok ? "Validation passed" : "Validation failed");
+  spinner10.stop(result.ok ? "Validation passed" : "Validation failed");
   if (!result.ok) {
     p6.log.error(result.error ?? "Model was not added.");
     return 1;
@@ -2260,10 +2255,10 @@ async function runVertexModelAddFlow() {
     validate: (value) => !value?.trim() || value.length > 200 || /[\u0000-\u001f\u007f]/u.test(value) ? "Use 1\u2013200 characters without control characters." : void 0
   });
   if (p7.isCancel(displayName)) return 0;
-  const spinner11 = p7.spinner();
-  spinner11.start(`Checking that your Vertex project can use ${id}\u2026`);
+  const spinner10 = p7.spinner();
+  spinner10.start(`Checking that your Vertex project can use ${id}\u2026`);
   const access = await checkVertexModelAccess(id);
-  spinner11.stop(access.ok ? "Model is available" : "Model check failed");
+  spinner10.stop(access.ok ? "Model is available" : "Model check failed");
   if (!access.ok) {
     p7.log.error(access.error ?? "Vertex rejected the test request.");
     p7.log.info("Check the model ID, and that this Claude model is enabled for your project in Vertex AI Model Garden.");
@@ -2306,10 +2301,10 @@ async function runVertexModelResetFlow() {
 async function runVertexModelAccessFlow() {
   const current = loadVertexModelEntries();
   const extras = DEFAULT_VERTEX_MODELS.filter((d) => !current.some((c) => c.id === d.id));
-  const spinner11 = p7.spinner();
-  spinner11.start(`Checking ${current.length + extras.length} models on project ${resolveVertexProject() ?? "(not set)"}\u2026`);
+  const spinner10 = p7.spinner();
+  spinner10.start(`Checking ${current.length + extras.length} models on project ${resolveVertexProject() ?? "(not set)"}\u2026`);
   const outcome = await filterVertexModelsByAccess([...current, ...extras]);
-  spinner11.stop(outcome.aborted ? "Check failed" : "Check complete");
+  spinner10.stop(outcome.aborted ? "Check failed" : "Check complete");
   if (outcome.aborted) {
     p7.log.error(outcome.abortDetail ?? "Vertex AI rejected the request.");
     p7.log.info("Nothing was changed. Check your gcloud login and that your account can use Vertex AI in this project.");
@@ -2507,10 +2502,10 @@ async function runProvidersImport() {
     if (p8.isCancel(choice)) return "skip";
     return choice;
   } : void 0;
-  const spinner11 = p8.spinner();
-  spinner11.start("Importing from OpenCode...");
+  const spinner10 = p8.spinner();
+  spinner10.start("Importing from OpenCode...");
   const result = await importFromOpencode({ resolveConflict });
-  spinner11.stop("");
+  spinner10.stop("");
   if (result.error) {
     p8.log.error(result.error);
     return 1;
@@ -2590,19 +2585,19 @@ async function runProvidersRefreshModels(providerId) {
   const resolveKey = async (provider) => resolveProviderCredential(provider.id, provider.authRef);
   if (providerId) {
     const registry = loadRegistry();
-    const provider = registry.providers.find((p17) => p17.id === providerId);
+    const provider = registry.providers.find((p15) => p15.id === providerId);
     if (!provider) {
       p8.log.error(`Provider not found: ${providerId}`);
       return 1;
     }
-    const spinner12 = p8.spinner();
-    spinner12.start(`Refreshing ${provider.name}...`);
+    const spinner11 = p8.spinner();
+    spinner11.start(`Refreshing ${provider.name}...`);
     const key = await resolveRefreshCredential(
       provider,
-      async (p17) => resolveProviderCredential(p17.id, p17.authRef)
+      async (p15) => resolveProviderCredential(p15.id, p15.authRef)
     );
     const result = await refreshProviderModels(providerId, key);
-    spinner12.stop("");
+    spinner11.stop("");
     if (result.skipped) {
       const countNote = result.modelCount ? ` (${result.modelCount} cached models kept)` : "";
       p8.log.warn(`${result.name}: ${result.reason}${countNote}`);
@@ -2623,10 +2618,10 @@ async function runProvidersRefreshModels(providerId) {
     }
     return 0;
   }
-  const spinner11 = p8.spinner();
-  spinner11.start("Refreshing model lists...");
+  const spinner10 = p8.spinner();
+  spinner10.start("Refreshing model lists...");
   const { refreshed } = await refreshAllProviderModels(resolveKey);
-  spinner11.stop("");
+  spinner10.stop("");
   const ok = refreshed.filter((r) => r.ok && !r.skipped);
   const skipped = refreshed.filter((r) => r.skipped);
   const failed = refreshed.filter((r) => !r.ok);
@@ -2672,7 +2667,7 @@ async function runProvidersList() {
 async function pickTemplateFromCatalog() {
   while (true) {
     const registry = loadRegistry();
-    const configuredIds = new Set(registry.providers.map((p17) => p17.id));
+    const configuredIds = new Set(registry.providers.map((p15) => p15.id));
     const templates = listAddableTemplates(configuredIds);
     if (templates.length === 0) return null;
     const method = await p8.select({
@@ -2824,12 +2819,12 @@ async function runDualAuthTemplateFlow(template, existing) {
     showProviderAddFailure("Key cannot be empty.", void 0, "Could not add provider.");
     return 1;
   }
-  const spinner11 = p8.spinner();
-  spinner11.start(`Testing connection to ${template.name}...`);
+  const spinner10 = p8.spinner();
+  spinner10.start(`Testing connection to ${template.name}...`);
   const result = await addProviderFromTemplate(template, apiKey, {
     replaceExisting: Boolean(existing)
   });
-  spinner11.stop("");
+  spinner10.stop("");
   if (!result.added) {
     showProviderAddFailure(result.error, result.hint, "Could not add provider.");
     return 1;
@@ -2839,7 +2834,7 @@ async function runDualAuthTemplateFlow(template, existing) {
 }
 async function runTemplateAddFlow(templateId, opts = {}) {
   const addAccount = opts.addAccount === true;
-  const addable = addAccount ? listAccountTemplates() : listAddableTemplates(loadRegistry().providers.map((p17) => p17.id));
+  const addable = addAccount ? listAccountTemplates() : listAddableTemplates(loadRegistry().providers.map((p15) => p15.id));
   if (templateId && !addable.some((t) => t.id === templateId)) {
     if (addAccount) {
       p8.log.error(`'${templateId}' does not support a second account.`);
@@ -2875,10 +2870,10 @@ async function runTemplateAddFlow(templateId, opts = {}) {
       apiKey2 = collected;
     }
     await migrateGlobalOpencodeCredential();
-    const spinner12 = p8.spinner();
-    spinner12.start(`Adding ${template.name}...`);
+    const spinner11 = p8.spinner();
+    spinner11.start(`Adding ${template.name}...`);
     const result2 = await addOpencodeCloudFromApiKey(apiKey2);
-    spinner12.stop("");
+    spinner11.stop("");
     if (!result2.added) {
       p8.log.warn(result2.error ?? "OpenCode Zen / Go is already configured.");
       if (result2.hint) p8.log.info(result2.hint);
@@ -2898,10 +2893,10 @@ async function runTemplateAddFlow(templateId, opts = {}) {
   }
   if (template.noApiKey) {
     if (template.setupNote) printPanel(fmtProvider(template.name), [pc4.white(template.setupNote)]);
-    const spinner12 = p8.spinner();
-    spinner12.start(`Checking ${template.name} setup and which models your project can use...`);
+    const spinner11 = p8.spinner();
+    spinner11.start(`Checking ${template.name} setup and which models your project can use...`);
     const result2 = await addProviderFromTemplate(template, template.id);
-    spinner12.stop("");
+    spinner11.stop("");
     if (!result2.added) {
       showProviderAddFailure(result2.error, result2.hint, "Could not add provider.");
       return 1;
@@ -2950,17 +2945,17 @@ async function runTemplateAddFlow(templateId, opts = {}) {
   }
   const rawKey = String(apiKeyInput).trim();
   const apiKey = template.apiKeyOptional && !rawKey && !template.anonymousFreeModels ? template.id : rawKey;
-  const spinner11 = p8.spinner();
-  spinner11.start(`Testing connection to ${template.name}...`);
+  const spinner10 = p8.spinner();
+  spinner10.start(`Testing connection to ${template.name}...`);
   const addOptions = { baseUrl: baseUrlOverride, ...addAccount ? { addAccount: true } : {} };
   let result = await addProviderFromTemplate(template, apiKey, addOptions);
-  spinner11.stop("");
+  spinner10.stop("");
   if (!result.added && result.code === UNTRUSTED_CERTIFICATE_CODE) {
     p8.log.error(result.error ?? "Certificate not trusted.");
     if (await offerTrustSystemCerts()) {
-      spinner11.start(`Testing connection to ${template.name}...`);
+      spinner10.start(`Testing connection to ${template.name}...`);
       result = await addProviderFromTemplate(template, apiKey, addOptions);
-      spinner11.stop("");
+      spinner10.stop("");
     }
   }
   if (!result.added) {
@@ -3048,11 +3043,11 @@ async function runCustomEndpointAddFlow() {
     allowInsecureLocal: allowInsecureHttp,
     headers: Object.keys(headers).length > 0 ? headers : void 0
   };
-  const spinner11 = p8.spinner();
-  spinner11.start("Testing connection...");
+  const spinner10 = p8.spinner();
+  spinner10.start("Testing connection...");
   let attempt = addInput;
   let result = await addCustomEndpointProvider(attempt);
-  spinner11.stop("");
+  spinner10.stop("");
   if (!result.added && result.duplicateOf) {
     const addAnyway = await p8.confirm({
       message: `You already have a backend with the same URL, key and headers (${result.duplicateOf}). Add another?`,
@@ -3062,17 +3057,17 @@ async function runCustomEndpointAddFlow() {
       p8.cancel("Cancelled.");
       return 0;
     }
-    spinner11.start("Testing connection...");
+    spinner10.start("Testing connection...");
     attempt = { ...addInput, confirmDuplicate: true };
     result = await addCustomEndpointProvider(attempt);
-    spinner11.stop("");
+    spinner10.stop("");
   }
   if (!result.added && result.code === UNTRUSTED_CERTIFICATE_CODE) {
     p8.log.error(result.error ?? "Certificate not trusted.");
     if (await offerTrustSystemCerts()) {
-      spinner11.start("Testing connection...");
+      spinner10.start("Testing connection...");
       result = await addCustomEndpointProvider(attempt);
-      spinner11.stop("");
+      spinner10.stop("");
     }
   }
   if (!result.added) {
@@ -3166,10 +3161,10 @@ Headers: ${headerSummary}`);
     allowInsecureLocal: allowInsecureHttp,
     saveAnyway
   });
-  const spinner11 = p8.spinner();
-  spinner11.start("Testing connection...");
+  const spinner10 = p8.spinner();
+  spinner10.start("Testing connection...");
   let result = await runUpdate(false);
-  spinner11.stop("");
+  spinner10.stop("");
   if (!result.updated && result.error === "Nothing to change.") {
     p8.log.info("No changes made.");
     return 0;
@@ -3201,7 +3196,7 @@ async function runProvidersAdd(templateId, opts = {}) {
   const registry = loadRegistry();
   const hasOpencode = findOpencodeBinary() !== null;
   const options = [];
-  const addableTemplates = listAddableTemplates(registry.providers.map((p17) => p17.id));
+  const addableTemplates = listAddableTemplates(registry.providers.map((p15) => p15.id));
   if (addableTemplates.length > 0) {
     options.push({
       value: "templates",
@@ -3449,7 +3444,7 @@ async function runProviderDetail(id) {
     return await runCustomEndpointEditFlow(provider) === 0 ? "back" : "failed";
   }
   if (action === "change-key") {
-    return await runProviderApiKeyChange(provider, registry) === 0 ? "back" : "failed";
+    return await runProviderApiKeyChange(provider) === 0 ? "back" : "failed";
   }
   if (action === "change-auth" && template) {
     return await runDualAuthTemplateFlow(template, provider) === 0 ? "back" : "failed";
@@ -3529,14 +3524,14 @@ function parseContextSizeInput(text7) {
   return Number.isSafeInteger(value) && value > 0 ? value : void 0;
 }
 function contextLabel(providerId, model) {
-  const source = loadRegistry().providers.find((p17) => p17.id === providerId)?.contextWindowOverrides?.[model.id]?.source;
+  const source = loadRegistry().providers.find((p15) => p15.id === providerId)?.contextWindowOverrides?.[model.id]?.source;
   const size = model.contextWindow ? fmtContextWindow(model.contextWindow) : pc4.dim("unknown");
   return source ? `${size} ${pc4.dim(`(${source === "user" ? "manual" : "measured"})`)}` : size;
 }
 async function runModelContextMenu(providerId, model) {
   let current = model;
   for (; ; ) {
-    const hasOverride = Boolean(loadRegistry().providers.find((p17) => p17.id === providerId)?.contextWindowOverrides?.[current.id]);
+    const hasOverride = Boolean(loadRegistry().providers.find((p15) => p15.id === providerId)?.contextWindowOverrides?.[current.id]);
     const choice = await p8.select({
       message: `${current.name || current.id} \xB7 context ${contextLabel(providerId, current)}`,
       options: [
@@ -3548,11 +3543,11 @@ async function runModelContextMenu(providerId, model) {
     });
     if (p8.isCancel(choice) || choice === "back") return;
     if (choice === "test") {
-      const spinner11 = p8.spinner();
-      spinner11.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-TSQKDFTW.js");
+      const spinner10 = p8.spinner();
+      spinner10.start(`Testing ${current.id}...`);
+      const { testModel } = await import("./test-model-TWSLEOSJ.js");
       const result = await testModel(providerId, current.id);
-      spinner11.stop("");
+      spinner10.stop("");
       if (!result.ok) {
         p8.log.error(`${current.id}: ${result.error}`);
       } else {
@@ -3574,13 +3569,13 @@ async function runModelContextMenu(providerId, model) {
       if (!saved.ok) p8.log.error(saved.error);
       else p8.log.success("Context size reset.");
     }
-    const provider = loadRegistry().providers.find((p17) => p17.id === providerId);
+    const provider = loadRegistry().providers.find((p15) => p15.id === providerId);
     const cached = provider ? getProviderModels(provider).find((m) => m.id === current.id) : void 0;
     const refreshed = provider && cached ? cachedModelToLocal(cached, provider) : null;
     if (refreshed) current = refreshed;
   }
 }
-async function runProviderApiKeyChange(provider, registry) {
+async function runProviderApiKeyChange(provider) {
   const entered = await p8.password({
     message: `Enter the new API key for ${provider.name}`,
     mask: "\u2022"
@@ -3609,11 +3604,17 @@ async function runProviderApiKeyChange(provider, registry) {
       return 0;
     }
   }
-  const spinner11 = p8.spinner();
-  spinner11.start(`Testing ${provider.name} and refreshing models...`);
+  const registry = loadRegistry();
+  const current = registry.providers.find((p15) => p15.id === provider.id);
+  if (!current || !sameProviderTarget(current, provider)) {
+    p8.log.error("Provider was removed or changed. Try again.");
+    return 1;
+  }
+  const spinner10 = p8.spinner();
+  spinner10.start(`Testing ${provider.name} and refreshing models...`);
   const result = await refreshProviderModels(provider.id, key, registry);
-  spinner11.stop("");
-  if (!result.ok) {
+  spinner10.stop("");
+  if (!result.ok || result.skipped && resolveModelSource(provider) !== "manual-only") {
     p8.log.error(`${provider.name}: ${result.reason ?? "The new key was rejected."}`);
     return 1;
   }
@@ -3897,9 +3898,9 @@ function omittedNote(url) {
 async function fitParts(parts, policy, counts, opts) {
   let changed = false;
   const out = [];
-  for (const p17 of parts) {
-    const next = p17 && typeof p17 === "object" ? await fitPart(p17, policy, counts, opts) : p17;
-    if (next !== p17) changed = true;
+  for (const p15 of parts) {
+    const next = p15 && typeof p15 === "object" ? await fitPart(p15, policy, counts, opts) : p15;
+    if (next !== p15) changed = true;
     out.push(next);
   }
   return changed ? out : void 0;
@@ -3910,8 +3911,8 @@ function imageParts(input) {
     const it = entry;
     const field = Array.isArray(it["content"]) ? "content" : Array.isArray(it["output"]) ? "output" : void 0;
     if (!field) return;
-    it[field].forEach((p17, part) => {
-      const rec = p17;
+    it[field].forEach((p15, part) => {
+      const rec = p15;
       if (rec && rec["type"] === "input_image" && typeof rec["image_url"] === "string" && rec["image_url"].startsWith("data:image/")) {
         out.push({ item, field, part, url: rec["image_url"] });
       }
@@ -3974,13 +3975,13 @@ function stripImagesInInput(input) {
   let removed = 0;
   const strip = (parts) => {
     let changed2 = false;
-    const out2 = parts.map((p17) => {
-      if (p17 && typeof p17 === "object" && p17["type"] === "input_image") {
+    const out2 = parts.map((p15) => {
+      if (p15 && typeof p15 === "object" && p15["type"] === "input_image") {
         changed2 = true;
         removed++;
         return { type: "input_text", text: IMAGE_REMOVED_NOTE };
       }
-      return p17;
+      return p15;
     });
     return changed2 ? out2 : void 0;
   };
@@ -4018,8 +4019,8 @@ function isHistoryItem(item) {
 function messageText(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content.map((p17) => {
-    const part = p17;
+  return content.map((p15) => {
+    const part = p15;
     if (typeof part.text === "string") return part.text;
     if (part.type === "input_image" || part.type === "image") return "[image]";
     return "";
@@ -4092,7 +4093,7 @@ function clipUnit(unit, budget) {
     if (typeof it.output === "string") return { ...it, output: clipText(it.output, share) };
     if (typeof it.arguments === "string") return { ...it, arguments: clipText(it.arguments, share) };
     if (Array.isArray(it.content)) {
-      return { ...it, content: it.content.map((p17) => typeof p17.text === "string" ? { ...p17, text: clipText(p17.text, share) } : p17) };
+      return { ...it, content: it.content.map((p15) => typeof p15.text === "string" ? { ...p15, text: clipText(p15.text, share) } : p15) };
     }
     return item;
   });
@@ -4434,17 +4435,17 @@ var COLLABORATION_TOOL_NAMES = /* @__PURE__ */ new Set([
 ]);
 function isCollaborationTool(value) {
   if (!value || typeof value !== "object") return false;
-  const tool3 = value;
-  const name = typeof tool3.name === "string" ? tool3.name : "";
-  if (tool3.type === "namespace") return name === "collaboration" || name === "multi_agent_v1";
+  const tool2 = value;
+  const name = typeof tool2.name === "string" ? tool2.name : "";
+  if (tool2.type === "namespace") return name === "collaboration" || name === "multi_agent_v1";
   return COLLABORATION_TOOL_NAMES.has(name) || name.startsWith("collaboration__") || name.startsWith("multi_agent_v1__");
 }
 function stripCollaborationToolList(value) {
   if (!Array.isArray(value)) return value;
-  return value.filter((tool3) => !isCollaborationTool(tool3)).map((tool3) => {
-    if (!tool3 || typeof tool3 !== "object") return tool3;
-    const record = tool3;
-    if (!Array.isArray(record.tools)) return tool3;
+  return value.filter((tool2) => !isCollaborationTool(tool2)).map((tool2) => {
+    if (!tool2 || typeof tool2 !== "object") return tool2;
+    const record = tool2;
+    if (!Array.isArray(record.tools)) return tool2;
     return { ...record, tools: stripCollaborationToolList(record.tools) };
   });
 }
@@ -4592,10 +4593,22 @@ function createNativePayloadRelay(options) {
         tool_choice: { type: "function", name: AGENT_PAYLOAD_RELAY_TOOL }
       });
       const response = await fetchImpl(url, { method: "POST", headers: nativeHeaders(context.headers), body, redirect: "manual", signal: context.signal });
-      if (!response.ok) throw new Error(`Native collaboration relay failed with HTTP ${response.status}`);
-      const text7 = await response.text();
-      if (Buffer.byteLength(text7, "utf8") > NATIVE_PAYLOAD_MAX_BYTES) throw new Error("Native collaboration relay response exceeded its size limit");
-      const payload = parsePayloadResponse(text7);
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {
+        });
+        throw new Error(`Native collaboration relay failed with HTTP ${response.status}`);
+      }
+      const decoder = new TextDecoder();
+      let bytes = 0;
+      let text7 = "";
+      if (response.body) {
+        for await (const chunk of response.body) {
+          bytes += chunk.byteLength;
+          if (bytes > NATIVE_PAYLOAD_MAX_BYTES) throw new Error("Native collaboration relay response exceeded its size limit");
+          text7 += decoder.decode(chunk, { stream: true });
+        }
+      }
+      const payload = parsePayloadResponse(text7 + decoder.decode());
       cacheValue(key, payload, Date.now() + 15 * 6e4);
       return payload;
     },
@@ -4712,8 +4725,8 @@ function estimateCodexRequestChars(params) {
     if (Array.isArray(msg.content)) {
       for (const part of msg.content) {
         if (!part || typeof part !== "object") continue;
-        const p17 = part;
-        chars += estimateValueChars(typeof p17["text"] === "string" ? p17["text"] : part);
+        const p15 = part;
+        chars += estimateValueChars(typeof p15["text"] === "string" ? p15["text"] : part);
       }
     } else if (typeof msg.content === "string") {
       chars += msg.content.length;
@@ -4741,20 +4754,20 @@ function clipLargeTextParts(params, maxCharsPerPart) {
       ...msg,
       content: msg.content.map((part) => {
         if (!part || typeof part !== "object") return part;
-        const p17 = part;
-        if (p17["type"] === "tool-result") {
-          const output = p17["output"];
+        const p15 = part;
+        if (p15["type"] === "tool-result") {
+          const output = p15["output"];
           if (!output) return part;
           if (typeof output["value"] === "string" && (output["type"] === "text" || output["type"] === "error-text")) {
-            return { ...p17, output: { ...output, value: clipTextForContext(output["value"], maxCharsPerPart) } };
+            return { ...p15, output: { ...output, value: clipTextForContext(output["value"], maxCharsPerPart) } };
           }
           if (output["type"] === "json") {
-            return { ...p17, output: { type: "text", value: clipTextForContext(JSON.stringify(output["value"]), maxCharsPerPart) } };
+            return { ...p15, output: { type: "text", value: clipTextForContext(JSON.stringify(output["value"]), maxCharsPerPart) } };
           }
           return part;
         }
-        if (typeof p17.text !== "string") return part;
-        return { ...p17, text: clipTextForContext(p17.text, maxCharsPerPart) };
+        if (typeof p15.text !== "string") return part;
+        return { ...p15, text: clipTextForContext(p15.text, maxCharsPerPart) };
       })
     };
   });
@@ -4788,7 +4801,7 @@ var COMPACTION_PROMPT_MARKER = "You are performing a CONTEXT CHECKPOINT COMPACTI
 function inputItemText(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content.map((p17) => p17 && typeof p17 === "object" && typeof p17.text === "string" ? p17.text : "").join("");
+  return content.map((p15) => p15 && typeof p15 === "object" && typeof p15.text === "string" ? p15.text : "").join("");
 }
 function isLikelyCodexCompactionRequest(body) {
   if (!Array.isArray(body.input)) return false;
@@ -4833,6 +4846,50 @@ function protectCodexCompactionParams(body, params, contextWindow, charsPerToken
 }
 var PROXY_PLACEHOLDER_KEY = "proxy-local";
 var MAX_CODEX_REQUEST_BYTES = 32 * 1024 * 1024;
+var WebSocketBytes = class {
+  storage = Buffer.alloc(0);
+  length = 0;
+  get bytes() {
+    return this.length === this.storage.length ? this.storage : this.storage.subarray(0, this.length);
+  }
+  append(chunk) {
+    if (!chunk.length) return;
+    const needed = this.length + chunk.length;
+    if (!this.length) {
+      this.storage = chunk;
+    } else {
+      if (needed > this.storage.length) {
+        const capacity = Math.max(needed, Math.min(MAX_CODEX_REQUEST_BYTES + 14, this.storage.length * 2));
+        const next = Buffer.allocUnsafe(capacity);
+        this.storage.copy(next, 0, 0, this.length);
+        this.storage = next;
+      }
+      chunk.copy(this.storage, this.length);
+    }
+    this.length = needed;
+  }
+  consume(count = this.length) {
+    this.length -= count;
+    if (!this.length) this.storage = Buffer.alloc(0);
+    else if (count >= 64 * 1024 && this.length < count) {
+      this.storage = Buffer.from(this.storage.subarray(count, count + this.length));
+    } else this.storage = this.storage.subarray(count);
+  }
+};
+function parseResponseRequest(raw) {
+  const body = JSON.parse(raw);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Expected a JSON object");
+  return body;
+}
+function mixedRequestPath(url, capability) {
+  let pathname;
+  try {
+    pathname = new URL(url, "http://127.0.0.1").pathname;
+  } catch {
+    return null;
+  }
+  return parseMixedProxyPath(pathname, capability);
+}
 function codexRouteLookupIds(requestedModel) {
   const ids = routeLookupIds(requestedModel);
   const bare = parseCodexAppModelSlug(requestedModel);
@@ -4856,7 +4913,10 @@ function findCodexProxyRoute(routes, requestedModel) {
   const providerSeparator = bareRequestedModel.indexOf("__");
   if (providerSeparator > 0) {
     const requestedProvider = bareRequestedModel.slice(0, providerSeparator);
-    const requestedIds = codexRouteLookupIds(bareRequestedModel.slice(providerSeparator + 2));
+    const requestedId = bareRequestedModel.slice(providerSeparator + 2);
+    const exact = routes.find((route) => route.providerId === requestedProvider && route.modelId === bareRequestedModel) ?? routes.find((route) => route.providerId === requestedProvider && route.modelId === requestedId);
+    if (exact) return exact;
+    const requestedIds = codexRouteLookupIds(requestedId);
     const providerRoute = routes.find((route) => {
       if (route.providerId !== requestedProvider) return false;
       const routeIds = codexRouteLookupIds(route.modelId);
@@ -4898,10 +4958,13 @@ var MAX_SESSION_MODEL_CACHE = 64;
 function modelCacheKey(modelId, sessionId) {
   return sessionId ? `${modelId}\0session:${sessionId}` : modelId;
 }
+function cacheRouteId(routes, route) {
+  return routes.length === 1 ? route.modelId : String(routes.indexOf(route));
+}
 async function resolveModel(routes, models, requestedModel, options = {}) {
-  const route = findCodexProxyRoute(routes, requestedModel);
+  const route = typeof requestedModel === "string" ? findCodexProxyRoute(routes, requestedModel) : requestedModel;
   if (!route) return void 0;
-  const key = modelCacheKey(route.modelId, options.sessionId);
+  const key = modelCacheKey(cacheRouteId(routes, route), options.sessionId);
   let languageModel = models.get(key);
   if (!languageModel) {
     if (!options.sessionId || !options.create) return void 0;
@@ -4942,9 +5005,9 @@ function modelVendor(modelId, fallback = "other") {
 function routeFamily(route) {
   return modelVendor(route.upstreamModelId ?? route.modelId, `other:${providerKind(route.providerId?.trim().toLowerCase() ?? "") || route.npm}`);
 }
-function toolKey(tool3) {
-  const t = tool3;
-  return `${t.type ?? ""}:${t.name ?? JSON.stringify(tool3)}`;
+function toolKey(tool2) {
+  const t = tool2;
+  return `${t.type ?? ""}:${t.name ?? JSON.stringify(tool2)}`;
 }
 function mergeTools(existing, extra) {
   if (extra.length === 0) return existing;
@@ -4952,7 +5015,7 @@ function mergeTools(existing, extra) {
   const seen = new Set(base.map(toolKey));
   return [...base, ...extra.filter((t) => !seen.has(toolKey(t)))];
 }
-var textOnlyModels = /* @__PURE__ */ new Set();
+var textOnlyModels = /* @__PURE__ */ new WeakSet();
 function relayRetryKind(message, code) {
   if (code === "context_length_exceeded" || overflowError(message)) return "context";
   if (parseImageUnsupported(message)) return "no-image";
@@ -4965,8 +5028,8 @@ function retryLogText(kind) {
 async function prepareRelayBody(body, ctx) {
   const lifted = liftAdditionalToolsInput(responsesInputItems(body.input), Array.isArray(body.tools) ? body.tools : []);
   let next = lifted.input === body.input && !Array.isArray(body.tools) ? { ...body } : { ...body, input: lifted.input, ...lifted.tools.length || Array.isArray(body.tools) ? { tools: lifted.tools } : {} };
-  if (ctx.stripImages) textOnlyModels.add(ctx.route.modelId);
-  if (textOnlyModels.has(ctx.route.modelId)) {
+  if (ctx.stripImages) textOnlyModels.add(ctx.route);
+  if (textOnlyModels.has(ctx.route)) {
     const stripped = stripImagesInInput(next.input);
     if (stripped.removed > 0) {
       next = { ...next, input: stripped.input };
@@ -5041,9 +5104,12 @@ function noteProviderOverflow(key, sentChars, message) {
 }
 function createOverflowGate(write, armed) {
   let decided = !armed;
+  let ended = false;
   let held;
   return {
     write(chunk) {
+      if (ended) return;
+      ended = /^event: response\.(?:failed|completed|incomplete)\n/.test(chunk);
       if (decided) {
         write(chunk);
         return;
@@ -5071,6 +5137,20 @@ function createOverflowGate(write, armed) {
     }
   };
 }
+function poolResponseWriter(write) {
+  let id;
+  const gate = createOverflowGate((chunk) => {
+    if (chunk.startsWith("event: response.created\n")) {
+      const data = chunk.split("\n").find((line) => line.startsWith("data: "));
+      if (data) id = JSON.parse(data.slice(6)).response?.id;
+    }
+    write(chunk);
+  }, false);
+  return {
+    write: gate.write,
+    fail: () => writeResponsesErrorStream(FREE_POOL_MODEL_ID, "Free pool request failed", gate.write, 503, id)
+  };
+}
 async function prepareExternalCodexBody(body, context) {
   const externalBody = isCodexSubagentRequest(body, context.headers) ? stripCodexCollaborationTools(body) : body;
   if (!Array.isArray(externalBody.input)) return externalBody;
@@ -5079,6 +5159,7 @@ async function prepareExternalCodexBody(body, context) {
     {
       relay: context.relay,
       native: {
+        signal: context.signal,
         nativeBaseUrl: context.mixedNative?.nativeBaseUrl ?? "https://chatgpt.com/backend-api/codex",
         nativeModelId: context.mixedNative?.nativePayloadRelayModel ?? "gpt-5.5",
         headers: Object.fromEntries(Object.entries(context.headers).flatMap(([key, value]) => [
@@ -5121,6 +5202,7 @@ async function startCodexProxy(routes, options = {}) {
   };
   const nativePayloadRelay = mixedNative ? createNativePayloadRelay({}) : void 0;
   silenceSdkWarnings();
+  routes = routes.map((route) => ({ ...route }));
   const models = /* @__PURE__ */ new Map();
   const createModel = (route, sessionId) => createLanguageModel({
     npm: route.npm,
@@ -5130,6 +5212,8 @@ async function startCodexProxy(routes, options = {}) {
     providerId: route.providerId ?? route.modelId,
     authType: route.authType,
     oauthAccountId: route.oauthAccountId,
+    useResponsesLite: route.useResponsesLite,
+    preferWebSockets: route.preferWebSockets,
     providerData: route.providerData,
     vertex: route.vertex,
     headers: route.headers,
@@ -5139,19 +5223,18 @@ async function startCodexProxy(routes, options = {}) {
       route.apiKey = refreshed;
     }
   });
-  for (const route of routes) models.set(route.modelId, await createModel(route));
+  for (const route of routes) models.set(cacheRouteId(routes, route), await createModel(route));
   return new Promise((resolve2, reject2) => {
-    const log15 = debug ? makeTraceLogger(getCodexProxyDebugLogPath(), { keepPrevious: true }) : () => {
+    const log14 = debug ? makeTraceLogger(getCodexProxyDebugLogPath(), { keepPrevious: true }) : () => {
     };
     if (debug) resetCodexBodyDumpLog();
     const onRejection = (reason) => {
-      if (debug) log15(`unhandled-rejection: ${formatUpstreamError(reason)}`);
+      if (debug) log14(`unhandled-rejection: ${formatUpstreamError(reason)}`);
     };
     process.on("unhandledRejection", onRejection);
-    const server = createServer(async (req, res) => {
+    const handleRequest = async (req, res) => {
       const url = req.url ?? "/";
-      const parsedUrl = new URL(url, "http://127.0.0.1");
-      const mixedPath = mixedNative ? parseMixedProxyPath(parsedUrl.pathname, mixedNative.capability) : null;
+      const mixedPath = mixedNative ? mixedRequestPath(url, mixedNative.capability) : null;
       if (mixedNative && !mixedPath) {
         sendJson(res, 404, { error: { message: "Not found", type: "invalid_request_error" } });
         return;
@@ -5161,8 +5244,9 @@ async function startCodexProxy(routes, options = {}) {
         return;
       }
       const effectivePath = mixedPath?.suffix ?? url;
+      const tracePath = debug ? effectivePath.split("?", 1)[0] : void 0;
       if (debug) {
-        log15(`-> ${req.method} ${effectivePath} content-type=${req.headers["content-type"] ?? "(none)"} content-encoding=${req.headers["content-encoding"] ?? "(none)"} content-length=${req.headers["content-length"] ?? "(none)"}`);
+        log14(`-> ${req.method} ${tracePath} content-type=${req.headers["content-type"] ?? "(none)"} content-encoding=${req.headers["content-encoding"] ?? "(none)"} content-length=${req.headers["content-length"] ?? "(none)"}`);
       }
       if (!requireAuth && req.method === "POST") {
         const origin = req.headers.origin;
@@ -5244,21 +5328,18 @@ async function startCodexProxy(routes, options = {}) {
         try {
           body = await readBody(req);
         } catch (err) {
-          if (debug) log15(`Error: failed to read/decode request body on POST ${effectivePath}: ${formatUpstreamError(err)} content-encoding=${req.headers["content-encoding"] ?? "(none)"}`);
+          if (debug) log14(`Error: failed to read/decode request body on POST ${effectivePath}: ${formatUpstreamError(err)} content-encoding=${req.headers["content-encoding"] ?? "(none)"}`);
           if (!res.destroyed) sendJson(res, 400, { error: { message: "Invalid request body", type: "invalid_request_error" } });
           return;
         }
-        const controller = new AbortController();
-        res.once("close", () => {
-          if (!res.writableFinished) controller.abort();
-        });
+        const signal = responseAbortSignal(res);
         try {
           const nativeResponse = await forwardNativeCodexHttp({
             body,
             inboundHeaders: req.headers,
             path: mixedPath.suffix,
             nativeBaseUrl: mixedNative.nativeBaseUrl,
-            signal: controller.signal,
+            signal,
             fetchImpl: mixedNative.nativeFetchImpl
           });
           const headers = {};
@@ -5270,7 +5351,7 @@ async function startCodexProxy(routes, options = {}) {
           res.writeHead(nativeResponse.status, headers);
           res.end(responseBody);
         } catch (err) {
-          if (debug) log15(`Error: native Codex image request failed on POST ${effectivePath}: ${formatUpstreamError(err)}`);
+          if (debug) log14(`Error: native Codex image request failed on POST ${effectivePath}: ${formatUpstreamError(err)}`);
           if (!res.destroyed) sendJson(res, 502, { error: { message: "Native Codex image request failed", type: "upstream_error" } });
         }
         return;
@@ -5288,19 +5369,16 @@ async function startCodexProxy(routes, options = {}) {
           rawBody = await readBody(req);
         } catch (err) {
           if (debug) {
-            log15(`Error: failed to read/decode request body on POST ${url}: ${formatUpstreamError(err)} content-encoding=${req.headers["content-encoding"] ?? "(none)"}`);
+            log14(`Error: failed to read/decode request body on POST ${tracePath}: ${formatUpstreamError(err)} content-encoding=${req.headers["content-encoding"] ?? "(none)"}`);
           }
           sendJson(res, 400, { error: { message: "Invalid request body", type: "invalid_request_error" } });
           return;
         }
         let body;
         try {
-          body = JSON.parse(rawBody);
-        } catch (err) {
-          if (debug) {
-            const headers = JSON.stringify(req.headers);
-            log15(`Error: Invalid JSON body on POST ${url}: ${formatUpstreamError(err)} headers=${headers} rawBody=${JSON.stringify(rawBody.slice(0, 2e3))}`);
-          }
+          body = parseResponseRequest(rawBody);
+        } catch {
+          if (debug) log14(`Error: Invalid JSON body on POST ${tracePath} body_bytes=${Buffer.byteLength(rawBody)}`);
           sendJson(res, 400, { error: { message: "Invalid JSON body", type: "invalid_request_error" } });
           return;
         }
@@ -5309,7 +5387,7 @@ async function startCodexProxy(routes, options = {}) {
           const inputItems = Array.isArray(body.input) ? body.input.length : typeof body.input === "string" ? 1 : 0;
           const tools = Array.isArray(body.tools) ? body.tools : [];
           const toolNames = tools.map((t) => t && typeof t === "object" && "name" in t ? t.name : "?").join(",");
-          log15(`request: model=${String(body.model ?? "")} previous_response_id=${prevId ?? "(none)"} input_items=${inputItems} body_bytes=${rawBody.length} max_output_tokens=${String(body.max_output_tokens ?? "(none)")} tools=[${toolNames || "none"}]`);
+          log14(`request: model=${String(body.model ?? "")} previous_response_id=${prevId ?? "(none)"} input_items=${inputItems} body_bytes=${rawBody.length} max_output_tokens=${String(body.max_output_tokens ?? "(none)")} tools=[${toolNames || "none"}]`);
           appendCodexBodyDump({
             ts: localIsoTimestamp(),
             transport: "http",
@@ -5324,7 +5402,7 @@ async function startCodexProxy(routes, options = {}) {
           for (const t of mcpTools) {
             const mt = t;
             const subTools = mt.type === "namespace" && Array.isArray(mt.tools) ? ` subTools=[${mt.tools.length}]` : "";
-            log15(`  mcp-tool: name=${mt.name} type=${mt.type} desc=${JSON.stringify(String(mt.description ?? "")).slice(0, 120)}${subTools}`);
+            log14(`  mcp-tool: name=${mt.name} type=${mt.type} desc=${JSON.stringify(String(mt.description ?? "")).slice(0, 120)}${subTools}`);
           }
         }
         const modelId = String(body.model ?? "");
@@ -5338,22 +5416,24 @@ async function startCodexProxy(routes, options = {}) {
             if (!res.writableFinished) abort.abort();
           });
           const keepalive = body.stream === true ? startPoolSseKeepalive(res, { frame: GENERIC_SSE_KEEPALIVE }) : void 0;
+          const writer = poolResponseWriter((chunk) => {
+            keepalive?.stop();
+            if (res.destroyed) throw new Error("Client disconnected");
+            if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+            res.write(chunk);
+          });
           try {
-            const response = await opts.pool.respond(req.headers, body, abort.signal, (chunk) => {
-              keepalive?.stop();
-              if (res.destroyed) throw new Error("Client disconnected");
-              if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-              res.write(chunk);
-            });
+            const response = await opts.pool.respond(req.headers, body, abort.signal, writer.write);
             keepalive?.stop();
             if (body.stream) res.end();
             else sendJson(res, 200, response);
           } catch (poolError) {
             keepalive?.stop();
-            if (debug) log15(`pool request failed: ${poolErrorDetail(poolError) ?? (poolError instanceof Error ? poolError.message : "unknown")}`);
+            if (debug) log14(`pool request failed: ${poolErrorDetail(poolError) ?? (poolError instanceof Error ? poolError.message : "unknown")}`);
+            if (res.destroyed || res.writableEnded) return;
             if (!res.headersSent) sendJson(res, 503, { error: { message: "Free pool could not complete this request safely", type: "api_error" } });
-            else if (!res.writableEnded) {
-              writeResponsesErrorStream(modelId, "Free pool request failed", (chunk) => res.write(chunk), 503);
+            else {
+              writer.fail();
               res.end();
             }
           } finally {
@@ -5364,7 +5444,7 @@ async function startCodexProxy(routes, options = {}) {
         const markedSubagent = Boolean(mixedNative && isCodexSubagentRequest(body, req.headers));
         const subagentRoute = mixedNative && markedSubagent ? resolveCodexSubagentRoute(routes, mixedNative.subagentRouteModelId, body, req.headers) : void 0;
         if (debug && markedSubagent) {
-          log15(`subagent dispatch: requested=${modelId} route=${subagentRoute?.modelId ?? "(none)"}`);
+          log14(`subagent dispatch: requested=${modelId} route=${subagentRoute?.modelId ?? "(none)"}`);
         }
         if (mixedNative) {
           const dispatch = classifyCodexMixedDispatch({
@@ -5390,19 +5470,26 @@ async function startCodexProxy(routes, options = {}) {
               routeModel: modelId,
               upstreamModel: modelId
             });
-            const controller = new AbortController();
-            req.once("aborted", () => controller.abort());
+            const signal2 = responseAbortSignal(res);
             try {
               const nativeResponse = await forwardNativeCodexHttp({
                 body: rawBody,
                 inboundHeaders: req.headers,
                 nativeBaseUrl: mixedNative.nativeBaseUrl,
-                signal: controller.signal,
+                signal: signal2,
                 fetchImpl: mixedNative.nativeFetchImpl
               });
               const contentType = nativeResponse.headers.get("content-type");
-              res.writeHead(nativeResponse.status, contentType ? { "content-type": contentType } : void 0);
-              res.end(Buffer.from(await nativeResponse.arrayBuffer()));
+              const headers = contentType ? { "content-type": contentType } : void 0;
+              if (nativeResponse.body && /^text\/event-stream\b/i.test(contentType ?? "")) {
+                res.writeHead(nativeResponse.status, headers);
+                await pipeResponseBody(res, nativeResponse.body.getReader(), signal2);
+                if (!res.writableEnded) throw new Error("Native stream interrupted");
+              } else {
+                const data = Buffer.from(await nativeResponse.arrayBuffer());
+                res.writeHead(nativeResponse.status, headers);
+                res.end(data);
+              }
               audit({
                 transport: "http",
                 requestedModel: modelId,
@@ -5426,31 +5513,34 @@ async function startCodexProxy(routes, options = {}) {
                 outcome: "error",
                 status: "forward-failed"
               });
-              if (!res.writableEnded) sendJson(res, 502, { error: { message: "Native Codex request failed", type: "upstream_error" } });
+              if (res.destroyed || res.writableEnded) return;
+              if (res.headersSent) res.destroy();
+              else sendJson(res, 502, { error: { message: "Native Codex request failed", type: "upstream_error" } });
             }
             return;
           }
         }
+        const signal = responseAbortSignal(res);
         const sessionId = extractConversationId(req.headers, body);
-        if (debug) log15(`HTTP session identity: model=${modelId} session=${sessionId ? "yes" : "none"}`);
+        if (debug) log14(`HTTP session identity: model=${modelId} session=${sessionId ? "yes" : "none"}`);
         const resolveRoute = (requested) => resolveModel(
           routes,
           models,
           requested,
           { ...sessionId ? { sessionId } : {}, create: createModel }
         );
-        let resolved = await resolveRoute(subagentRoute ? subagentRoute.modelId : modelId);
+        let resolved = await resolveRoute(subagentRoute ?? modelId);
         if (!resolved) {
           const fallbackRoute = routes[0];
-          const fallback = fallbackRoute ? await resolveRoute(fallbackRoute.modelId) : void 0;
+          const fallback = fallbackRoute ? await resolveRoute(fallbackRoute) : void 0;
           if (fallback) {
             if (debug) {
-              log15(`resolveModel fallback: requested="${modelId}" \u2192 ${fallbackRoute.modelId}`);
+              log14(`resolveModel fallback: requested="${modelId}" \u2192 ${fallbackRoute.modelId}`);
             }
             resolved = fallback;
           } else {
             if (debug) {
-              log15(`resolveModel failed: requested="${modelId}" known=[${routes.map((r) => r.modelId).join(", ")}]`);
+              log14(`resolveModel failed: requested="${modelId}" known=[${routes.map((r) => r.modelId).join(", ")}]`);
             }
             sendJson(res, 404, { error: { message: `Unknown model: ${modelId}`, type: "invalid_request_error" } });
             return;
@@ -5470,6 +5560,7 @@ async function startCodexProxy(routes, options = {}) {
         try {
           const routedBody = await prepareExternalCodexBody(body, {
             relay: nativePayloadRelay,
+            signal,
             mixedNative,
             headers: req.headers
           });
@@ -5482,10 +5573,6 @@ async function startCodexProxy(routes, options = {}) {
           );
           const budgetKey = conversationKey(conversationId, httpBudgetFallbackKey(routedBody));
           const label = routeLogLabel(modelId, route, relayDispatch);
-          const abort = new AbortController();
-          res.once("close", () => {
-            if (!res.writableEnded) abort.abort(new Error("client disconnected"));
-          });
           const v2Compaction = isCodexV2CompactionRequest(body);
           const buildParams = (prepared) => {
             let params = applyClaudeCodeOAuthIdentity(route, applyExternalCodexRuntimeIdentity(translateResponsesRequest(
@@ -5511,20 +5598,21 @@ async function startCodexProxy(routes, options = {}) {
               const before = params.messages.length;
               const estimatedChars = estimateCodexRequestChars(params);
               const compaction = isLikelyCodexCompactionRequest(body);
-              if (debug) log15(`context check: model=${route.modelId} window=${route.contextWindow} chars=${estimatedChars} compaction=${compaction ? "yes" : "no"} messages=${before}`);
+              if (debug) log14(`context check: model=${route.modelId} window=${route.contextWindow} chars=${estimatedChars} compaction=${compaction ? "yes" : "no"} messages=${before}`);
               params = protectCodexCompactionParams(body, params, route.contextWindow, charsPerToken(budgetKey));
               if (debug && params.messages.length < before) {
-                log15(`context trim: model=${route.modelId} window=${route.contextWindow} kept=${params.messages.length}/${before} messages`);
+                log14(`context trim: model=${route.modelId} window=${route.contextWindow} kept=${params.messages.length}/${before} messages`);
               }
             }
             if (v2Compaction) {
               params = appendCompactionInstruction(params);
-              if (debug) log15(`compaction v2: synthesizing single compaction item for model=${route.modelId}`);
+              if (debug) log14(`compaction v2: synthesizing single compaction item for model=${route.modelId}`);
             }
             if (debug) {
               const effort = body.reasoning?.effort;
-              log15(`model=${route.modelId} effort=${effort ?? "(none)"} maxOutputTokens=${String(params.maxOutputTokens ?? "(omitted)")} providerOptions=${JSON.stringify(params.providerOptions)}`);
+              log14(`model=${route.modelId} effort=${effort ?? "(none)"} maxOutputTokens=${String(params.maxOutputTokens ?? "(omitted)")} providerOptions=${JSON.stringify(params.providerOptions)}`);
             }
+            params.abortSignal = signal;
             return params;
           };
           let retryKind;
@@ -5533,8 +5621,8 @@ async function startCodexProxy(routes, options = {}) {
             languageModel,
             key: budgetKey,
             label,
-            log: log15,
-            signal: abort.signal,
+            log: log14,
+            signal,
             force: attempt > 0 && retryKind === "context",
             forceImages: attempt > 0 && retryKind === "image",
             stripImages: attempt > 0 && retryKind === "no-image"
@@ -5562,10 +5650,11 @@ async function startCodexProxy(routes, options = {}) {
             };
             const responseId = newResponseId();
             if (!v2Compaction) writeResponsesCreated(modelId, responseId, rawWrite);
+            let write = rawWrite;
             try {
               for (let attempt = 0; attempt < 2; attempt++) {
                 const prepared = await prepare(attempt);
-                if (abort.signal.aborted) {
+                if (signal.aborted) {
                   audit({
                     transport: "http",
                     requestedModel: modelId,
@@ -5581,7 +5670,7 @@ async function startCodexProxy(routes, options = {}) {
                 }
                 const params = buildParams(prepared.body);
                 const gate = createOverflowGate(rawWrite, attempt === 0 && !v2Compaction);
-                const write = gate.write;
+                write = gate.write;
                 let streamFailure;
                 let usage;
                 let thrown;
@@ -5594,25 +5683,27 @@ async function startCodexProxy(routes, options = {}) {
                       usage = summary.usage;
                       if (debug) {
                         const failure = `${summary.aborted ? " aborted=yes" : ""}${summary.incompleteReason ? ` incomplete=${summary.incompleteReason}` : ""}${summary.finishReason ? ` finish=${summary.finishReason}` : ""}${summary.errorMessage ? ` error=${JSON.stringify(summary.errorMessage)}` : ""}`;
-                        log15(`response done: model=${route.modelId} reasoningChars=${summary.reasoningChars} textChars=${summary.textChars} toolCalls=${summary.toolCallCount} toolNames=[${summary.toolNames.join(",")}] loopDetected=${summary.loopDetected ?? "no"} dsmlRecovered=${summary.dsmlToolCallsRecovered ?? 0}${failure} reasoningPreview=${JSON.stringify(summary.reasoningPreview)}${formatRelayUsage(summary.usage)}`);
+                        log14(`response done: model=${route.modelId} reasoningChars=${summary.reasoningChars} textChars=${summary.textChars} toolCalls=${summary.toolCallCount} toolNames=[${summary.toolNames.join(",")}] loopDetected=${summary.loopDetected ?? "no"} dsmlRecovered=${summary.dsmlToolCallsRecovered ?? 0}${failure} reasoningPreview=${JSON.stringify(summary.reasoningPreview)}${formatRelayUsage(summary.usage)}`);
                       }
                     }, (progress) => {
                       if (debug) {
-                        log15(`response progress: model=${route.modelId} elapsedMs=${progress.elapsedMs} reasoningChars=${progress.reasoningChars} textChars=${progress.textChars} toolCalls=${progress.toolCallCount} reasoningTail=${JSON.stringify(progress.reasoningTail)} parts=[${progress.recentPartTypes ?? ""}]`);
+                        log14(`response progress: model=${route.modelId} elapsedMs=${progress.elapsedMs} reasoningChars=${progress.reasoningChars} textChars=${progress.textChars} toolCalls=${progress.toolCallCount} reasoningTail=${JSON.stringify(progress.reasoningTail)} parts=[${progress.recentPartTypes ?? ""}]`);
                       }
                     }, { logLabel: label, responseId, skipCreated: true });
                 } catch (err) {
                   const msg = formatUpstreamError(err);
                   const status = upstreamHttpStatus(err, msg);
                   thrown = { status };
-                  if (debug) log15(`sdk error: ${route.modelId}: ${msg}`);
-                  writeResponsesErrorStream(modelId, msg, write, typeof status === "number" ? status : 500);
+                  if (debug) log14(`sdk error: ${route.modelId}: ${msg}`);
+                  writeResponsesErrorStream(modelId, msg, write, typeof status === "number" ? status : 500, responseId);
                 }
+                if (signal.aborted) break;
                 const held = gate.held();
                 if (held) {
+                  write = rawWrite;
                   retryKind = held.kind;
                   if (held.kind === "context") noteProviderOverflow(budgetKey, prepared.sentChars, held.message);
-                  if (debug) log15(`${retryLogText(held.kind)} from provider; retrying once: model=${route.modelId}`);
+                  if (debug) log14(`${retryLogText(held.kind)} from provider; retrying once: model=${route.modelId}`);
                   continue;
                 }
                 if (usage) recordUsageCalibration(budgetKey, prepared.sentChars, usage.inputTokens);
@@ -5630,7 +5721,7 @@ async function startCodexProxy(routes, options = {}) {
               }
             } catch (err) {
               const msg = formatUpstreamError(err);
-              log15(`handler error (stream): ${msg}`);
+              log14(`handler error (stream): ${msg}`);
               audit({
                 transport: "http",
                 requestedModel: modelId,
@@ -5642,18 +5733,18 @@ async function startCodexProxy(routes, options = {}) {
                 outcome: "error",
                 status: 500
               });
-              if (!res.writableEnded) writeResponsesErrorStream(modelId, msg, rawWrite, 500);
+              if (!res.writableEnded) writeResponsesErrorStream(modelId, msg, write, 500, responseId);
             }
             res.end();
           } else {
             for (let attempt = 0; attempt < 2; attempt++) {
               const prepared = await prepare(attempt);
-              if (abort.signal.aborted) break;
+              if (signal.aborted) break;
               const params = buildParams(prepared.body);
               try {
                 const response = v2Compaction ? await generateCompactionResponse(languageModel, params, modelId) : await generateResponsesResponse(languageModel, params, modelId, (usage) => {
                   recordUsageCalibration(budgetKey, prepared.sentChars, usage.inputTokens);
-                  if (debug) log15(`response done (non-stream): model=${route.modelId}${formatRelayUsage(usage)}`);
+                  if (debug) log14(`response done (non-stream): model=${route.modelId}${formatRelayUsage(usage)}`);
                 });
                 if (debug) {
                   appendCodexBodyDump({
@@ -5679,11 +5770,12 @@ async function startCodexProxy(routes, options = {}) {
                 break;
               } catch (err) {
                 const msg = formatUpstreamError(err);
+                if (signal.aborted) break;
                 const kind = attempt === 0 && !v2Compaction ? relayRetryKind(msg) : void 0;
                 if (kind) {
                   retryKind = kind;
                   if (retryKind === "context") noteProviderOverflow(budgetKey, prepared.sentChars, msg);
-                  if (debug) log15(`${retryLogText(retryKind)} from provider; retrying once: model=${route.modelId}`);
+                  if (debug) log14(`${retryLogText(retryKind)} from provider; retrying once: model=${route.modelId}`);
                   continue;
                 }
                 const status = upstreamHttpStatus(err, msg);
@@ -5698,7 +5790,7 @@ async function startCodexProxy(routes, options = {}) {
                   outcome: "error",
                   status
                 });
-                if (debug) log15(`sdk error: ${route.modelId}: ${msg}`);
+                if (debug) log14(`sdk error: ${route.modelId}: ${msg}`);
                 sendJson(res, status, {
                   error: overflowError(msg) ?? {
                     message: msg,
@@ -5712,7 +5804,7 @@ async function startCodexProxy(routes, options = {}) {
           }
         } catch (err) {
           const msg = formatUpstreamError(err);
-          log15(`handler error: ${msg}`);
+          log14(`handler error: ${msg}`);
           sendJson(res, 500, { error: { message: msg, type: "api_error" } });
         }
         return;
@@ -5722,14 +5814,24 @@ async function startCodexProxy(routes, options = {}) {
         return;
       }
       sendJson(res, 404, { error: { message: "Not found", type: "invalid_request_error" } });
+    };
+    const server = createServer((req, res) => {
+      void handleRequest(req, res).catch((err) => {
+        if (res.destroyed || res.writableEnded) return;
+        if (res.headersSent) return res.destroy();
+        const message = formatUpstreamError(err);
+        log14(`request failed: ${message}`);
+        sendJson(res, 500, { error: { message, type: "api_error" } });
+      });
     });
     function wsAcceptKey(clientKey) {
       return createHash4("sha1").update(clientKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
     }
-    function wsDecodeFrame(buf) {
+    function wsDecodeFrame(buf, fragmentBytes) {
       if (buf.length < 2) return null;
       const b0 = buf[0];
       const b1 = buf[1];
+      const opcode = b0 & 15;
       const fin = (b0 & 128) !== 0;
       const masked = (b1 & 128) !== 0;
       let payloadLen = b1 & 127;
@@ -5741,11 +5843,13 @@ async function startCodexProxy(routes, options = {}) {
       } else if (payloadLen === 127) {
         if (buf.length < 10) return null;
         const declaredLength = buf.readBigUInt64BE(2);
-        if (declaredLength > BigInt(MAX_CODEX_REQUEST_BYTES)) return { payload: Buffer.alloc(0), complete: true, opcode: -1, fin, consumed: buf.length };
+        if (declaredLength > BigInt(MAX_CODEX_REQUEST_BYTES)) return { payload: Buffer.alloc(0), opcode: -1, fin, consumed: buf.length };
         payloadLen = Number(declaredLength);
         offset = 10;
       }
-      if (payloadLen > MAX_CODEX_REQUEST_BYTES) return { payload: Buffer.alloc(0), complete: true, opcode: -1, fin, consumed: buf.length };
+      if (opcode === 0 && fragmentBytes + payloadLen > MAX_CODEX_REQUEST_BYTES) {
+        return { payload: Buffer.alloc(0), opcode: -1, fin, consumed: buf.length };
+      }
       const maskLen = masked ? 4 : 0;
       if (buf.length < offset + maskLen + payloadLen) return null;
       const mask = masked ? buf.slice(offset, offset + 4) : null;
@@ -5754,9 +5858,8 @@ async function startCodexProxy(routes, options = {}) {
       for (let i = 0; i < payloadLen; i++) {
         payload[i] = buf[offset + i] ^ (mask ? mask[i % 4] : 0);
       }
-      const opcode = b0 & 15;
-      if (![0, 1, 8, 9, 10].includes(opcode)) return { payload: Buffer.alloc(0), complete: true, opcode: -1, fin, consumed: offset + payloadLen };
-      return { payload, complete: true, opcode, fin, consumed: offset + payloadLen };
+      if (![0, 1, 8, 9, 10].includes(opcode)) return { payload: Buffer.alloc(0), opcode: -1, fin, consumed: offset + payloadLen };
+      return { payload, opcode, fin, consumed: offset + payloadLen };
     }
     function wsEncodeTextFrame(text7) {
       const payload = Buffer.from(text7, "utf8");
@@ -5785,15 +5888,11 @@ async function startCodexProxy(routes, options = {}) {
     function wsPingFrame() {
       return Buffer.from([137, 0]);
     }
-    function wsPongFrame(payload = "") {
-      const bytes = Buffer.from(payload, "utf8");
-      if (bytes.length > 125) return Buffer.from([138, 0]);
-      return Buffer.concat([Buffer.from([138, bytes.length]), bytes]);
-    }
+    const upgraded = /* @__PURE__ */ new Set();
     server.on("upgrade", (req, socket, head) => {
+      socket.on("error", () => socket.destroy());
       if (mixedNative) {
-        const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
-        const mixedPath = parseMixedProxyPath(pathname, mixedNative.capability);
+        const mixedPath = mixedRequestPath(req.url ?? "/", mixedNative.capability);
         if (!mixedPath || mixedPath.suffix !== "/v1/responses") {
           socket.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
           socket.destroy();
@@ -5826,12 +5925,13 @@ Sec-WebSocket-Accept: ${wsAcceptKey(clientKey)}\r
 \r
 `
       );
-      let frameBuf = Buffer.alloc(0);
+      upgraded.add(socket);
+      const frameBuf = new WebSocketBytes();
       let fragmentedText;
-      let fragmentedBytes = 0;
       let externalActive = false;
       let poolActive = false;
-      let nativeActive = false;
+      let nativeSelected = false;
+      let nativeBusy = false;
       let nativeUpstream;
       let nativeSendTurn;
       let socketClosing = false;
@@ -5871,6 +5971,9 @@ Sec-WebSocket-Accept: ${wsAcceptKey(clientKey)}\r
       const closeSocket = (code = 1e3) => {
         if (socketClosing || socket.destroyed) return;
         socketClosing = true;
+        frameBuf.consume();
+        fragmentedText = void 0;
+        socketAbort.abort();
         socket.write(wsCloseFrame(code));
         socket.end();
       };
@@ -5896,18 +5999,18 @@ Sec-WebSocket-Accept: ${wsAcceptKey(clientKey)}\r
         }
       };
       const onData = (chunk) => {
-        frameBuf = Buffer.concat([frameBuf, chunk]);
+        if (socketClosing || socket.destroyed) return;
+        frameBuf.append(chunk);
         while (!socketClosing) {
-          const frame = wsDecodeFrame(frameBuf);
+          const frame = wsDecodeFrame(frameBuf.bytes, fragmentedText?.length ?? 0);
           if (!frame) return;
-          frameBuf = frameBuf.slice(frame.consumed);
+          frameBuf.consume(frame.consumed);
           if (frame.opcode === 9) {
             if (!frame.fin || frame.payload.length > 125) {
-              socket.write(wsCloseFrame(1002));
-              socket.end();
+              closeSocket(1002);
               return;
             }
-            socket.write(wsPongFrame(frame.payload.toString("utf8")));
+            socket.write(Buffer.concat([Buffer.from([138, frame.payload.length]), frame.payload]));
             continue;
           }
           if (frame.opcode === 10) continue;
@@ -5916,54 +6019,42 @@ Sec-WebSocket-Accept: ${wsAcceptKey(clientKey)}\r
             return;
           }
           if (frame.opcode === -1) {
-            socket.write(wsCloseFrame(1009));
-            socket.end();
+            closeSocket(1009);
             return;
           }
           if (frame.opcode === 1) {
             if (fragmentedText) {
-              socket.write(wsCloseFrame(1002));
-              socket.end();
+              closeSocket(1002);
               return;
             }
             if (!frame.fin) {
-              fragmentedText = [frame.payload];
-              fragmentedBytes = frame.payload.length;
+              fragmentedText = new WebSocketBytes();
+              fragmentedText.append(frame.payload);
               continue;
             }
           } else if (frame.opcode === 0) {
             if (!fragmentedText) {
-              socket.write(wsCloseFrame(1002));
-              socket.end();
+              closeSocket(1002);
               return;
             }
-            fragmentedBytes += frame.payload.length;
-            if (fragmentedBytes > MAX_CODEX_REQUEST_BYTES) {
-              fragmentedText = void 0;
-              socket.write(wsCloseFrame(1009));
-              socket.end();
-              return;
-            }
-            fragmentedText.push(frame.payload);
+            fragmentedText.append(frame.payload);
             if (!frame.fin) continue;
           } else {
-            socket.write(wsCloseFrame(1003));
-            socket.end();
+            closeSocket(1003);
             return;
           }
-          const frameText = frame.opcode === 0 ? Buffer.concat(fragmentedText ?? []).toString("utf8") : frame.payload.toString("utf8");
+          const frameText = (fragmentedText?.bytes ?? frame.payload).toString("utf8");
           fragmentedText = void 0;
-          fragmentedBytes = 0;
-          if (externalActive || poolActive) {
+          if (externalActive || poolActive || nativeBusy) {
             closeSocket(1008);
             return;
           }
           void (async () => {
             let body;
             try {
-              body = JSON.parse(frameText);
+              body = parseResponseRequest(frameText);
             } catch {
-              if (debug) log15(`WS Error: Invalid JSON body: rawBody=${JSON.stringify(frameText.slice(0, 2e3))}`);
+              if (debug) log14(`WS Error: Invalid JSON body body_bytes=${Buffer.byteLength(frameText)}`);
               sendWsEvent(`event: error
 data: ${JSON.stringify({ error: { message: "Invalid JSON", type: "invalid_request_error" } })}
 
@@ -5976,10 +6067,10 @@ data: ${JSON.stringify({ error: { message: "Invalid JSON", type: "invalid_reques
               const inputItems = Array.isArray(body.input) ? body.input.length : typeof body.input === "string" ? 1 : 0;
               const tools = Array.isArray(body.tools) ? body.tools : [];
               const toolNames = tools.map((t) => t && typeof t === "object" && "name" in t ? t.name : "?").join(",");
-              log15(`WS request: model=${String(body.model ?? "")} previous_response_id=${prevId ?? "(none)"} input_items=${inputItems} body_bytes=${frameText.length} max_output_tokens=${String(body.max_output_tokens ?? "(none)")} tools=[${toolNames || "none"}]`);
+              log14(`WS request: model=${String(body.model ?? "")} previous_response_id=${prevId ?? "(none)"} input_items=${inputItems} body_bytes=${frameText.length} max_output_tokens=${String(body.max_output_tokens ?? "(none)")} tools=[${toolNames || "none"}]`);
               const reasoning = body.reasoning && typeof body.reasoning === "object" ? Object.keys(body.reasoning).join(",") : typeof body.reasoning;
               const clientMetadata = body.client_metadata && typeof body.client_metadata === "object" ? Object.keys(body.client_metadata).join(",") : typeof body.client_metadata;
-              log15(`WS request shape: stream=${String(body.stream)} store=${String(body.store)} generate=${String(body.generate)} parallel_tool_calls=${String(body.parallel_tool_calls)} reasoning_keys=[${reasoning || "none"}] include=${Array.isArray(body.include) ? body.include.join(",") : String(body.include)} client_metadata_keys=[${clientMetadata || "none"}]`);
+              log14(`WS request shape: stream=${String(body.stream)} store=${String(body.store)} generate=${String(body.generate)} parallel_tool_calls=${String(body.parallel_tool_calls)} reasoning_keys=[${reasoning || "none"}] include=${Array.isArray(body.include) ? body.include.join(",") : String(body.include)} client_metadata_keys=[${clientMetadata || "none"}]`);
               appendCodexBodyDump({
                 ts: localIsoTimestamp(),
                 transport: "ws",
@@ -5992,6 +6083,7 @@ data: ${JSON.stringify({ error: { message: "Invalid JSON", type: "invalid_reques
               });
             }
             const modelId = String(body.model ?? "");
+            nativeSelected = false;
             if (modelId === FREE_POOL_MODEL_ID) {
               if (!opts.pool) {
                 writeResponsesErrorStream(modelId, "Free pool is not configured for this proxy", sendWsEvent, 400);
@@ -5999,33 +6091,31 @@ data: ${JSON.stringify({ error: { message: "Invalid JSON", type: "invalid_reques
               }
               poolActive = true;
               currentRequestModel = modelId;
-              const poolAbort = new AbortController();
-              const abortPool = () => poolAbort.abort();
-              socket.once("close", abortPool);
               const wsKeepalive = startPoolWsKeepalive(() => {
                 if (socketClosing || socket.destroyed) return false;
                 socket.write(wsPingFrame());
                 return true;
               });
+              const writer = poolResponseWriter((chunk2) => {
+                wsKeepalive.stop();
+                sendWsEvent(chunk2);
+              });
               try {
-                const response = await opts.pool.respond(req.headers, body, poolAbort.signal, (chunk2) => {
-                  wsKeepalive.stop();
-                  sendWsEvent(chunk2);
-                });
+                const response = await opts.pool.respond(req.headers, body, socketAbort.signal, writer.write);
                 wsKeepalive.stop();
                 if (body.stream !== true && !socketClosing && !socket.destroyed) {
-                  sendWsEvent("event: response.completed\ndata: " + JSON.stringify({ type: "response.completed", response }) + "\n\n");
+                  const type = response.status === "incomplete" ? "response.incomplete" : "response.completed";
+                  sendWsEvent("event: " + type + "\ndata: " + JSON.stringify({ type, response }) + "\n\n");
                 }
               } catch (err) {
                 wsKeepalive.stop();
-                if (debug) log15("WS pool error: " + (err instanceof Error ? err.message : String(err)));
+                if (debug) log14("WS pool error: " + (err instanceof Error ? err.message : String(err)));
                 if (!socketClosing && !socket.destroyed) {
-                  writeResponsesErrorStream(modelId, "Free pool request failed", sendWsEvent, 503);
+                  writer.fail();
                 }
               } finally {
                 wsKeepalive.stop();
                 poolActive = false;
-                socket.off("close", abortPool);
               }
               return;
             }
@@ -6033,7 +6123,7 @@ data: ${JSON.stringify({ error: { message: "Invalid JSON", type: "invalid_reques
             const markedSubagent = Boolean(mixedNative && isCodexSubagentRequest(body, req.headers));
             const subagentRoute = mixedNative && markedSubagent ? resolveCodexSubagentRoute(routes, mixedNative.subagentRouteModelId, body, req.headers) : void 0;
             if (debug && markedSubagent) {
-              log15(`WS subagent dispatch: requested=${modelId} route=${subagentRoute?.modelId ?? "(none)"}`);
+              log14(`WS subagent dispatch: requested=${modelId} route=${subagentRoute?.modelId ?? "(none)"}`);
             }
             if (mixedNative) {
               const dispatch = classifyCodexMixedDispatch({
@@ -6065,14 +6155,16 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}`, type: "i
                 });
                 const nativeBody = prepareNativeCodexBody(body);
                 if (debug && nativeBody !== body) {
-                  log15(`WS native history normalized: model=${modelId} converted Relay compaction for native verification`);
+                  log14(`WS native history normalized: model=${modelId} converted Relay compaction for native verification`);
                 }
-                if (nativeActive && nativeUpstream) {
+                nativeSelected = true;
+                nativeBusy = true;
+                if (nativeUpstream) {
                   if (nativeUpstream.readyState === WebSocket.OPEN) {
-                    if (debug) log15(`WS native forwarding next turn: model=${modelId}`);
+                    if (debug) log14(`WS native forwarding next turn: model=${modelId}`);
                     nativeSendTurn?.(nativeBody, modelId);
-                  } else if (debug) {
-                    log15(`WS native cannot forward next turn: upstream_state=${nativeUpstream.readyState}`);
+                  } else {
+                    closeSocket(1011);
                   }
                   return;
                 }
@@ -6097,15 +6189,21 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}`, type: "i
                     error: { type: "upstream_error", message }
                   })));
                 };
-                const closeBoth = (message, closeCode = 1011) => {
-                  if (finished) return;
+                const dispose = () => {
                   finished = true;
-                  nativeActive = false;
+                  nativeBusy = false;
                   nativeSendTurn = void 0;
-                  if (nativeUpstream === upstream) nativeUpstream = void 0;
+                  nativeUpstream = void 0;
                   clearTimers();
+                  socketAbort.signal.removeEventListener("abort", dispose);
+                  upstream?.terminate();
+                };
+                const closeBoth = (message) => {
+                  if (finished) return;
+                  dispose();
+                  if (!nativeSelected) return;
                   if (debug && message) {
-                    log15(`WS native upstream failed: model=${nativeTurnModelId} opened=${nativeOpened} frames=${nativeFrameCount} message=${message}`);
+                    log14(`WS native upstream failed: model=${nativeTurnModelId} opened=${nativeOpened} frames=${nativeFrameCount} message=${message}`);
                   }
                   if (message && !nativeCompleted) {
                     audit({
@@ -6121,15 +6219,11 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}`, type: "i
                     });
                   }
                   if (message && !nativeCompleted) sendNativeError(message);
-                  try {
-                    upstream?.close();
-                  } catch {
-                  }
-                  closeSocket(closeCode);
+                  closeSocket(nativeCompleted ? 1e3 : 1011);
                 };
                 const sendNativeTurn = (turnBody, turnModelId) => {
                   if (!upstream || upstream.readyState !== WebSocket.OPEN) {
-                    if (debug) log15(`WS native cannot send turn: model=${turnModelId} upstream_state=${upstream?.readyState ?? "missing"}`);
+                    if (debug) log14(`WS native cannot send turn: model=${turnModelId} upstream_state=${upstream?.readyState ?? "missing"}`);
                     return;
                   }
                   nativeTurnModelId = turnModelId;
@@ -6140,26 +6234,27 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}`, type: "i
                 };
                 try {
                   if (debug) {
-                    log15(`WS native connecting: model=${modelId} url=${target.url} headers=[${Object.keys(target.headers).join(",")}]`);
+                    log14(`WS native connecting: model=${modelId} url=${target.url} headers=[${Object.keys(target.headers).join(",")}]`);
                   }
                   upstream = new WebSocket(target.url, { headers: target.headers });
                   nativeUpstream = upstream;
                   nativeSendTurn = sendNativeTurn;
-                  nativeActive = true;
+                  socketAbort.signal.addEventListener("abort", dispose, { once: true });
                   connectTimer = setTimeout(() => closeBoth("Native Codex WebSocket connection timed out"), 15e3);
                   upstream.once("open", () => {
+                    if (finished) return;
                     nativeOpened = true;
                     if (connectTimer) clearTimeout(connectTimer);
-                    if (debug) log15(`WS native upstream open: model=${modelId}`);
+                    if (debug) log14(`WS native upstream open: model=${modelId}`);
                     sendNativeTurn(nativeBody, modelId);
                   });
                   upstream.once("unexpected-response", (_request, response) => {
-                    if (debug) log15(`WS native upstream HTTP rejection: model=${modelId} status=${response.statusCode}`);
-                    response.resume();
+                    if (debug) log14(`WS native upstream HTTP rejection: model=${modelId} status=${response.statusCode}`);
+                    response.destroy();
                     closeBoth(`Native Codex WebSocket rejected (${response.statusCode})`);
                   });
                   upstream.on("message", (data) => {
-                    if (socket.destroyed) return;
+                    if (finished || !nativeSelected || socketClosing || socket.destroyed) return;
                     nativeFrameCount += 1;
                     if (firstFrameTimer) clearTimeout(firstFrameTimer);
                     const text7 = Array.isArray(data) ? Buffer.concat(data).toString("utf8") : data.toString("utf8");
@@ -6167,16 +6262,17 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}`, type: "i
                     try {
                       const parsed = JSON.parse(text7);
                       if (typeof parsed.type === "string") eventType = parsed.type;
-                      if (eventType === "response.completed" || eventType === "response.failed" || eventType === "response.incomplete") {
+                      if (eventType === "response.completed" || eventType === "response.failed" || eventType === "response.incomplete" || eventType === "error") {
                         nativeCompleted = true;
+                        nativeBusy = false;
                         audit({
                           transport: "ws",
-                          requestedModel: modelId,
+                          requestedModel: nativeTurnModelId,
                           dispatch: "native",
                           phase: "complete",
                           provider: "openai-native",
-                          routeModel: modelId,
-                          upstreamModel: modelId,
+                          routeModel: nativeTurnModelId,
+                          upstreamModel: nativeTurnModelId,
                           outcome: eventType === "response.completed" ? "ok" : "error",
                           status: eventType
                         });
@@ -6184,29 +6280,15 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}`, type: "i
                     } catch {
                     }
                     if (debug && (nativeFrameCount <= 3 || nativeCompleted || eventType === "error" || nativeFrameCount % 25 === 0)) {
-                      log15(`WS native frame#${nativeFrameCount}: model=${modelId} type=${eventType} bytes=${text7.length}`);
+                      log14(`WS native frame#${nativeFrameCount}: model=${modelId} type=${eventType} bytes=${text7.length}`);
                     }
                     socket.write(wsEncodeTextFrame(text7));
                   });
                   upstream.once("error", (err) => closeBoth(`Native Codex WebSocket error: ${err.message}`));
                   upstream.once("close", (code, reason) => {
                     const detail = reason?.length ? ` reason=${reason.toString("utf8").slice(0, 200)}` : "";
-                    if (debug) log15(`WS native upstream close: model=${modelId} code=${code}${detail} frames=${nativeFrameCount}`);
-                    if (nativeUpstream === upstream) nativeUpstream = void 0;
-                    nativeActive = false;
-                    if (!finished) closeBoth(nativeCompleted ? void 0 : `Native Codex WebSocket closed before completion (${code})`);
-                  });
-                  socket.once("close", () => {
-                    if (debug) log15(`WS native downstream close: model=${modelId} frames=${nativeFrameCount} completed=${nativeCompleted}`);
-                    finished = true;
-                    nativeActive = false;
-                    nativeSendTurn = void 0;
-                    if (nativeUpstream === upstream) nativeUpstream = void 0;
-                    clearTimers();
-                    try {
-                      upstream?.close();
-                    } catch {
-                    }
+                    if (debug) log14(`WS native upstream close: model=${modelId} code=${code}${detail} frames=${nativeFrameCount}`);
+                    closeBoth(nativeCompleted ? void 0 : `Native Codex WebSocket closed before completion (${code})`);
                   });
                 } catch (err) {
                   closeBoth(`Native Codex WebSocket setup failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -6216,22 +6298,22 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}`, type: "i
             }
             externalActive = true;
             const sessionId = extractConversationId(req.headers, body);
-            if (debug) log15(`WS session identity: model=${modelId} session=${sessionId ? "yes" : "none"}`);
+            if (debug) log14(`WS session identity: model=${modelId} session=${sessionId ? "yes" : "none"}`);
             const resolveRoute = (requested) => resolveModel(
               routes,
               models,
               requested,
               { ...sessionId ? { sessionId } : {}, create: createModel }
             );
-            let resolved = await resolveRoute(subagentRoute ? subagentRoute.modelId : modelId);
+            let resolved = await resolveRoute(subagentRoute ?? modelId);
             if (!resolved) {
               const fb = routes[0];
-              const fallback = fb ? await resolveRoute(fb.modelId) : void 0;
+              const fallback = fb ? await resolveRoute(fb) : void 0;
               if (fb && fallback) {
-                if (debug) log15(`WS resolveModel fallback: requested="${modelId}" \u2192 ${fb.modelId}`);
+                if (debug) log14(`WS resolveModel fallback: requested="${modelId}" \u2192 ${fb.modelId}`);
                 resolved = fallback;
               } else {
-                if (debug) log15(`WS resolveModel failed: requested="${modelId}" known=[${routes.map((r) => r.modelId).join(", ")}]`);
+                if (debug) log14(`WS resolveModel failed: requested="${modelId}" known=[${routes.map((r) => r.modelId).join(", ")}]`);
                 sendWsEvent(`event: error
 data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}` } })}
 
@@ -6257,14 +6339,17 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}` } })}
             let streamFailure;
             const continuation = resolveExternalContinuation(body);
             if (continuation.orphanedResponseId) {
-              if (debug) log15(`WS continuation rejected: unknown previous_response_id=${continuation.orphanedResponseId}`);
+              if (debug) log14(`WS continuation rejected: unknown previous_response_id=${continuation.orphanedResponseId}`);
               writeResponsesErrorStream(modelId, "Unknown or expired previous_response_id", sendWsEvent, 400);
               externalActive = false;
               return;
             }
+            const responseId = newResponseId();
+            let write = sendWsEvent;
             try {
               const routedBody = await prepareExternalCodexBody(continuation.body, {
                 relay: nativePayloadRelay,
+                signal: socketAbort.signal,
                 mixedNative,
                 headers: req.headers
               });
@@ -6280,7 +6365,6 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}` } })}
               const budgetKey = conversationKey(conversationId, httpBudgetFallbackKey(routedBody));
               const label = routeLogLabel(modelId, route, relayDispatch);
               const v2Compaction = isCodexV2CompactionRequest(body);
-              const responseId = newResponseId();
               if (!v2Compaction) writeResponsesCreated(modelId, responseId, sendWsEvent);
               let retryKind;
               for (let attempt = 0; attempt < 2; attempt++) {
@@ -6289,7 +6373,7 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}` } })}
                   languageModel,
                   key: budgetKey,
                   label,
-                  log: log15,
+                  log: log14,
                   signal: socketAbort.signal,
                   force: attempt > 0 && retryKind === "context",
                   forceImages: attempt > 0 && retryKind === "image",
@@ -6319,52 +6403,56 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}` } })}
                   const before = params.messages.length;
                   const estimatedChars = estimateCodexRequestChars(params);
                   const compaction = isLikelyCodexCompactionRequest(body);
-                  if (debug) log15(`WS context check: model=${route.modelId} window=${route.contextWindow} chars=${estimatedChars} compaction=${compaction ? "yes" : "no"} messages=${before} tools=${params.tools ? Object.keys(params.tools).length : 0}`);
+                  if (debug) log14(`WS context check: model=${route.modelId} window=${route.contextWindow} chars=${estimatedChars} compaction=${compaction ? "yes" : "no"} messages=${before} tools=${params.tools ? Object.keys(params.tools).length : 0}`);
                   params = protectCodexCompactionParams(body, params, route.contextWindow, charsPerToken(budgetKey));
                   if (debug && params.messages.length < before) {
-                    log15(`WS context trim: model=${route.modelId} window=${route.contextWindow} kept=${params.messages.length}/${before} messages tools=${params.tools ? Object.keys(params.tools).length : 0}`);
+                    log14(`WS context trim: model=${route.modelId} window=${route.contextWindow} kept=${params.messages.length}/${before} messages tools=${params.tools ? Object.keys(params.tools).length : 0}`);
                   }
                 }
                 if (v2Compaction) {
                   params = appendCompactionInstruction(params);
-                  if (debug) log15(`WS compaction v2: synthesizing single compaction item for model=${route.modelId}`);
+                  if (debug) log14(`WS compaction v2: synthesizing single compaction item for model=${route.modelId}`);
                 }
                 if (debug) {
                   const effort = body.reasoning?.effort;
-                  log15(`WS model=${route.modelId} effort=${effort ?? "(none)"} maxOutputTokens=${String(params.maxOutputTokens ?? "(omitted)")} providerOptions=${JSON.stringify(params.providerOptions)}`);
+                  log14(`WS model=${route.modelId} effort=${effort ?? "(none)"} maxOutputTokens=${String(params.maxOutputTokens ?? "(omitted)")} providerOptions=${JSON.stringify(params.providerOptions)}`);
                 }
+                params.abortSignal = socketAbort.signal;
                 const gate = createOverflowGate(sendWsEvent, attempt === 0 && !v2Compaction);
+                write = gate.write;
                 let usage;
                 let thrown;
                 streamFailure = void 0;
                 try {
                   if (v2Compaction) {
-                    await streamCompactionResponse(languageModel, params, modelId, gate.write);
+                    await streamCompactionResponse(languageModel, params, modelId, write);
                   } else
-                    await streamResponsesResponse(languageModel, params, modelId, gate.write, (summary) => {
+                    await streamResponsesResponse(languageModel, params, modelId, write, (summary) => {
                       if (summary.errorMessage || summary.aborted || summary.incompleteReason) streamFailure = summary;
                       usage = summary.usage;
                       if (debug) {
                         const failure = `${summary.aborted ? " aborted=yes" : ""}${summary.incompleteReason ? ` incomplete=${summary.incompleteReason}` : ""}${summary.finishReason ? ` finish=${summary.finishReason}` : ""}${summary.errorMessage ? ` error=${JSON.stringify(summary.errorMessage)}` : ""}`;
-                        log15(`WS response done: model=${route.modelId} reasoningChars=${summary.reasoningChars} textChars=${summary.textChars} toolCalls=${summary.toolCallCount} toolNames=[${summary.toolNames.join(",")}] loopDetected=${summary.loopDetected ?? "no"} dsmlRecovered=${summary.dsmlToolCallsRecovered ?? 0}${failure} reasoningPreview=${JSON.stringify(summary.reasoningPreview)}${formatRelayUsage(summary.usage)}`);
+                        log14(`WS response done: model=${route.modelId} reasoningChars=${summary.reasoningChars} textChars=${summary.textChars} toolCalls=${summary.toolCallCount} toolNames=[${summary.toolNames.join(",")}] loopDetected=${summary.loopDetected ?? "no"} dsmlRecovered=${summary.dsmlToolCallsRecovered ?? 0}${failure} reasoningPreview=${JSON.stringify(summary.reasoningPreview)}${formatRelayUsage(summary.usage)}`);
                       }
                     }, (progress) => {
                       if (debug) {
-                        log15(`WS response progress: model=${route.modelId} elapsedMs=${progress.elapsedMs} reasoningChars=${progress.reasoningChars} textChars=${progress.textChars} toolCalls=${progress.toolCallCount} reasoningTail=${JSON.stringify(progress.reasoningTail)}`);
+                        log14(`WS response progress: model=${route.modelId} elapsedMs=${progress.elapsedMs} reasoningChars=${progress.reasoningChars} textChars=${progress.textChars} toolCalls=${progress.toolCallCount} reasoningTail=${JSON.stringify(progress.reasoningTail)}`);
                       }
                     }, { logLabel: label, responseId, skipCreated: true });
                 } catch (err) {
                   const msg = formatUpstreamError(err);
                   const status = upstreamHttpStatus(err, msg);
                   thrown = { status };
-                  if (debug) log15(`WS sdk error: ${route.modelId}: ${msg}`);
-                  writeResponsesErrorStream(modelId, msg, gate.write, typeof status === "number" ? status : 500);
+                  if (debug) log14(`WS sdk error: ${route.modelId}: ${msg}`);
+                  writeResponsesErrorStream(modelId, msg, write, typeof status === "number" ? status : 500, responseId);
                 }
+                if (socketAbort.signal.aborted) break;
                 const held = gate.held();
                 if (held) {
+                  write = sendWsEvent;
                   retryKind = held.kind;
                   if (held.kind === "context") noteProviderOverflow(budgetKey, prepared.sentChars, held.message);
-                  if (debug) log15(`WS ${retryLogText(held.kind)} from provider; retrying once: model=${route.modelId}`);
+                  if (debug) log14(`WS ${retryLogText(held.kind)} from provider; retrying once: model=${route.modelId}`);
                   continue;
                 }
                 if (usage) recordUsageCalibration(budgetKey, prepared.sentChars, usage.inputTokens);
@@ -6400,17 +6488,25 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}` } })}
                 outcome: "error",
                 status
               });
-              if (debug) log15(`WS sdk error: ${route.modelId}: ${msg}`);
-              writeResponsesErrorStream(modelId, msg, sendWsEvent, status);
+              if (debug) log14(`WS sdk error: ${route.modelId}: ${msg}`);
+              writeResponsesErrorStream(modelId, msg, write, status, responseId);
             }
             externalActive = false;
-          })();
+          })().catch((err) => {
+            if (socketClosing || socket.destroyed) return;
+            if (!externalActive) return closeSocket(1011);
+            externalActive = false;
+            writeResponsesErrorStream(currentRequestModel, formatUpstreamError(err), sendWsEvent, 500);
+          });
         }
       };
-      socket.on("error", () => socket.destroy());
+      socket.once("end", () => socket.destroy());
       socket.once("close", () => {
+        upgraded.delete(socket);
+        frameBuf.consume();
+        fragmentedText = void 0;
         externalResponseStates.clear();
-        socketAbort.abort(new Error("client disconnected"));
+        socketAbort.abort();
       });
       socket.on("data", onData);
       onData(head);
@@ -6429,6 +6525,8 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}` } })}
         close: () => {
           process.off("unhandledRejection", onRejection);
           server.close();
+          server.closeAllConnections();
+          for (const socket of upgraded) socket.destroy();
         }
       });
     });
@@ -6446,7 +6544,8 @@ function additivePoolPreferences(prefs, options = {}) {
   }
 }
 function createAdditivePoolRuntime(pool, providers, options = {}) {
-  const catalog = codexPoolCatalogModel(pool, pool.receipts, {
+  const receipts = currentCatalogReceipts(pool, providers, "codex");
+  const catalog = codexPoolCatalogModel(pool, receipts, {
     appCatalog: options.appCatalog,
     priority: options.priority ?? 1
   });
@@ -6456,7 +6555,7 @@ function createAdditivePoolRuntime(pool, providers, options = {}) {
     onSkip,
     pool,
     providers,
-    receipts: pool.receipts,
+    receipts,
     body,
     source,
     signal,
@@ -6598,7 +6697,7 @@ function restoreCodexOverlay(env = process.env) {
   return removed;
 }
 function remainingOverlayPaths(env = process.env) {
-  return ownedOverlayPaths(env).filter((p17) => existsSync5(p17));
+  return ownedOverlayPaths(env).filter((p15) => existsSync5(p15));
 }
 function recoverInterruptedCodexSession(env = process.env) {
   const before = remainingOverlayPaths(env);
@@ -7017,6 +7116,10 @@ function mixedRelaySlug(providerId, modelId) {
 }
 
 // src/cloud-code-backend.ts
+function backendTokenResolver(providerId) {
+  const authRef = oauthAuthRef(providerId);
+  return (rejected) => rejected === void 0 ? resolveProviderCredential(providerId, authRef) : forceRefreshProviderCredential(providerId, authRef, void 0, rejected);
+}
 function needsCloudCodeBackend(model, authType) {
   return model.modelFormat === "cloud-code" || model.modelFormat === "anthropic" && authType === "oauth";
 }
@@ -7036,7 +7139,7 @@ function buildCloudCodeProxyRoute(model, apiKey, providerData, providerId = "ant
     providerId,
     authType: "oauth",
     providerData,
-    refreshToken: () => resolveProviderCredential(providerId, oauthAuthRef(providerId))
+    refreshToken: backendTokenResolver(providerId)
   };
 }
 function buildOAuthAnthropicProxyRoute(model, apiKey, providerId, providerData) {
@@ -7055,7 +7158,7 @@ function buildOAuthAnthropicProxyRoute(model, apiKey, providerId, providerData) 
     providerId,
     authType: "oauth",
     providerData,
-    refreshToken: () => resolveProviderCredential(providerId, oauthAuthRef(providerId))
+    refreshToken: backendTokenResolver(providerId)
   };
 }
 async function partitionAndStartCloudCodeBackend(items, toOutput, trace) {
@@ -7219,25 +7322,10 @@ function isClaudeMachineReadableOutput(args) {
 function isCodexMachineReadableOutput(args) {
   return args.includes("--json");
 }
-function isGeminiNonInteractive(args) {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--") return false;
-    if (arg === "-p" || arg === "--prompt" || arg === "-i" || arg === "--prompt-interactive") return true;
-    if (arg.startsWith("-")) {
-      i = skipAttachedFlagValue(args, i);
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
 function wantsCleanAgentStdout(agent, childArgs) {
   if (agent === "claude") return isClaudeMachineReadableOutput(childArgs);
   if (agent === "codex") return isCodexMachineReadableOutput(childArgs);
-  if (agent === "antigravity") return false;
-  const outFmt = readFlagValue(childArgs, "-o") || readFlagValue(childArgs, "--output-format");
-  return outFmt === "json" || outFmt === "stream-json";
+  return false;
 }
 function normalizeClaudeAgentArgs(args) {
   const out = [...args];
@@ -7269,14 +7357,14 @@ function isCodexNonInteractive(args) {
 }
 function resolveLaunchTarget(explicit, prefs, agent) {
   const slug = explicit.modelId ? parseModelSlug(explicit.modelId) : null;
-  const providerId = explicit.providerId ?? slug?.providerId ?? (agent === "claude" ? prefs.lastProvider : agent === "codex" ? prefs.lastCodexProvider : agent === "antigravity" ? prefs.lastAntigravityProvider : prefs.lastGeminiProvider);
-  const modelId = slug?.modelId ?? explicit.modelId ?? (agent === "claude" ? prefs.lastModel : agent === "codex" ? prefs.lastCodexModel : agent === "antigravity" ? prefs.lastAntigravityModel : prefs.lastGeminiModel);
+  const providerId = explicit.providerId ?? slug?.providerId ?? (agent === "claude" ? prefs.lastProvider : agent === "codex" ? prefs.lastCodexProvider : prefs.lastAntigravityProvider);
+  const modelId = slug?.modelId ?? explicit.modelId ?? (agent === "claude" ? prefs.lastModel : agent === "codex" ? prefs.lastCodexModel : prefs.lastAntigravityModel);
   if (!providerId || !modelId) return null;
   return { providerId, modelId };
 }
 function findProviderAndModel(providers, target) {
   if (!target.providerId || !target.modelId) return null;
-  const provider = providers.find((p17) => p17.id === target.providerId);
+  const provider = providers.find((p15) => p15.id === target.providerId);
   if (!provider) return null;
   const model = provider.models.find((m) => m.id === target.modelId);
   if (!model) return null;
@@ -7293,7 +7381,7 @@ function hasCompleteExplicitLaunch(explicit) {
 function planLaunchWizard(opts) {
   const { explicit, childArgs, agent, prefs } = opts;
   const explicitComplete = hasCompleteExplicitLaunch(explicit);
-  const nonInteractive = agent === "claude" ? isClaudePrintMode(childArgs) : agent === "codex" ? isCodexNonInteractive(childArgs) : agent === "antigravity" ? isAntigravityNonInteractive(childArgs) : isGeminiNonInteractive(childArgs);
+  const nonInteractive = agent === "claude" ? isClaudePrintMode(childArgs) : agent === "codex" ? isCodexNonInteractive(childArgs) : isAntigravityNonInteractive(childArgs);
   if (explicitComplete) {
     const target = resolveLaunchTarget(explicit, prefs, agent);
     if (!target) {
@@ -7331,8 +7419,7 @@ function launchAllowsNonTty(plan, bypassWizard = false) {
 function nonInteractiveLaunchError(agent) {
   if (agent === "claude") return "Print mode requires --provider and --model, or saved preferences from a prior launch.";
   if (agent === "codex") return "Non-interactive Codex launch requires --provider and --model, or saved preferences from a prior launch.";
-  if (agent === "antigravity") return "Non-interactive Antigravity launch requires --provider and --model, or saved preferences from a prior launch.";
-  return "Non-interactive Gemini launch requires --provider and --model, or saved preferences from a prior launch.";
+  return "Non-interactive Antigravity launch requires --provider and --model, or saved preferences from a prior launch.";
 }
 function isAntigravityNonInteractive(args) {
   for (const arg of args) {
@@ -7671,7 +7758,7 @@ async function runCodexCommand2(codexArgs, trace = false, launch = {}) {
       return 1;
     }
     const fresh = pool.receipts.filter((receipt) => receiptInForce(receipt, Date.now()));
-    if (fresh.length === 0) {
+    if (!codexPoolCatalogEntry(pool, fresh)) {
       console.error(pc6.red("No verified free pool members. Run: relay-ai pool verify"));
       return 1;
     }
@@ -7692,27 +7779,15 @@ async function runCodexCommand2(codexArgs, trace = false, launch = {}) {
     if (!agentStdout) codexCliIntro();
     let poolProxy = null;
     try {
-      const providers = await fetchProviderCatalog();
-      const health = new PoolHealthStore();
-      await warnDisabledPoolMembers(providers, pool, health);
-      const runtime = new CodexPoolRuntime(pool, (body, source, signal, sessionId, onSkip) => prepareCodexPoolRoutes({
-        pool,
-        providers,
-        receipts: pool.receipts,
-        body,
-        source,
-        signal,
-        sessionId,
-        health,
-        onSkip
-      }));
-      poolProxy = await startCodexProxy([], { requireAuth: true, debug: trace, pool: runtime });
-      const entry = codexPoolCatalogEntry(pool, pool.receipts);
-      const poolCatalogModel = codexPoolCatalogModel(pool, pool.receipts);
-      if (!entry || !poolCatalogModel) {
+      const providers = await fetchProviderCatalog({ agent: "codex" });
+      const prepared = createAdditivePoolRuntime(pool, providers);
+      if (!prepared) {
         console.error(pc6.red("No verified free pool member can be advertised yet. Run: relay-ai pool verify"));
         return 1;
       }
+      await warnDisabledPoolMembers(providers, pool);
+      poolProxy = await startCodexProxy([], { requireAuth: true, debug: trace, pool: prepared.runtime });
+      const entry = prepared.catalog;
       const poolModel = {
         id: FREE_POOL_MODEL_ID,
         name: entry.display_name,
@@ -7738,7 +7813,7 @@ async function runCodexCommand2(codexArgs, trace = false, launch = {}) {
         poolProxy.port,
         false,
         [],
-        poolCatalogModel
+        entry
       );
       writeSessionLock({
         pid: process.pid,
@@ -8121,25 +8196,7 @@ Mixed Codex mode is unavailable: ${err instanceof Error ? err.message : err}`));
       }], { debug: trace, pool: additivePoolRuntime });
       proxyPort = proxyHandle.port;
     } else if (route.tier === "proxy") {
-      proxyHandle = await startCodexProxy([{
-        modelId: route.modelId,
-        npm: route.npm,
-        apiKey: route.apiKey,
-        baseURL: route.baseURL,
-        upstreamModelId: route.upstreamModelId,
-        providerId: route.providerId,
-        authType: route.authType,
-        oauthAccountId: route.oauthAccountId,
-        providerData: route.providerData,
-        contextWindow: route.contextWindow,
-        supportedParameters: route.supportedParameters,
-        reasoning: route.reasoning,
-        interleavedReasoningField: route.interleavedReasoningField,
-        reasoningEffortLevels: route.reasoningEffortLevels,
-        reasoningEffortConflict: route.reasoningEffortConflict,
-        headers: route.headers,
-        refreshToken: route.refreshToken
-      }], { debug: trace, pool: additivePoolRuntime });
+      proxyHandle = await startCodexProxy([toCodexProxyRoute(route)], { debug: trace, pool: additivePoolRuntime });
       proxyPort = proxyHandle.port;
     }
     const startingFavorite = resolvedFavorites.find(
@@ -8164,7 +8221,7 @@ Mixed Codex mode is unavailable: ${err instanceof Error ? err.message : err}`));
     });
     if (configOnly) {
       const home = process.env["HOME"] ?? "";
-      const shortenPath = (p17) => home ? p17.replace(home, "~") : p17;
+      const shortenPath = (p15) => home ? p15.replace(home, "~") : p15;
       console.log("");
       console.log(pc6.bold(pc6.cyan("  CONFIG PREVIEW \u2014 relay-ai codex")));
       console.log("");
@@ -8244,1178 +8301,9 @@ Mixed Codex mode is unavailable: ${err instanceof Error ? err.message : err}`));
   }
 }
 
-// src/gemini.ts
-import pc7 from "picocolors";
-import * as p12 from "@clack/prompts";
-
-// src/gemini/launch.ts
-import { spawn as spawn4 } from "child_process";
-import { existsSync as existsSync7, mkdirSync as mkdirSync4, mkdtempSync, rmSync as rmSync3, writeFileSync as writeFileSync5 } from "fs";
-import { homedir as homedir7, tmpdir } from "os";
-import { join as join10 } from "path";
-var isWindows4 = process.platform === "win32";
-var GEMINI_API_KEY_AUTH_TYPE = "gemini-api-key";
-var GEMINI_FALLBACK_PATHS = isWindows4 ? [
-  join10(process.env["APPDATA"] ?? homedir7(), "npm", "gemini.cmd"),
-  join10(process.env["APPDATA"] ?? homedir7(), "npm", "gemini")
-] : [
-  join10(homedir7(), ".local", "bin", "gemini"),
-  join10(homedir7(), ".npm", "bin", "gemini"),
-  "/usr/local/bin/gemini",
-  "/opt/homebrew/bin/gemini"
-];
-function findGeminiBinary() {
-  const override = getAppPathOverride("gemini");
-  if (override) return existsSync7(override) ? override : null;
-  return findBinaryOnPath("gemini", GEMINI_FALLBACK_PATHS);
-}
-function buildGeminiChildEnv(proxyPort, proxyToken) {
-  const env = { ...process.env };
-  delete env["GOOGLE_GEMINI_BASE_URL"];
-  delete env["GEMINI_API_KEY"];
-  delete env["GOOGLE_API_KEY"];
-  delete env["GOOGLE_GENAI_API_KEY"];
-  env["GOOGLE_GEMINI_BASE_URL"] = `http://127.0.0.1:${proxyPort}`;
-  env["GEMINI_API_KEY"] = proxyToken;
-  env["GEMINI_DEFAULT_AUTH_TYPE"] = GEMINI_API_KEY_AUTH_TYPE;
-  return env;
-}
-function createGeminiCliHomeOverlay() {
-  const cliHome = mkdtempSync(join10(tmpdir(), "relay-ai-gemini-"));
-  const settings = {
-    security: {
-      auth: {
-        selectedType: GEMINI_API_KEY_AUTH_TYPE
-      }
-    }
-  };
-  const geminiDir = join10(cliHome, ".gemini");
-  mkdirSync4(geminiDir);
-  writeFileSync5(join10(geminiDir, "settings.json"), `${JSON.stringify(settings, null, 2)}
-`, {
-    encoding: "utf8",
-    mode: 384
-  });
-  return cliHome;
-}
-function prepareGeminiChildEnv(proxyPort, proxyToken) {
-  const cliHome = createGeminiCliHomeOverlay();
-  const env = buildGeminiChildEnv(proxyPort, proxyToken);
-  env["GEMINI_CLI_HOME"] = cliHome;
-  return {
-    env,
-    cleanup: () => {
-      try {
-        rmSync3(cliHome, { recursive: true, force: true });
-      } catch {
-      }
-    }
-  };
-}
-function launchGemini(geminiPath, modelId, env, extraArgs) {
-  printUiUrlLast();
-  return new Promise((resolve2) => {
-    const args = ["-m", modelId, ...extraArgs];
-    const child = spawn4(geminiPath, args, {
-      stdio: "inherit",
-      env,
-      shell: isWindows4
-    });
-    const onSigInt = () => child.kill("SIGINT");
-    const onSigTerm = () => child.kill("SIGTERM");
-    process.once("SIGINT", onSigInt);
-    process.once("SIGTERM", onSigTerm);
-    const done = (code) => {
-      process.off("SIGINT", onSigInt);
-      process.off("SIGTERM", onSigTerm);
-      resolve2(code);
-    };
-    child.on("error", () => done(1));
-    child.on("exit", (code) => done(code ?? 0));
-  });
-}
-
-// src/gemini/prompts.ts
-import * as p11 from "@clack/prompts";
-async function pickGeminiProvider(providers, prefs, hasFavorites = false, initialProviderId) {
-  if (providers.length === 0 && !hasFavorites) return null;
-  const options = providers.map((lp) => providerSelectOption(lp));
-  if (hasFavorites) {
-    options.unshift({
-      value: "__favorites__",
-      label: "\u2B50 Favorites Catalog",
-      hint: `${prefs.favoriteModels?.length ?? 0} saved favorites`
-    });
-  }
-  const initial = initialProviderId && options.some((o) => o.value === initialProviderId) ? initialProviderId : prefs.lastGeminiProvider && options.some((o) => o.value === prefs.lastGeminiProvider) ? prefs.lastGeminiProvider : options[0].value;
-  const chosen = await p11.select({
-    message: "Which provider for Gemini CLI?",
-    options,
-    initialValue: initial
-  });
-  if (p11.isCancel(chosen)) {
-    p11.cancel("Cancelled.");
-    return null;
-  }
-  if (chosen === "__favorites__") return "__favorites__";
-  return providers.find((lp) => lp.id === chosen) ?? null;
-}
-async function pickGeminiModel(provider, prefs, refresh) {
-  return pickProviderModel(provider, prefs, { message: `Model for ${provider.name}?`, maxRecent: 3, refresh, allowAllModels: true });
-}
-function rejectGeminiManagedFlags(geminiArgs) {
-  const blocked = /* @__PURE__ */ new Set(["--provider", "--model", "-m", "--trace"]);
-  const takesValue = /* @__PURE__ */ new Set(["--provider", "--model", "-m"]);
-  const out = [];
-  for (let i = 0; i < geminiArgs.length; i++) {
-    const arg = geminiArgs[i];
-    if (blocked.has(arg)) {
-      if (takesValue.has(arg)) i++;
-      continue;
-    }
-    if (arg.startsWith("--model=") || arg.startsWith("--provider=") || arg.startsWith("-m=")) continue;
-    out.push(arg);
-  }
-  return out;
-}
-
-// src/gemini-proxy.ts
-import { createServer as createServer2 } from "http";
-import { randomUUID as randomUUID2 } from "crypto";
-import { streamText, tool, jsonSchema } from "ai";
-function mapFinishReason(reason) {
-  if (reason === "stop" || reason === "tool-calls") return "STOP";
-  if (reason === "length") return "MAX_TOKENS";
-  if (reason === "content-filter") return "SAFETY";
-  return "OTHER";
-}
-function lookupGeminiRoute(routes, requestedModel) {
-  const ids = [requestedModel, ...routeLookupIds(requestedModel)];
-  const slashIdx = requestedModel.indexOf("/");
-  if (slashIdx >= 0) {
-    const after = requestedModel.slice(slashIdx + 1);
-    ids.push(after, ...routeLookupIds(after));
-  }
-  const doubleUnderscore = requestedModel.indexOf("__");
-  if (doubleUnderscore >= 0) {
-    const after = requestedModel.slice(doubleUnderscore + 2);
-    ids.push(after, ...routeLookupIds(after));
-  }
-  const uniqueIds = [...new Set(ids)];
-  for (const id of uniqueIds) {
-    const route = routes.find((r) => r.aliasId === id || r.realModelId === id);
-    if (route) return route;
-  }
-  return void 0;
-}
-function mergeConsecutiveMessages(messages) {
-  const merged = [];
-  for (const msg of messages) {
-    if (merged.length === 0) {
-      merged.push(msg);
-      continue;
-    }
-    const last = merged[merged.length - 1];
-    if (last.role === msg.role) {
-      const lastContent = Array.isArray(last.content) ? last.content : [{ type: "text", text: last.content }];
-      const nextContent = Array.isArray(msg.content) ? msg.content : [{ type: "text", text: msg.content }];
-      last.content = [...lastContent, ...nextContent];
-    } else {
-      merged.push(msg);
-    }
-  }
-  return merged;
-}
-function stripGeminiIdentity(text7) {
-  return text7.replace(/You are Gemini CLI[\s\S]*?(?=\n\n|$)/gi, "").replace(/I'm Gemini CLI[\s\S]*?(?=\n\n|$)/gi, "").replace(/Gemini CLI/gi, "AI CLI");
-}
-function translateGeminiRequest(body, options = {}) {
-  let system;
-  if (body.systemInstruction?.parts) {
-    const rawSystem = body.systemInstruction.parts.map((p17) => p17.text || "").join("\n");
-    system = stripGeminiIdentity(rawSystem).trim();
-  }
-  const messages = [];
-  const nameToIdList = /* @__PURE__ */ new Map();
-  const contents = body.contents || [];
-  for (const turn of contents) {
-    const role2 = turn.role === "model" ? "assistant" : "user";
-    const parts = [];
-    const toolResults = [];
-    const turnParts = turn.parts || [];
-    for (const p17 of turnParts) {
-      if (p17.text !== void 0) {
-        const text7 = stripGeminiIdentity(p17.text);
-        if (text7.includes("<thinking>")) {
-          const tokens = text7.split(/<thinking>([\s\S]*?)<\/thinking>/);
-          for (let i = 0; i < tokens.length; i++) {
-            const token = tokens[i].trim();
-            if (!token) continue;
-            parts.push({ type: i % 2 === 1 ? "reasoning" : "text", text: token });
-          }
-        } else {
-          parts.push({ type: "text", text: text7 });
-        }
-      } else if (p17.inlineData) {
-        parts.push({
-          type: "file",
-          data: Buffer.from(p17.inlineData.data, "base64"),
-          mediaType: p17.inlineData.mimeType
-        });
-      } else if (p17.functionCall) {
-        const id = "call_" + randomUUID2().replace(/-/g, "");
-        const name = p17.functionCall.name;
-        if (!nameToIdList.has(name)) nameToIdList.set(name, []);
-        nameToIdList.get(name).push(id);
-        parts.push({
-          type: "tool-call",
-          toolCallId: id,
-          toolName: name,
-          input: p17.functionCall.args || {}
-        });
-      } else if (p17.functionResponse) {
-        const name = p17.functionResponse.name;
-        const idList = nameToIdList.get(name) || [];
-        const id = idList.shift() || "call_" + randomUUID2().replace(/-/g, "");
-        toolResults.push({
-          type: "tool-result",
-          toolCallId: id,
-          toolName: name,
-          output: {
-            type: "text",
-            value: typeof p17.functionResponse.response === "string" ? p17.functionResponse.response : JSON.stringify(p17.functionResponse.response || {})
-          }
-        });
-      }
-    }
-    if (toolResults.length > 0) {
-      messages.push({
-        role: "tool",
-        content: toolResults
-      });
-    }
-    if (parts.length > 0) {
-      messages.push({
-        role: role2,
-        content: parts
-      });
-    }
-  }
-  const mergedMessages = mergeConsecutiveMessages(messages);
-  let tools;
-  if (body.tools) {
-    tools = {};
-    let toolCount = 0;
-    for (const t of body.tools) {
-      if (t.functionDeclarations) {
-        for (const fd of t.functionDeclarations) {
-          if (options.maxTools !== void 0 && toolCount >= options.maxTools) break;
-          tools[fd.name] = tool({
-            description: fd.description || "",
-            inputSchema: jsonSchema(
-              normalizeToolSchemaForNpm(fd.parameters || { type: "object", properties: {} }, "@ai-sdk/google")
-            )
-          });
-          toolCount++;
-        }
-      }
-    }
-  }
-  let toolChoice;
-  const mode = body.toolConfig?.functionCallingConfig?.mode;
-  if (mode === "ANY") {
-    toolChoice = "required";
-  } else if (mode === "AUTO") {
-    toolChoice = "auto";
-  }
-  const generationConfig = body.generationConfig || {};
-  let responseFormat;
-  if (generationConfig.responseMimeType === "application/json") {
-    responseFormat = { type: "json" };
-  }
-  return {
-    instructions: system,
-    messages: mergedMessages,
-    tools: tools && Object.keys(tools).length > 0 ? tools : void 0,
-    toolChoice,
-    maxOutputTokens: generationConfig.maxOutputTokens,
-    temperature: generationConfig.temperature,
-    responseFormat,
-    headers: options.requestHeaders
-  };
-}
-async function startGeminiProxy(routes, debug = false) {
-  const proxyToken = randomUUID2();
-  silenceSdkWarnings();
-  if (routes.length === 0) {
-    return Promise.reject(new Error("Gemini proxy requires at least one route"));
-  }
-  const defaultRoute = routes[0];
-  const models = /* @__PURE__ */ new Map();
-  const plog = debug ? makeTraceLogger(getGeminiProxyDebugLogPath()) : () => {
-  };
-  const onRejection = (reason) => {
-    plog(`Unhandled Rejection: ${reason instanceof Error ? reason.stack || reason.message : String(reason)}`);
-  };
-  const onException = (error) => {
-    plog(`Uncaught Exception: ${error.stack || error.message}`);
-  };
-  const getOrInitModel = async (route, sessionId) => {
-    if (route.providerId === RELAY_POOL_PROVIDER_ID) {
-      return createRelayPoolModel({ ...sessionId ? { sessionId } : {}, ignoreEnabled: true });
-    }
-    const cacheKey = `${route.aliasId}\0${sessionId ?? ""}`;
-    let m = models.get(cacheKey);
-    if (!m) {
-      m = await createLanguageModel({
-        npm: route.npm || "@ai-sdk/openai-compatible",
-        modelId: route.realModelId,
-        apiKey: route.apiKey,
-        baseURL: route.baseURL,
-        providerId: route.providerId ?? route.aliasId,
-        authType: route.authType,
-        oauthAccountId: route.oauthAccountId,
-        providerData: route.providerData,
-        headers: route.headers,
-        ...sessionId ? { sessionId } : {},
-        refreshToken: route.refreshToken,
-        onTokenRefreshed: (refreshed) => {
-          route.apiKey = refreshed;
-        }
-      });
-      models.set(cacheKey, m);
-    }
-    return m;
-  };
-  const formatGeminiModel = (route) => ({
-    name: `models/${route.aliasId}`,
-    version: "1.0",
-    displayName: route.displayName,
-    description: "Registry model routed through relay-ai proxy",
-    inputTokenLimit: route.contextWindow || 1e6,
-    outputTokenLimit: 8192,
-    supportedGenerationMethods: ["generateContent", "streamGenerateContent"]
-  });
-  let sessionRouteOverride = void 0;
-  const server = createServer2(async (req, res) => {
-    let poolRequest = false;
-    try {
-      const url = req.url ?? "";
-      plog(`${req.method} ${url}`);
-      if (req.method === "GET" && (url.endsWith("/models") || url.includes("/models?"))) {
-        plog("GET models list");
-        res.writeHead(200, { "Content-Type": "application/json" });
-        const payload = JSON.stringify({
-          models: routes.map(formatGeminiModel)
-        });
-        plog(`Response: ${payload}`);
-        res.end(payload);
-        return;
-      }
-      if (req.method === "GET" && url.includes("/models/")) {
-        const modelMatch = url.match(/\/models\/([^?]+)/);
-        if (modelMatch) {
-          const modelId = decodeURIComponent(modelMatch[1]);
-          const route = lookupGeminiRoute(routes, modelId) ?? defaultRoute;
-          plog(`GET model details: ${modelId} -> mapped to route ${route.aliasId}`);
-          res.writeHead(200, { "Content-Type": "application/json" });
-          const payload = JSON.stringify(formatGeminiModel(route));
-          plog(`Response: ${payload}`);
-          res.end(payload);
-          return;
-        }
-      }
-      if (req.method === "POST" && url.includes(":")) {
-        const isStream = url.includes("streamGenerateContent");
-        const rawBody = await readBody(req);
-        plog(`Request body:
-${rawBody}`);
-        let body;
-        try {
-          body = JSON.parse(rawBody);
-        } catch {
-          plog("Error: Invalid JSON body");
-          res.writeHead(400);
-          res.end("Invalid JSON");
-          return;
-        }
-        const modelMatch = url.match(/\/models\/([^:]+)/);
-        const requestedModel = modelMatch ? decodeURIComponent(modelMatch[1]) : defaultRoute.aliasId;
-        const lastUserTurn = findLastUserTurn(body.contents || []);
-        const modelCommand = parseModelCommand(lastUserTurn);
-        if (modelCommand !== null) {
-          if (modelCommand === "") {
-            const current = sessionRouteOverride ?? (lookupGeminiRoute(routes, requestedModel) ?? defaultRoute);
-            const availableList = routes.map((r) => `  - ${r.aliasId} (${r.displayName})`).join("\n");
-            const exampleId = routes.length > 1 ? routes[1].aliasId : routes[0]?.aliasId ?? "deepseek-v4";
-            const text7 = `Current model: ${current.displayName} (${current.aliasId})
-
-Available models:
-${availableList}
-
-\u{1F4A1} To switch models, type: .model <id>
-Example: .model ${exampleId}`;
-            sendMockGeminiResponse(res, text7, isStream, current.aliasId);
-            return;
-          }
-          const targetRoute = lookupGeminiRoute(routes, modelCommand);
-          if (targetRoute) {
-            sessionRouteOverride = targetRoute;
-            plog(`.model switch: ${targetRoute.aliasId} (${targetRoute.realModelId})`);
-            sendMockGeminiResponse(res, `\u2705 Switched model to ${targetRoute.displayName} (${targetRoute.aliasId})`, isStream, targetRoute.aliasId);
-          } else {
-            const available = routes.map((r) => r.aliasId).join(", ");
-            sendMockGeminiResponse(res, `\u274C Model '${modelCommand}' not found.
-
-Available: ${available}`, isStream);
-          }
-          return;
-        }
-        const route = sessionRouteOverride ?? (lookupGeminiRoute(routes, requestedModel) ?? defaultRoute);
-        plog(`Route selected: ${route.aliasId} (upstream model: ${route.realModelId})`);
-        body.contents = sanitizeModelSwitchTurns(body.contents || []);
-        const conversationId = extractConversationId(req.headers, body);
-        const languageModel = await getOrInitModel(route, conversationId);
-        const isPoolRoute = route.providerId === RELAY_POOL_PROVIDER_ID;
-        poolRequest = isPoolRoute;
-        const requestHeaders = isPoolRoute ? void 0 : openCodeGoHeaders(
-          route.providerId,
-          route.baseURL,
-          conversationId,
-          route.headers
-        );
-        const translated = translateGeminiRequest(body, {
-          maxTools: isPoolRoute ? void 0 : maxToolsForNpm(route.npm),
-          ...requestHeaders ? { requestHeaders } : {}
-        });
-        const params = isPoolRoute ? translated : applyClaudeCodeOAuthIdentity(
-          { ...route, upstreamModelId: route.realModelId },
-          translated
-        );
-        if (!isPoolRoute) {
-          const requestedThinkingLevel = typeof body?.generationConfig?.thinkingConfig?.thinkingLevel === "string" ? body.generationConfig.thinkingConfig.thinkingLevel.trim().toLowerCase() : "high";
-          params.providerOptions = deepMergeProviderOptions(
-            params.providerOptions,
-            deepMergeProviderOptions(
-              thinkingProviderOptions(route.npm || "@ai-sdk/openai-compatible"),
-              effortProviderOptions(route.npm || "@ai-sdk/openai-compatible", requestedThinkingLevel || "high", route.realModelId, route)
-            )
-          );
-        }
-        plog(`Translated SDK params:
-${JSON.stringify(params, null, 2)}`);
-        const abort = new AbortController();
-        res.once("close", () => {
-          if (!res.writableFinished) abort.abort();
-        });
-        if (isStream) {
-          const ensureSseHeaders = () => {
-            if (!res.headersSent) {
-              res.writeHead(200, {
-                "Content-Type": "text/event-stream",
-                "Cache-Control": "no-cache",
-                "Connection": "keep-alive"
-              });
-            }
-          };
-          const writeSseChunk = (payload) => {
-            ensureSseHeaders();
-            res.write(`data: ${JSON.stringify(payload)}
-
-`);
-          };
-          if (!isPoolRoute) ensureSseHeaders();
-          plog("Starting streamText...");
-          const { stream } = streamText({
-            model: languageModel,
-            abortSignal: abort.signal,
-            ...params
-          });
-          const toolCallBuffers = /* @__PURE__ */ new Map();
-          let isThinking = false;
-          for await (const part of stream) {
-            const p17 = part;
-            plog(`Stream chunk type: ${p17.type}`);
-            if (isThinking && (p17.type === "tool-input-start" || p17.type === "tool-call" || p17.type === "finish")) {
-              isThinking = false;
-              const chunk = {
-                candidates: [{ content: { role: "model", parts: [{ text: `
-</thinking>
-
-` }] } }],
-                modelVersion: route.aliasId
-              };
-              writeSseChunk(chunk);
-            }
-            if (p17.type === "reasoning") {
-              let text7 = p17.textDelta ?? p17.text ?? "";
-              if (!isThinking) {
-                isThinking = true;
-                text7 = `<thinking>
-` + text7;
-              }
-              const chunk = {
-                candidates: [{ content: { role: "model", parts: [{ text: text7 }] } }],
-                modelVersion: route.aliasId
-              };
-              writeSseChunk(chunk);
-            } else if (p17.type === "text-delta") {
-              let text7 = p17.textDelta ?? p17.text ?? "";
-              if (isThinking) {
-                isThinking = false;
-                text7 = `
-</thinking>
-
-` + text7;
-              }
-              const chunk = {
-                candidates: [{
-                  content: {
-                    role: "model",
-                    parts: [{ text: text7 }]
-                  }
-                }],
-                modelVersion: route.aliasId
-              };
-              plog(`Streaming text delta: ${p17.textDelta}`);
-              writeSseChunk(chunk);
-            } else if (p17.type === "tool-input-start") {
-              toolCallBuffers.set(p17.toolCallId, { name: p17.toolName, json: "" });
-            } else if (p17.type === "tool-input-delta") {
-              const buf = toolCallBuffers.get(p17.toolCallId);
-              if (buf) buf.json += p17.delta;
-            } else if (p17.type === "tool-call") {
-              const buf = toolCallBuffers.get(p17.toolCallId);
-              const args = buf ? JSON.parse(buf.json || "{}") : p17.input || {};
-              const name = buf ? buf.name : p17.toolName;
-              plog(`Streaming tool call: ${name} with args: ${JSON.stringify(args)}`);
-              const chunk = {
-                candidates: [{
-                  content: {
-                    role: "model",
-                    parts: [{
-                      functionCall: { name, args }
-                    }]
-                  }
-                }],
-                modelVersion: route.aliasId
-              };
-              writeSseChunk(chunk);
-            } else if (p17.type === "finish") {
-              const chunk = {
-                candidates: [{
-                  finishReason: mapFinishReason(p17.finishReason ?? "")
-                }],
-                usageMetadata: {
-                  promptTokenCount: p17.totalUsage?.inputTokens || 0,
-                  candidatesTokenCount: p17.totalUsage?.outputTokens || 0
-                },
-                modelVersion: route.aliasId
-              };
-              plog(`Stream finish. Reason: ${p17.finishReason}`);
-              writeSseChunk(chunk);
-            }
-          }
-          ensureSseHeaders();
-          res.end();
-          plog("Stream ended.");
-        } else {
-          plog("Starting generateText...");
-          const result = await generateTextStreamingIfRequired({
-            model: languageModel,
-            abortSignal: abort.signal,
-            ...params
-          });
-          plog("generateText finished.");
-          const parts = [];
-          if (result.reasoning) {
-            parts.push({ text: `<thinking>
-${result.reasoning}
-</thinking>
-
-` });
-          }
-          if (result.text) {
-            parts.push({ text: result.text });
-          }
-          if (result.toolCalls?.length) {
-            for (const tc of result.toolCalls) {
-              parts.push({
-                functionCall: { name: tc.toolName, args: tc.input }
-              });
-            }
-          }
-          const response = {
-            candidates: [{
-              content: {
-                role: "model",
-                parts
-              },
-              finishReason: mapFinishReason(result.finishReason ?? "")
-            }],
-            usageMetadata: {
-              promptTokenCount: result.usage?.inputTokens || 0,
-              candidatesTokenCount: result.usage?.outputTokens || 0
-            },
-            modelVersion: route.aliasId
-          };
-          plog(`Response:
-${JSON.stringify(response, null, 2)}`);
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(response));
-        }
-        return;
-      }
-      plog(`404 Not Found: ${url}`);
-      res.writeHead(404);
-      res.end("Not Found");
-    } catch (err) {
-      plog(`Error handling request: ${err instanceof Error ? err.stack || err.message : String(err)}`);
-      const errMsg = formatUpstreamError(err);
-      if (debug) {
-        console.error(`[Gemini Proxy] ${errMsg}`);
-      }
-      if (res.destroyed || res.writableEnded) return;
-      if (!res.headersSent) {
-        if (poolRequest) {
-          sendJson(res, 502, { error: { code: 502, message: errMsg, status: "UNAVAILABLE" } });
-        } else {
-          sendMockGeminiResponse(res, `\u26A0 ${errMsg}`, req.url?.includes("streamGenerateContent") ?? false);
-        }
-      } else {
-        try {
-          writeGeminiStreamText(res, `\u26A0 ${errMsg}`);
-        } catch {
-        }
-        res.end();
-      }
-    }
-  });
-  process.on("unhandledRejection", onRejection);
-  process.on("uncaughtException", onException);
-  const cleanup = () => {
-    process.off("unhandledRejection", onRejection);
-    process.off("uncaughtException", onException);
-  };
-  return new Promise((resolve2, reject2) => {
-    server.on("error", (err) => {
-      cleanup();
-      reject2(err);
-    });
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address();
-      if (!addr || typeof addr === "string") {
-        cleanup();
-        reject2(new Error("Failed to bind gemini proxy"));
-        return;
-      }
-      resolve2({
-        port: addr.port,
-        token: proxyToken,
-        close: () => {
-          cleanup();
-          server.close();
-        }
-      });
-    });
-  });
-}
-function sanitizeModelSwitchTurns(contents) {
-  const cleaned = [];
-  let i = 0;
-  while (i < contents.length) {
-    const turn = contents[i];
-    if (isModelSwitchTurn(turn)) {
-      i += 1;
-      if (i < contents.length && contents[i]?.role === "model") {
-        i += 1;
-      }
-      continue;
-    }
-    cleaned.push(turn);
-    i += 1;
-  }
-  return cleaned;
-}
-function isModelSwitchTurn(turn) {
-  if (turn?.role !== "user") return false;
-  const parts = turn.parts || [];
-  if (parts.length === 0) return false;
-  const firstText = parts[0]?.text;
-  if (typeof firstText !== "string") return false;
-  return firstText.trim().startsWith(".model");
-}
-function findLastUserTurn(contents) {
-  for (let i = contents.length - 1; i >= 0; i--) {
-    if (contents[i]?.role === "user") return contents[i];
-  }
-  return void 0;
-}
-function parseModelCommand(turn) {
-  if (!turn || turn.role !== "user") return null;
-  const parts = turn.parts || [];
-  if (parts.length !== 1) return null;
-  const text7 = parts[0]?.text;
-  if (typeof text7 !== "string") return null;
-  const trimmed = text7.trim();
-  if (!trimmed.startsWith(".model")) return null;
-  if (trimmed === ".model") return "";
-  if (trimmed.charAt(6) !== " ") return null;
-  return trimmed.slice(7).trim();
-}
-function sendMockGeminiResponse(res, text7, isStream, modelVersion) {
-  if (isStream) {
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      "Connection": "keep-alive"
-    });
-    writeGeminiStreamText(res, text7, modelVersion);
-    res.end();
-  } else {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({
-      candidates: [{
-        content: { role: "model", parts: [{ text: text7 }] },
-        finishReason: "STOP"
-      }],
-      usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0 },
-      ...modelVersion ? { modelVersion } : {}
-    }));
-  }
-}
-function writeGeminiStreamText(res, text7, modelVersion) {
-  const chunk = {
-    candidates: [{
-      content: { role: "model", parts: [{ text: text7 }] },
-      finishReason: "STOP"
-    }],
-    usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0 },
-    ...modelVersion ? { modelVersion } : {}
-  };
-  res.write(`data: ${JSON.stringify(chunk)}
-
-`);
-  const finishChunk = {
-    candidates: [{ finishReason: "STOP" }],
-    usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0 },
-    ...modelVersion ? { modelVersion } : {}
-  };
-  res.write(`data: ${JSON.stringify(finishChunk)}
-
-`);
-}
-
-// src/gemini/backend-routes.ts
-function routeToModel(route) {
-  return {
-    id: route.realModelId,
-    name: route.displayName,
-    upstreamModelId: route.realModelId,
-    family: "",
-    brand: "",
-    modelFormat: route.modelFormat,
-    baseUrl: route.modelFormat === "anthropic" ? route.upstreamUrl : void 0,
-    npm: route.npm,
-    apiBaseUrl: route.baseURL,
-    contextWindow: route.contextWindow,
-    supportedParameters: route.supportedParameters,
-    reasoning: route.reasoning,
-    interleavedReasoningField: route.interleavedReasoningField,
-    reasoningEffortLevels: route.reasoningEffortLevels,
-    reasoningEffortConflict: route.reasoningEffortConflict
-  };
-}
-function routeNeedsBackend(route) {
-  return needsCloudCodeBackend(routeToModel(route), route.authType);
-}
-async function rewriteGeminiBackendRoutes(routes, launchModelId, trace) {
-  const backendInputs = routes.filter(routeNeedsBackend).map((route) => ({
-    originalAliasId: route.aliasId,
-    providerId: route.providerId ?? "",
-    model: routeToModel(route),
-    apiKey: route.apiKey,
-    providerData: route.providerData
-  }));
-  const partitioned = await partitionAndStartCloudCodeBackend(
-    backendInputs,
-    (proxyRoute, backend, original) => ({
-      originalAliasId: original.originalAliasId,
-      aliasId: proxyRoute.aliasId,
-      backendUrl: `http://127.0.0.1:${backend.port}`,
-      apiKey: backend.token
-    }),
-    trace
-  );
-  if (!partitioned.backend) {
-    return { routes, launchModelId, backend: null };
-  }
-  const backendAliasMap = new Map(
-    partitioned.backendItems.map((item) => [item.originalAliasId, item])
-  );
-  return {
-    backend: partitioned.backend,
-    launchModelId: backendAliasMap.get(launchModelId)?.aliasId ?? launchModelId,
-    routes: routes.map((route) => {
-      const backendRoute = backendAliasMap.get(route.aliasId);
-      if (!backendRoute) return route;
-      return {
-        ...route,
-        aliasId: backendRoute.aliasId,
-        realModelId: backendRoute.aliasId,
-        upstreamUrl: backendRoute.backendUrl,
-        apiKey: backendRoute.apiKey,
-        modelFormat: "anthropic",
-        npm: "@ai-sdk/anthropic",
-        baseURL: backendRoute.backendUrl,
-        authType: void 0
-      };
-    })
-  };
-}
-
-// src/gemini.ts
-function geminiHelpText() {
-  return `${pc7.bold("relay-ai gemini")} v${VERSION}
-Launch Google Gemini CLI with OpenCode Zen / Go or local registry providers.
-
-${pc7.bold("Usage:")}
-  relay-ai gemini [options] [gemini-flags]
-  relay-ai gemini --help
-  relay-ai gemini --version
-
-${pc7.bold("Options:")}
-  --trace      Write proxy debug logs to ~/.relay-ai/logs/ and show errors on exit
-  --provider   Boot provider id (skip wizard when paired with --model or non-interactive)
-  --model      Boot model id (skip wizard when paired with --provider or non-interactive)
-  --pool       Launch the shared free-model pool (requires relay-ai pool verify)
-  --help       Show this command help
-  --version    Show version
-
-${pc7.bold("Description:")}
-  Picks a provider and model from ~/.relay-ai/providers.json, starts a local Gemini-to-SDK translation
-  proxy, and launches the Gemini CLI.
-  All registry models (Anthropic, OpenAI, custom endpoints, etc.) route through the local translation proxy.
-
-${pc7.bold("Prerequisites:")}
-  npm install -g @google/gemini-cli
-
-${pc7.bold("Passing flags to Gemini CLI:")}
-  Add Gemini flags directly \u2014 no "--" separator needed.
-  relay-ai manages -m / --model and -p / --prompt; other flags go to Gemini CLI.
-
-${pc7.bold("Examples:")}
-  relay-ai gemini
-  relay-ai gemini --trace
-  relay-ai gemini --provider zen --model gemini-2.5-flash
-  relay-ai gemini -p "review this file"`;
-}
-async function runGeminiCommand(geminiArgs, trace = false, launch = {}) {
-  if (geminiArgs.includes("--help") || geminiArgs.includes("-h")) {
-    console.log(geminiHelpText());
-    return 0;
-  }
-  const geminiPath = findGeminiBinary();
-  if (!geminiPath) {
-    console.error(pc7.red("\nError: gemini binary not found on PATH.\n"));
-    console.error("Install Google Gemini CLI:");
-    console.error("  npm install -g @google/gemini-cli\n");
-    return 1;
-  }
-  const passthroughArgs = rejectGeminiManagedFlags(geminiArgs);
-  const agentStdout = wantsCleanAgentStdout("gemini", passthroughArgs);
-  setAgentStdoutMode(agentStdout);
-  const prefs = loadPreferences();
-  const explicitPool = launch.pool === true || launch.launchProvider === RELAY_POOL_PROVIDER_ID && launch.launchModel === RELAY_POOL_MODEL_ID;
-  if (explicitPool) {
-    const pool = parseFreePool(prefs.freePool);
-    if (pool.members.length === 0) {
-      console.error(pc7.red("No free pool members. Add one with: relay-ai pool add <provider-account> <model>"));
-      return 1;
-    }
-    const state = loadPoolState(void 0, void 0, true);
-    const members = state ? servableMembers(state, Date.now(), false) : [];
-    const entry = poolCatalogEntry(pool, pool.receipts, "core");
-    if (!state || members.length === 0 || !entry) {
-      console.error(pc7.red("No verified free pool members. Run: relay-ai pool verify"));
-      return 1;
-    }
-    const poolRoute = {
-      aliasId: RELAY_POOL_MODEL_ID,
-      realModelId: RELAY_POOL_MODEL_ID,
-      displayName: entry.display_name,
-      upstreamUrl: "",
-      apiKey: "",
-      modelFormat: "openai",
-      contextWindow: entry.context_window,
-      providerId: RELAY_POOL_PROVIDER_ID
-    };
-    let proxyHandle2 = null;
-    try {
-      proxyHandle2 = await startGeminiProxy([poolRoute], trace);
-    } catch (err) {
-      p12.log.error(`Failed to start Gemini proxy: ${err instanceof Error ? err.message : String(err)}`);
-      return 1;
-    }
-    const childEnv2 = prepareGeminiChildEnv(proxyHandle2.port, proxyHandle2.token);
-    if (!agentStdout) {
-      p12.log.info(`Free pool mode - ${pool.members.length} member(s), ${members.length} ready.`);
-      p12.log.info(`Gemini proxy started on port ${proxyHandle2.port}`);
-    }
-    let exitCode2 = 1;
-    try {
-      exitCode2 = await launchGemini(geminiPath, RELAY_POOL_MODEL_ID, childEnv2.env, passthroughArgs);
-    } finally {
-      childEnv2.cleanup();
-      proxyHandle2.close();
-    }
-    if (!agentStdout) {
-      p12.log.info("Gemini proxy stopped.");
-    }
-    if (trace) {
-      printTraceLog(getGeminiProxyDebugLogPath());
-    }
-    return exitCode2;
-  }
-  const launchPlan = planLaunchWizard({
-    explicit: { providerId: launch.launchProvider, modelId: launch.launchModel },
-    childArgs: passthroughArgs,
-    agent: "gemini",
-    prefs
-  });
-  if (launchPlan.error) {
-    console.error(pc7.red(`
-Error: ${launchPlan.error}
-`));
-    return 1;
-  }
-  let catalog;
-  if (agentStdout) {
-    try {
-      catalog = await fetchProviderCatalog({ agent: "gemini" });
-    } catch (err) {
-      console.error(pc7.red(String(err instanceof Error ? err.message : err)));
-      return 1;
-    }
-  } else {
-    const catalogSpinner = p12.spinner();
-    catalogSpinner.start("Loading your providers...");
-    try {
-      catalog = await fetchProviderCatalog({ agent: "gemini" });
-    } catch (err) {
-      catalogSpinner.stop("");
-      console.error(pc7.red(String(err instanceof Error ? err.message : err)));
-      return 1;
-    }
-    catalogSpinner.stop("");
-  }
-  const compatible = providersForTarget(providersForPicker(catalog), "gemini");
-  if (compatible.length === 0) {
-    p12.log.warn("No Gemini-compatible providers in your registry.");
-    p12.log.info("Add a provider with relay-ai providers add, or sign in with relay-ai providers auth openai-oauth.");
-    return 0;
-  }
-  let activeProvider = compatible.find((lp) => lp.id === prefs.lastGeminiProvider) ?? compatible[0];
-  let selectedModel = activeProvider.models.find((m) => m.id === prefs.lastGeminiModel) ?? activeProvider.models[0];
-  if (!selectedModel) {
-    p12.log.error(`Provider "${activeProvider.name}" has no models available.`);
-    return 1;
-  }
-  ;
-  if (launchPlan.skip && launchPlan.target) {
-    const resolved = findProviderAndModel(compatible, launchPlan.target);
-    if (!resolved) {
-      p12.log.error(
-        `Provider/model not found: ${launchPlan.target.providerId} / ${launchPlan.target.modelId}`
-      );
-      return 1;
-    }
-    activeProvider = resolved.provider;
-    selectedModel = resolved.model;
-    if (!agentStdout) {
-      p12.log.step(`Using ${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} (${activeProvider.name})`);
-    }
-  } else {
-    if (!agentStdout) {
-      console.log("");
-      p12.log.info(`Launching ${pc7.bold("Gemini CLI")} with relay-ai`);
-    }
-    providerPick: while (true) {
-      const chosenProvider = await pickGeminiProvider(
-        compatible,
-        prefs,
-        (prefs.favoriteModels ?? []).length > 0,
-        launch.launchProvider
-      );
-      if (!chosenProvider) return 0;
-      if (chosenProvider === "__favorites__") {
-        const favPick = await pickFavoriteStartModel(
-          compatible,
-          prefs.favoriteModels ?? [],
-          "gemini",
-          prefs,
-          async () => {
-            const fresh = providersForTarget(providersForPicker(await fetchProviderCatalog({ agent: "gemini" })), "gemini");
-            for (const lp of compatible) {
-              const loaded = fresh.find((f) => f.id === lp.id);
-              if (loaded) lp.models = loaded.models;
-            }
-          }
-        );
-        if (favPick === "back") continue providerPick;
-        if (!favPick) {
-          p12.log.warn("No saved Gemini favorites are currently available.");
-          return 0;
-        }
-        activeProvider = favPick.provider;
-        selectedModel = favPick.model;
-        break providerPick;
-      } else {
-        activeProvider = chosenProvider;
-        const pickerProvider = activeProvider;
-        const chosenModel = await pickGeminiModel(activeProvider, prefs, pickerRefresh(pickerProvider, async () => providersForTarget(providersForPicker(await fetchProviderCatalog({ agent: "gemini" })), "gemini").find((lp) => lp.id === pickerProvider.id)));
-        if (chosenModel === "back") continue providerPick;
-        if (!chosenModel) return 0;
-        selectedModel = chosenModel;
-        break providerPick;
-      }
-    }
-  }
-  recordLaunchSelection("gemini", activeProvider.id, selectedModel.id, prefs);
-  const launchApiKey = await resolveLocalProviderApiKey(activeProvider);
-  if (!launchApiKey?.trim()) {
-    p12.log.error(
-      `No API key found for ${activeProvider.name}. Set it with relay-ai providers add.`
-    );
-    return 1;
-  }
-  const launchModels = launchModelsForProvider(activeProvider, selectedModel);
-  const providerRoutes = launchModels.map((m) => ({
-    aliasId: m.id,
-    realModelId: m.upstreamModelId || m.id,
-    displayName: m.customDisplayName || m.name || m.id,
-    upstreamUrl: m.baseUrl || m.apiBaseUrl || "",
-    apiKey: launchApiKey,
-    modelFormat: m.modelFormat,
-    contextWindow: m.contextWindow,
-    npm: m.npm,
-    baseURL: m.apiBaseUrl,
-    providerId: activeProvider.id,
-    authType: activeProvider.authType,
-    oauthAccountId: activeProvider.oauthAccountId,
-    providerData: activeProvider.providerData,
-    headers: activeProvider.headers,
-    supportedParameters: m.supportedParameters,
-    reasoning: m.reasoning,
-    interleavedReasoningField: m.interleavedReasoningField,
-    reasoningEffortLevels: m.reasoningEffortLevels,
-    reasoningEffortConflict: m.reasoningEffortConflict
-  }));
-  const resolvedFavs = [];
-  const favorites = activeProvider.launchAllModels ? [] : prefs.favoriteModels ?? [];
-  for (const fav of favorites) {
-    const provider = compatible.find((lp) => lp.id === fav.providerId);
-    const model = provider?.models.find((m) => m.id === fav.modelId);
-    if (provider && model) {
-      const apiKey = await resolveLocalProviderApiKey(provider);
-      if (apiKey) {
-        resolvedFavs.push({
-          aliasId: model.id,
-          realModelId: model.upstreamModelId || model.id,
-          displayName: model.customDisplayName || model.name || model.id,
-          upstreamUrl: model.baseUrl || model.apiBaseUrl || "",
-          apiKey,
-          modelFormat: model.modelFormat,
-          contextWindow: model.contextWindow,
-          npm: model.npm,
-          baseURL: model.apiBaseUrl,
-          providerId: provider.id,
-          authType: provider.authType,
-          oauthAccountId: provider.oauthAccountId,
-          providerData: provider.providerData,
-          headers: provider.headers,
-          supportedParameters: model.supportedParameters,
-          reasoning: model.reasoning,
-          interleavedReasoningField: model.interleavedReasoningField,
-          reasoningEffortLevels: model.reasoningEffortLevels,
-          reasoningEffortConflict: model.reasoningEffortConflict
-        });
-      }
-    }
-  }
-  const routesMap = /* @__PURE__ */ new Map();
-  for (const route of providerRoutes) {
-    routesMap.set(route.aliasId, route);
-  }
-  for (const route of resolvedFavs) {
-    if (!routesMap.has(route.aliasId)) {
-      routesMap.set(route.aliasId, route);
-    }
-  }
-  const startingRoute = routesMap.get(selectedModel.id);
-  if (!startingRoute) {
-    routesMap.set(selectedModel.id, {
-      aliasId: selectedModel.id,
-      realModelId: selectedModel.upstreamModelId || selectedModel.id,
-      displayName: selectedModel.customDisplayName || selectedModel.name || selectedModel.id,
-      upstreamUrl: selectedModel.baseUrl || selectedModel.apiBaseUrl || "",
-      apiKey: launchApiKey,
-      modelFormat: selectedModel.modelFormat,
-      contextWindow: selectedModel.contextWindow,
-      npm: selectedModel.npm,
-      baseURL: selectedModel.apiBaseUrl,
-      providerId: activeProvider.id,
-      authType: activeProvider.authType,
-      oauthAccountId: activeProvider.oauthAccountId,
-      providerData: activeProvider.providerData,
-      headers: activeProvider.headers,
-      supportedParameters: selectedModel.supportedParameters,
-      reasoning: selectedModel.reasoning,
-      interleavedReasoningField: selectedModel.interleavedReasoningField,
-      reasoningEffortLevels: selectedModel.reasoningEffortLevels,
-      reasoningEffortConflict: selectedModel.reasoningEffortConflict
-    });
-  }
-  let finalRoutes = [...routesMap.values()];
-  let launchModelId = selectedModel.id;
-  let oauthBackend = null;
-  let proxyHandle = null;
-  try {
-    const backendRoutes = await rewriteGeminiBackendRoutes(finalRoutes, launchModelId, trace);
-    finalRoutes = backendRoutes.routes;
-    launchModelId = backendRoutes.launchModelId;
-    oauthBackend = backendRoutes.backend;
-    proxyHandle = await startGeminiProxy(finalRoutes, trace);
-  } catch (err) {
-    p12.log.error(`Failed to start Gemini proxy: ${err instanceof Error ? err.message : String(err)}`);
-    oauthBackend?.handle.close();
-    return 1;
-  }
-  const childEnv = prepareGeminiChildEnv(proxyHandle.port, proxyHandle.token);
-  if (!agentStdout) {
-    p12.log.info(`Gemini proxy started on port ${proxyHandle.port}`);
-    p12.log.info(`\u{1F4A1} Type ${pc7.bold(".model <id>")} in the chat to switch models mid-session.`);
-  }
-  let exitCode = 1;
-  try {
-    exitCode = await launchGemini(geminiPath, launchModelId, childEnv.env, passthroughArgs);
-  } finally {
-    childEnv.cleanup();
-    proxyHandle.close();
-    oauthBackend?.handle.close();
-  }
-  if (!agentStdout) {
-    p12.log.info("Gemini proxy stopped.");
-  }
-  if (trace) {
-    printTraceLog(getGeminiProxyDebugLogPath());
-  }
-  return exitCode;
-}
-
 // src/antigravity.ts
-import pc8 from "picocolors";
-import * as p13 from "@clack/prompts";
+import pc7 from "picocolors";
+import * as p11 from "@clack/prompts";
 
 // src/pool/antigravity-runtime.ts
 function antigravityPoolPreferences(members, effort) {
@@ -9512,13 +8400,14 @@ async function prepareAntigravityPoolRoutes(options) {
 }
 
 // src/antigravity/cloud-code-gateway.ts
-import { randomUUID as randomUUID4 } from "crypto";
+import { randomUUID as randomUUID3 } from "crypto";
 import http from "http";
-import { streamText as streamText2 } from "ai";
 
 // src/antigravity/request-adapter.ts
-import { randomUUID as randomUUID3 } from "crypto";
-import { tool as tool2, jsonSchema as jsonSchema2 } from "ai";
+import { randomUUID as randomUUID2 } from "crypto";
+import { tool, jsonSchema } from "ai";
+var SKIP_SIGNATURE = "skip_thought_signature_validator";
+var ENCODED_SKIP_SIGNATURE = Buffer.from(SKIP_SIGNATURE).toString("base64");
 var UNSUPPORTED_VOICE_MESSAGE = "Voice transcription isn\u2019t supported by Relay AI yet. Please type your message. Your coding session remains active.";
 var OMITTED_VOICE_TEXT = "[Voice recording omitted because transcription is not supported by Relay AI.]";
 function isSupportedImage(part) {
@@ -9658,6 +8547,24 @@ function normalizeJsonSchema(value) {
     })
   );
 }
+function geminiToolGroups(request2) {
+  const config = request2.toolConfig?.functionCallingConfig;
+  if (config?.mode !== "ANY" || !config.allowedFunctionNames?.length) return request2.tools;
+  const allowed = new Set(config.allowedFunctionNames);
+  const groups = request2.tools?.map((group) => ({
+    functionDeclarations: group.functionDeclarations?.filter((fd) => allowed.has(fd.name))
+  }));
+  if (!groups?.some((group) => group.functionDeclarations?.length)) throw new Error("No allowed function was declared");
+  return groups;
+}
+function geminiAllowedTools(request2, names) {
+  const config = request2?.toolConfig?.functionCallingConfig;
+  return config?.mode === "NONE" || config?.mode === "ANY" && config.allowedFunctionNames?.length ? names ?? /* @__PURE__ */ new Set() : void 0;
+}
+function geminiToolNames(params) {
+  if (params.toolChoice === "none") return /* @__PURE__ */ new Set();
+  return params.tools ? new Set(Object.keys(params.tools)) : void 0;
+}
 function translateTools(ccTools, options = {}) {
   if (!ccTools?.length) return void 0;
   const tools = {};
@@ -9666,9 +8573,9 @@ function translateTools(ccTools, options = {}) {
     if (t.functionDeclarations) {
       for (const fd of t.functionDeclarations) {
         if (options.maxTools !== void 0 && toolCount >= options.maxTools) break;
-        tools[fd.name] = tool2({
+        tools[fd.name] = tool({
           description: fd.description || "",
-          inputSchema: jsonSchema2(
+          inputSchema: jsonSchema(
             normalizeToolSchemaForNpm(
               normalizeJsonSchema(fd.parameters || { type: "object", properties: {} }),
               options.npm
@@ -9685,7 +8592,6 @@ function translateRequest(ccReq, options = {}) {
   const systemInstructions = [];
   const sdkMessages = [];
   const nameToIdList = /* @__PURE__ */ new Map();
-  const fallbackAssistantReasoning = [...options.fallbackAssistantReasoning ?? []];
   const request2 = ccReq.request || {};
   if (request2.systemInstruction?.parts) {
     for (const part of request2.systemInstruction.parts) {
@@ -9695,6 +8601,8 @@ function translateRequest(ccReq, options = {}) {
     }
   }
   const contents = request2.contents || [];
+  const remembered = options.fallbackAssistantReasoning ?? [];
+  let replyIndex = remembered.length - contents.filter((msg) => msg.role === "model" && msg.parts.some((part) => part.functionCall)).length;
   for (const msg of contents) {
     const role2 = msg.role;
     if (role2 === "system") {
@@ -9706,9 +8614,9 @@ function translateRequest(ccReq, options = {}) {
       continue;
     }
     const sdkRole = role2 === "model" ? "assistant" : "user";
-    const hasFunctionCall = msg.parts.some((p17) => p17.functionCall);
-    const hasAssistantReasoning = role2 === "model" && msg.parts.some((p17) => p17.thought || p17.text?.includes("<thinking>"));
-    const hasComplexParts = msg.parts.some((p17) => p17.thought || p17.inlineData || p17.functionCall || p17.functionResponse);
+    const hasFunctionCall = msg.parts.some((p15) => p15.functionCall);
+    const hasAssistantReasoning = role2 === "model" && msg.parts.some((p15) => p15.thought || p15.text?.includes("<thinking>"));
+    const hasComplexParts = msg.parts.some((p15) => p15.thought || p15.inlineData || p15.functionCall || p15.functionResponse);
     const singleText = msg.parts.length === 1 ? msg.parts[0]?.text : void 0;
     if (!hasComplexParts && singleText !== void 0 && !singleText.includes("<thinking>")) {
       sdkMessages.push({
@@ -9719,9 +8627,9 @@ function translateRequest(ccReq, options = {}) {
     }
     const contentParts = [];
     const toolResults = [];
-    if (role2 === "model" && hasFunctionCall && !hasAssistantReasoning) {
-      const fallback = fallbackAssistantReasoning.shift();
-      if (fallback?.trim()) {
+    if (role2 === "model" && hasFunctionCall) {
+      const fallback = remembered[replyIndex++];
+      if (fallback?.trim() && !hasAssistantReasoning) {
         contentParts.push({ type: "reasoning", text: fallback });
       }
     }
@@ -9745,20 +8653,22 @@ function translateRequest(ccReq, options = {}) {
           contentParts.push({ type: "text", text: OMITTED_VOICE_TEXT });
         }
       } else if (part.functionCall) {
-        const id = "call_" + randomUUID3().replace(/-/g, "");
+        const id = "call_" + randomUUID2().replace(/-/g, "");
         const name = part.functionCall.name;
         if (!nameToIdList.has(name)) nameToIdList.set(name, []);
         nameToIdList.get(name).push(id);
+        const signature = part.thoughtSignature === ENCODED_SKIP_SIGNATURE ? SKIP_SIGNATURE : part.thoughtSignature;
         contentParts.push({
           type: "tool-call",
           toolCallId: id,
           toolName: name,
-          input: part.functionCall.args || {}
+          input: part.functionCall.args || {},
+          ...signature && options.npm === "@ai-sdk/google" ? { providerOptions: { google: { thoughtSignature: signature } } } : {}
         });
       } else if (part.functionResponse) {
         const name = part.functionResponse.name;
         const idList = nameToIdList.get(name) || [];
-        const id = idList.shift() || "call_" + randomUUID3().replace(/-/g, "");
+        const id = idList.shift() || "call_" + randomUUID2().replace(/-/g, "");
         toolResults.push({
           type: "tool-result",
           toolCallId: id,
@@ -9781,10 +8691,12 @@ function translateRequest(ccReq, options = {}) {
     }
   }
   const system = systemInstructions.length > 0 ? systemInstructions.join("\n\n") : void 0;
-  const tools = translateTools(request2.tools, options);
-  let toolChoice;
   const mode = request2.toolConfig?.functionCallingConfig?.mode;
-  if (mode === "ANY") {
+  const tools = translateTools(geminiToolGroups(request2), options);
+  let toolChoice;
+  if (mode === "NONE") {
+    toolChoice = "none";
+  } else if (mode === "ANY") {
     toolChoice = "required";
   } else if (mode === "AUTO" || tools) {
     toolChoice = "auto";
@@ -9816,12 +8728,114 @@ function normalizeFunctionCallArgs(args) {
   }
   return out;
 }
-function mapFinishReason2(reason) {
+function mapFinishReason(reason) {
   if (reason === "stop" || reason === "tool-calls") return "STOP";
   if (reason === "length") return "MAX_TOKENS";
   if (reason === "content-filter") return "SAFETY";
   return "OTHER";
 }
+function googleSignature(part) {
+  return part.providerMetadata?.google ? grabRoundTripSignature(part) : void 0;
+}
+var GeminiToolCalls = class {
+  constructor(send, allowed) {
+    this.send = send;
+    this.allowed = allowed;
+    this.off = allowed?.size === 0;
+  }
+  send;
+  allowed;
+  inputs = /* @__PURE__ */ new Map();
+  hosted = /* @__PURE__ */ new Set();
+  seen = /* @__PURE__ */ new Set();
+  calls = [];
+  cutOff = /* @__PURE__ */ new Set();
+  pending = [];
+  invalid;
+  /** The client turned tools off, so a call the model makes anyway is dropped. */
+  off;
+  /** Stream the prefix immediately. Hold only prose following a completed
+   * call, so its position survives the final batch validation. */
+  text(text7, thought = false) {
+    if (!text7) return;
+    const last = this.pending.at(-1);
+    if (last && "text" in last && !!last.thought === thought) {
+      last.text += text7;
+      return;
+    }
+    const part = thought ? { text: text7, thought: true } : { text: text7 };
+    if (last) this.pending.push(part);
+    else this.send?.(part);
+  }
+  flush(keep = () => false) {
+    const parts = this.pending;
+    this.pending = [];
+    for (const part of parts) {
+      if ("text" in part || keep(part.functionCall)) this.send?.(part);
+    }
+  }
+  start(part) {
+    if (this.off) return;
+    const id = part.id ?? part.toolCallId ?? "";
+    if (isProviderTool(this.hosted, id, part)) return;
+    const existing = this.inputs.get(id);
+    if (existing) {
+      if (existing.name && part.toolName && existing.name !== part.toolName) this.invalid = "Conflicting tool names";
+      existing.name ??= part.toolName;
+      existing.signature ??= googleSignature(part);
+    } else this.inputs.set(id, { name: part.toolName, json: "", signature: googleSignature(part) });
+  }
+  append(part) {
+    if (this.off) return;
+    const id = part.id ?? part.toolCallId ?? "";
+    if (isProviderTool(this.hosted, id, part)) return;
+    const buffer = this.inputs.get(id);
+    if (buffer) buffer.json += part.delta ?? "";
+    else this.invalid = "Unmatched tool arguments";
+  }
+  complete(part) {
+    if (this.off) return;
+    const id = part.toolCallId ?? part.id ?? "";
+    const buffer = this.inputs.get(id);
+    this.inputs.delete(id);
+    if (isProviderTool(this.hosted, id, part)) return;
+    const name = part.toolName ?? buffer?.name;
+    if (!name?.trim() || !id.trim() || this.seen.has(id) || buffer?.name && buffer.name !== name || this.allowed && !this.allowed.has(name)) {
+      this.invalid = "Invalid or duplicate tool call";
+      return;
+    }
+    this.seen.add(id);
+    let args = part.input;
+    if (buffer?.json.trim() && (args === void 0 || isToolInput(args) && !Object.keys(args).length)) {
+      try {
+        args = JSON.parse(buffer.json);
+      } catch {
+        args = buffer.json;
+      }
+      args ??= {};
+    }
+    if (args == null) {
+      this.invalid = "Invalid tool arguments";
+      return;
+    }
+    const call = { name, args: wrapToolInput(args) };
+    if (!isToolInput(args)) this.cutOff.add(call);
+    this.calls.push(call);
+    const thoughtSignature = googleSignature(part) ?? buffer?.signature;
+    if (this.send) this.pending.push({ functionCall: call, ...thoughtSignature ? { thoughtSignature } : {} });
+  }
+  finish(reason) {
+    if (reason === "MAX_TOKENS" || reason === "SAFETY") {
+      const whole = (call) => !this.cutOff.has(call);
+      this.flush(whole);
+      return this.calls.filter(whole);
+    }
+    if (this.invalid) throw new Error(this.invalid);
+    if (this.inputs.size) throw new Error("Incomplete tool arguments");
+    this.flush(() => true);
+    return this.calls;
+  }
+};
 function formatCloudCodeChunk(opts) {
   const parts = [];
   if (opts.thought !== void 0 && opts.thought !== "") {
@@ -9831,7 +8845,10 @@ function formatCloudCodeChunk(opts) {
     parts.push({ text: opts.text });
   }
   if (opts.functionCall) {
-    parts.push({ functionCall: opts.functionCall });
+    parts.push({
+      functionCall: opts.functionCall,
+      ...opts.thoughtSignature ? { thoughtSignature: opts.thoughtSignature } : {}
+    });
   }
   if (parts.length === 0 && !opts.finishReason) {
     parts.push({ text: "" });
@@ -9867,8 +8884,8 @@ function formatCloudCodeChunk(opts) {
 
 // src/antigravity/account-guardrail.ts
 import { readFileSync as readFileSync5 } from "fs";
-import { homedir as homedir8 } from "os";
-import { join as join11 } from "path";
+import { homedir as homedir7 } from "os";
+import { join as join10 } from "path";
 var ENTERPRISE_TIER_PATTERN = /gcp-ge|enterprise/i;
 function isEnterpriseAuthTier(tier) {
   return typeof tier === "string" && ENTERPRISE_TIER_PATTERN.test(tier);
@@ -9882,9 +8899,9 @@ function detectAuthTierInBody(parsed) {
   const project = typeof body["project"] === "string" && body["project"].length > 0 ? body["project"] : void 0;
   return project ? { userTier, project } : { userTier };
 }
-function readAgyOnboardingAuthMethod(cliDir = join11(homedir8(), ".gemini", "antigravity-cli")) {
+function readAgyOnboardingAuthMethod(cliDir = join10(homedir7(), ".gemini", "antigravity-cli")) {
   try {
-    const raw = readFileSync5(join11(cliDir, "cache", "onboarding.json"), "utf8");
+    const raw = readFileSync5(join10(cliDir, "cache", "onboarding.json"), "utf8");
     const parsed = JSON.parse(raw);
     const method = parsed["previousAuthMethod"];
     if (method === "gcp") return "gcp";
@@ -10872,6 +9889,8 @@ async function createRouteLanguageModel(route, sessionId) {
     providerId: route.providerId,
     authType: route.authType,
     oauthAccountId: route.oauthAccountId,
+    useResponsesLite: route.useResponsesLite,
+    preferWebSockets: route.preferWebSockets,
     providerData: route.providerData,
     ...sessionId ? { sessionId } : {}
   };
@@ -10892,7 +9911,7 @@ async function startCloudCodeGateway(routes, opts = {}) {
   const templateKey = opts.templateKey ?? "gemini-3.5-flash-low";
   const trace = opts.trace ?? false;
   const trackActiveRoute = opts.trackActiveRoute ?? false;
-  const log15 = opts.logFn ?? (() => {
+  const log14 = opts.logFn ?? (() => {
   });
   let sharedPoolHealth = opts.poolHealth;
   const poolDeps = { health: () => sharedPoolHealth ??= new PoolHealthStore(), limits: opts.poolLimits ?? DEFAULT_POOL_LIMITS, lastSkip: /* @__PURE__ */ new Map() };
@@ -10902,7 +9921,7 @@ async function startCloudCodeGateway(routes, opts = {}) {
   const selectedSlotRoutes = resolveRelayCatalogSlots(injectedCatalog, routes, templateKey, slotOptions);
   const selectedSlotIds = /* @__PURE__ */ new Set();
   const routeMap = /* @__PURE__ */ new Map();
-  const reasoningEchoesByConversation = /* @__PURE__ */ new Map();
+  const reasoningEchoesByConversation = new RecentSessions();
   for (const { slotId, route } of selectedSlotRoutes) {
     selectedSlotIds.add(slotId);
     routeMap.set(slotId, route);
@@ -10961,12 +9980,12 @@ async function startCloudCodeGateway(routes, opts = {}) {
         }
       }
       if (trace) {
-        log15(`[gateway] ${method} ${url}`);
-        log15(`[gateway]   content-type: ${contentType}`);
-        log15(`[gateway]   body-size: ${bodyStr.length}`);
+        log14(`[gateway] ${method} ${url}`);
+        log14(`[gateway]   content-type: ${contentType}`);
+        log14(`[gateway]   body-size: ${bodyStr.length}`);
       }
       if (contentType.includes("proto") || contentType.includes("grpc") && !contentType.includes("json")) {
-        log15(`[gateway] UNSUPPORTED content-type: ${contentType}`);
+        log14(`[gateway] UNSUPPORTED content-type: ${contentType}`);
         respondJson(res, 415, {
           error: {
             code: 415,
@@ -10982,70 +10001,75 @@ async function startCloudCodeGateway(routes, opts = {}) {
           }
           return value;
         }).slice(0, 500);
-        log15(`[gateway]   body-preview: ${preview}`);
+        log14(`[gateway]   body-preview: ${preview}`);
         const declaredTools = parsed.request?.tools;
         if (declaredTools) {
           const toolNames = declaredTools.flatMap((group) => group.functionDeclarations ?? []).map((decl) => decl.name).filter((name) => typeof name === "string");
-          log15(`[gateway]   declared tools (${toolNames.length}): ${toolNames.join(", ")}`);
+          log14(`[gateway]   declared tools (${toolNames.length}): ${toolNames.join(", ")}`);
         }
         const request2 = parsed.request;
         if (request2 && typeof request2 === "object") {
           const { contents: _c, systemInstruction: _s, tools: _t, ...settings } = request2;
-          log15(`[gateway]   request-settings: ${JSON.stringify({ model: parsed.model, ...settings })}`);
+          log14(`[gateway]   request-settings: ${JSON.stringify({ model: parsed.model, ...settings })}`);
         }
       }
       if (lowerUrl.includes("loadcodeassist")) {
-        if (trace) log15("[gateway] \u2192 loadCodeAssist");
+        if (trace) log14("[gateway] \u2192 loadCodeAssist");
         respondJson(res, 200, loadCodeAssist_default);
         return;
       }
       if (lowerUrl.includes("fetchavailablemodels") || lowerUrl.includes("getavailablemodels")) {
-        if (trace) log15("[gateway] \u2192 fetchAvailableModels");
+        if (trace) log14("[gateway] \u2192 fetchAvailableModels");
         respondJson(res, 200, injectedCatalog);
         return;
       }
       if (lowerUrl.includes("modelconfigs")) {
-        if (trace) log15("[gateway] \u2192 listModelConfigs");
+        if (trace) log14("[gateway] \u2192 listModelConfigs");
         respondJson(res, 200, modelConfigsResponse);
         return;
       }
       if (lowerUrl.includes("generatecontent") || lowerUrl.includes("generatechat")) {
         const model = parsed?.model;
-        if (trace) log15(`[gateway]   extracted model: ${model ?? "N/A"}`);
+        if (trace) log14(`[gateway]   extracted model: ${model ?? "N/A"}`);
         const route = resolveRouteForModel(model);
         if (route) {
           if (trace) {
-            log15(
+            log14(
               `[gateway]   resolved route: ${route.catalogId} (${route.providerId}/${route.upstreamModelId} via ${model})`
             );
           }
           const media = sanitizeUnsupportedInlineData(parsed);
           parsed = media.request;
           if (media.latestUserTurnHasUnsupportedMedia) {
-            if (trace) log15("[gateway] unsupported media in current user turn; provider call skipped");
+            if (trace) log14("[gateway] unsupported media in current user turn; provider call skipped");
             respondUnsupportedMedia(res, route, lowerUrl.includes("stream"));
             return;
           }
           if (trackActiveRoute && selectedSlotIds.has(model ?? "") && isUserTurnRequest(parsed)) {
             activeRoute = route;
-            if (trace) log15(`[gateway]   active route: ${route.catalogId} via ${model}`);
+            if (trace) log14(`[gateway]   active route: ${route.catalogId} via ${model}`);
           }
           if (isCloudCodeOAuthRoute(route)) {
-            handleCloudCodeForwardRequest(res, route, parsed, lowerUrl, log15).catch((err) => {
-              log15(`[gateway] cloud-code forward error: ${err instanceof Error ? err.stack || err.message : String(err)}`);
+            handleCloudCodeForwardRequest(res, route, parsed, lowerUrl, log14).catch((err) => {
+              if (res.destroyed || res.writableEnded) return;
+              log14(`[gateway] cloud-code forward error: ${err instanceof Error ? err.stack || err.message : String(err)}`);
               if (!res.headersSent) {
                 respondJson(res, 500, { error: { code: 500, message: formatUpstreamError(err) } });
-              } else if (!res.writableEnded) {
-                res.end();
+              } else {
+                res.destroy();
               }
             });
             return;
           }
           const baseProviderOptions = providerOptionsCache.get(route.catalogId);
-          if (trace) log15(`[gateway]   provider options: ${JSON.stringify(baseProviderOptions ?? {})}`);
+          if (trace) log14(`[gateway]   provider options: ${JSON.stringify(baseProviderOptions ?? {})}`);
           const isStream = lowerUrl.includes("stream");
-          const conversationKey2 = conversationKeyFromRequest(parsed);
-          const conversationSessionId = antigravityConversationId(parsed, req.headers);
+          const thread = conversationKeyFromRequest(parsed);
+          const client = extractConversationId(req.headers, void 0);
+          const outer = extractConversationId(void 0, parsed);
+          const conversationSessionId = client ?? outer ?? thread;
+          const nested = extractConversationId(void 0, parsed?.request);
+          const conversationKey2 = conversationSessionId || nested ? JSON.stringify([thread, client, outer, nested]) : void 0;
           const optionsFor = (target) => {
             const requestHeaders = openCodeGoHeaders(
               target.providerId,
@@ -11054,17 +10078,21 @@ async function startCloudCodeGateway(routes, opts = {}) {
               target.headers
             );
             return {
-              ...reasoningEchoOptionsForRoute(target, parsed, reasoningEchoesByConversation),
+              ...reasoningEchoOptionsForRoute(target, conversationKey2, reasoningEchoesByConversation),
               ...requestHeaders ? { requestHeaders } : {}
             };
           };
           const requestOptions = optionsFor(route);
           const rememberReasoning = (reasoning, answeredBy) => {
-            if (!shouldEchoReasoningForRoute(answeredBy ?? route)) return;
-            rememberReasoningEcho(reasoningEchoesByConversation, conversationKey2, reasoning);
+            if (!conversationKey2) return;
+            rememberReasoningEcho(
+              reasoningEchoesByConversation,
+              conversationKey2,
+              shouldEchoReasoningForRoute(answeredBy ?? route) ? reasoning : ""
+            );
           };
           if (isStream) {
-            handleStreamingRequest(res, route, baseProviderOptions, parsed, log15, {
+            handleStreamingRequest(res, route, baseProviderOptions, parsed, log14, {
               requestOptions,
               optionsFor,
               pool: poolDeps,
@@ -11072,8 +10100,8 @@ async function startCloudCodeGateway(routes, opts = {}) {
               onReasoningWithToolCall: rememberReasoning,
               trace
             }).catch((err) => {
-              log15(`[gateway] stream error: ${formatUpstreamError(err)}`);
-              if (trace) log15(`[gateway] stream error detail: ${formatUpstreamErrorTrace(err)}`);
+              log14(`[gateway] stream error: ${formatUpstreamError(err)}`);
+              if (trace) log14(`[gateway] stream error detail: ${formatUpstreamErrorTrace(err)}`);
               if (!res.headersSent) {
                 respondJson(res, 500, { error: { code: 500, message: formatUpstreamError(err) } });
               } else if (!res.writableEnded) {
@@ -11081,7 +10109,7 @@ async function startCloudCodeGateway(routes, opts = {}) {
               }
             });
           } else {
-            handleUnaryRequest(res, route, baseProviderOptions, parsed, log15, {
+            handleUnaryRequest(res, route, baseProviderOptions, parsed, log14, {
               requestOptions,
               optionsFor,
               pool: poolDeps,
@@ -11089,8 +10117,8 @@ async function startCloudCodeGateway(routes, opts = {}) {
               onReasoningWithToolCall: rememberReasoning,
               trace
             }).catch((err) => {
-              log15(`[gateway] unary error: ${formatUpstreamError(err)}`);
-              if (trace) log15(`[gateway] unary error detail: ${formatUpstreamErrorTrace(err)}`);
+              log14(`[gateway] unary error: ${formatUpstreamError(err)}`);
+              if (trace) log14(`[gateway] unary error detail: ${formatUpstreamErrorTrace(err)}`);
               if (!res.headersSent) {
                 respondJson(res, 500, { error: { code: 500, message: formatUpstreamError(err) } });
               }
@@ -11186,7 +10214,7 @@ async function startCloudCodeGateway(routes, opts = {}) {
         return;
       }
       if (trace) {
-        log15(`[gateway] unknown endpoint: ${url}`);
+        log14(`[gateway] unknown endpoint: ${url}`);
       }
       respondJson(res, 200, {});
     }).catch((err) => {
@@ -11223,33 +10251,7 @@ async function startCloudCodeGateway(routes, opts = {}) {
 function reasoningDeltaText(part) {
   return String(part.text ?? part.textDelta ?? part.delta ?? "");
 }
-function reasoningOutputText(reasoning) {
-  if (typeof reasoning === "string") return reasoning;
-  if (Array.isArray(reasoning)) {
-    return reasoning.map((item) => {
-      if (typeof item === "string") return item;
-      if (item && typeof item === "object" && "text" in item) {
-        return String(item.text ?? "");
-      }
-      return "";
-    }).filter(Boolean).join("");
-  }
-  if (reasoning && typeof reasoning === "object" && "text" in reasoning) {
-    return String(reasoning.text ?? "");
-  }
-  return "";
-}
 function conversationKeyFromRequest(parsed) {
-  const requestId = typeof parsed?.requestId === "string" ? parsed.requestId : "";
-  const segments = requestId.split("/");
-  if (segments.length >= 2 && segments[0] && segments[1]) {
-    return `${segments[0]}/${segments[1]}`;
-  }
-  return "global";
-}
-function antigravityConversationId(parsed, headers) {
-  const explicit = extractConversationId(headers, parsed);
-  if (explicit) return explicit;
   const requestId = typeof parsed?.requestId === "string" ? parsed.requestId : "";
   const segments = requestId.split("/");
   if (segments.length >= 2 && segments[0] && segments[1]) return `${segments[0]}/${segments[1]}`;
@@ -11268,19 +10270,17 @@ function shouldEchoReasoningForRoute(route) {
   ].join(" ");
   return /deepseek|big[\s_-]?pickle|\bglm[\s_-]/i.test(routeIdentity);
 }
-function reasoningEchoOptionsForRoute(route, parsed, cache2) {
-  if (!shouldEchoReasoningForRoute(route)) return {};
-  const existing = cache2.get(conversationKeyFromRequest(parsed));
+function reasoningEchoOptionsForRoute(route, conversationKey2, cache2) {
+  if (!conversationKey2 || !shouldEchoReasoningForRoute(route)) return {};
+  const existing = cache2.get(conversationKey2);
   return existing?.length ? { fallbackAssistantReasoning: existing } : {};
 }
 function rememberReasoningEcho(cache2, key, reasoning) {
-  const normalized = reasoning.trim();
-  if (!normalized) return;
   const existing = cache2.get(key) ?? [];
-  existing.push(normalized);
+  existing.push(reasoning.trim());
   cache2.set(key, existing.slice(-MAX_REASONING_ECHOES_PER_CONVERSATION));
 }
-async function handleCloudCodeForwardRequest(res, route, parsed, lowerUrl, log15) {
+async function handleCloudCodeForwardRequest(res, route, parsed, lowerUrl, log14) {
   const projectId = typeof route.providerData?.projectId === "string" ? route.providerData.projectId : "";
   if (!projectId) {
     respondJson(res, 500, {
@@ -11298,18 +10298,21 @@ async function handleCloudCodeForwardRequest(res, route, parsed, lowerUrl, log15
   };
   const baseUrl = (route.baseURL || ANTIGRAVITY_BASE_URLS[0]).replace(/\/+$/, "");
   const endpoint = lowerUrl.includes("stream") ? `${baseUrl}/v1internal:streamGenerateContent?alt=sse` : `${baseUrl}/v1internal:generateContent`;
-  const upstream = await fetch(endpoint, {
+  const signal = responseAbortSignal(res);
+  const bodyJson = JSON.stringify(upstreamBody);
+  const { response: upstream } = await fetchWithOAuthRetry(route.apiKey, (key) => fetch(endpoint, {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${route.apiKey}`,
+      Authorization: `Bearer ${key}`,
       "User-Agent": ANTIGRAVITY_USER_AGENT
     },
-    body: JSON.stringify(upstreamBody)
-  });
+    body: bodyJson
+  }), routeTokenRefresh(route, route.refreshToken), signal);
   if (!upstream.ok) {
     const errBody = await upstream.text();
-    log15(`[gateway] cloud-code upstream error ${upstream.status}: ${errBody}`);
+    log14(`[gateway] cloud-code upstream error ${upstream.status}: ${errBody}`);
     respondJson(res, upstream.status >= 500 ? 502 : upstream.status, {
       error: { code: upstream.status, message: errBody || upstream.statusText }
     });
@@ -11325,11 +10328,7 @@ async function handleCloudCodeForwardRequest(res, route, parsed, lowerUrl, log15
       res.end();
       return;
     }
-    for await (const chunk of upstream.body) {
-      res.write(chunk);
-    }
-    res.end();
-    return;
+    return pipeResponseBody(res, upstream.body.getReader(), signal);
   }
   const body = await upstream.text();
   res.writeHead(200, {
@@ -11338,18 +10337,6 @@ async function handleCloudCodeForwardRequest(res, route, parsed, lowerUrl, log15
     "grpc-status": "0"
   });
   res.end(body);
-}
-function emitThinkingDelta(res, route, responseId, text7, startSse) {
-  if (!text7) return;
-  startSse();
-  const chunk = formatCloudCodeChunk({
-    thought: text7,
-    modelVersion: route.catalogId,
-    responseId
-  });
-  res.write(`data: ${JSON.stringify(chunk)}
-
-`);
 }
 function trailingPartial(text7, tag) {
   for (let len = Math.min(tag.length - 1, text7.length); len > 0; len--) {
@@ -11360,59 +10347,43 @@ function trailingPartial(text7, tag) {
 function createThinkFilter() {
   let state = "scanning";
   let partial = "";
-  return function processChunk(chunk) {
+  return (chunk, final = false) => {
     if (state === "passthrough") return { thought: "", text: chunk };
     let src = partial + chunk;
     partial = "";
     let thought = "";
-    let text7 = "";
-    while (src.length > 0) {
-      if (state === "scanning") {
-        const idx = src.indexOf("<think>");
-        if (idx === -1) {
-          const len = trailingPartial(src, "<think>");
-          text7 += src.slice(0, src.length - len);
-          if (len > 0) {
-            partial = src.slice(src.length - len);
-          } else {
-            state = "passthrough";
-          }
-          break;
+    if (state === "scanning") {
+      if (!src) return { thought, text: "" };
+      const head = src.trimStart();
+      if (!head.startsWith("<think>")) {
+        if (!final && "<think>".startsWith(head)) {
+          partial = src;
+          return { thought, text: "" };
         }
-        text7 += src.slice(0, idx);
-        src = src.slice(idx + 7);
-        state = "inside";
-      } else {
-        const idx = src.indexOf("</think>");
-        if (idx === -1) {
-          const len = trailingPartial(src, "</think>");
-          thought += src.slice(0, src.length - len);
-          if (len > 0) partial = src.slice(src.length - len);
-          break;
-        }
-        thought += src.slice(0, idx);
-        src = src.slice(idx + 8);
-        if (src.startsWith("\n")) src = src.slice(1);
         state = "passthrough";
+        return { thought, text: src };
       }
+      src = head.slice(7);
+      state = "inside";
     }
-    return { thought, text: text7 };
+    if (state === "inside") {
+      const end = src.indexOf("</think>");
+      if (end < 0) {
+        const split = src.length - (final ? 0 : trailingPartial(src, "</think>"));
+        partial = src.slice(split);
+        return { thought: src.slice(0, split), text: "" };
+      }
+      thought = src.slice(0, end);
+      src = src.slice(end + 8);
+      state = "separator";
+    }
+    if (!final && (!src || src === "\r")) {
+      partial = src;
+      return { thought, text: "" };
+    }
+    state = "passthrough";
+    return { thought, text: src.replace(/^\r?\n/, "") };
   };
-}
-function emitStreamError(res, route, responseId, message, startSse) {
-  startSse();
-  const chunk = formatCloudCodeChunk({
-    text: `
-
-\u26A0 ${message}
-`,
-    modelVersion: route.catalogId,
-    responseId,
-    finishReason: "OTHER"
-  });
-  res.write(`data: ${JSON.stringify(chunk)}
-
-`);
 }
 function respondJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -11466,8 +10437,15 @@ function parsePseudoToolCall(text7, knownToolNames) {
     if (obj && typeof obj === "object") {
       const name = obj.name || obj.type === "function" && typeof obj.function === "object" && obj.function?.name || obj.function_name;
       if (typeof name === "string" && knownToolNames.has(name)) {
-        const args = obj.parameters || obj.arguments || obj.args || typeof obj.function === "object" && obj.function?.parameters || {};
-        return { name, args: typeof args === "object" && args ? args : {} };
+        for (const source of [obj, obj.function]) {
+          if (!isToolInput(source)) continue;
+          for (const key of ["parameters", "arguments", "args"]) {
+            if (!Object.hasOwn(source, key)) continue;
+            const args = source[key];
+            return isToolInput(args) ? { name, args } : null;
+          }
+        }
+        return { name, args: {} };
       }
     }
   } catch {
@@ -11480,9 +10458,9 @@ function providerOptionsForRoute(route) {
     effortProviderOptions(route.npm, route.reasoningEffort ?? "high", route.upstreamModelId, route.reasoningMetadata)
   );
 }
-async function handleStreamingRequest(res, route, providerOptions, parsed, log15, options = {}) {
+async function handleStreamingRequest(res, route, providerOptions, parsed, log14, options = {}) {
   if (route.poolMembers?.length) {
-    await handlePoolRequest(res, route, parsed, log15, options, true);
+    await handlePoolRequest(res, route, parsed, log14, options, true);
     return;
   }
   const sdkParams = applyClaudeCodeOAuthIdentity(route, translateRequest(parsed, {
@@ -11491,15 +10469,18 @@ async function handleStreamingRequest(res, route, providerOptions, parsed, log15
     maxTools: maxToolsForNpm(route.npm)
   }));
   if (options.trace) {
-    log15(`[gateway]   sdk request: ${JSON.stringify(summarizeSdkRequestForTrace(sdkParams))}`);
+    log14(`[gateway]   sdk request: ${JSON.stringify(summarizeSdkRequestForTrace(sdkParams))}`);
   }
   const effectiveProviderOptions = deepMergeProviderOptions(
     providerOptions,
     sdkParams.providerOptions
   );
+  const signal = responseAbortSignal(res);
   const langModel = await createRouteLanguageModel(route, options.sessionId);
-  const { stream } = streamText2({
+  if (signal.aborted) return;
+  const { stream } = openSdkStream({
     model: langModel,
+    abortSignal: signal,
     instructions: sdkParams.instructions,
     messages: sdkParams.messages,
     tools: sdkParams.tools,
@@ -11507,20 +10488,24 @@ async function handleStreamingRequest(res, route, providerOptions, parsed, log15
     providerOptions: effectiveProviderOptions,
     headers: sdkParams.headers
   });
-  await writeCloudCodeStream(stream, res, route, { log: log15, options, toolNames: new Set(Object.keys(sdkParams.tools ?? {})) });
+  await writeCloudCodeStream(stream, res, route, { log: log14, options, toolNames: geminiToolNames(sdkParams), request: parsed?.request });
 }
 function clientMaxOutputTokens(parsed) {
   const value = parsed?.request?.generationConfig?.maxOutputTokens;
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : void 0;
 }
-async function handlePoolRequest(res, row, parsed, log15, options, stream) {
+async function handlePoolRequest(res, row, parsed, log14, options, stream) {
   const deps = options.pool;
   const members = row.poolMembers ?? [];
-  const requestId = randomUUID4().slice(0, 8);
+  const requestId = randomUUID3().slice(0, 8);
   if (!deps) {
     respondJson(res, 502, { error: { code: 502, message: "Free pool is not available in this gateway" } });
     return;
   }
+  const request2 = parsed?.request ?? {};
+  const toolsOff = request2.toolConfig?.functionCallingConfig?.mode === "NONE";
+  const requestHasTools = !toolsOff && !!geminiToolGroups(request2)?.some((group) => group.functionDeclarations?.length);
+  const toolNames = requestHasTools || toolsOff ? /* @__PURE__ */ new Set() : void 0;
   const abort = new AbortController();
   const onClose = () => {
     if (!res.writableFinished) abort.abort(new Error("client disconnected"));
@@ -11528,8 +10513,6 @@ async function handlePoolRequest(res, row, parsed, log15, options, stream) {
   res.on("close", onClose);
   const started = { at: Date.now() };
   let answering;
-  const toolNames = /* @__PURE__ */ new Set();
-  const requestHasTools = (parsed?.request?.tools ?? []).some((group) => (group.functionDeclarations?.length ?? 0) > 0);
   const failed = /* @__PURE__ */ new Set();
   const skips = [];
   const requestStart = Date.now();
@@ -11543,10 +10526,12 @@ async function handlePoolRequest(res, row, parsed, log15, options, stream) {
           members: eligible,
           health: deps.health(),
           onSkip: (member, reason) => {
-            log15("[gateway] pool member skipped: " + member.providerId + "/" + member.modelId + ": " + reason);
+            log14("[gateway] pool member skipped: " + member.providerId + "/" + member.modelId + ": " + reason);
             if (round === 0) skips.push({ member, reason });
           },
           onBuilt: (_member, built) => {
+            if (!toolNames || toolsOff) return;
+            toolNames.clear();
             for (const name of Object.keys(built.tools ?? {})) toolNames.add(name);
           },
           build: async (member) => {
@@ -11585,7 +10570,7 @@ async function handlePoolRequest(res, row, parsed, log15, options, stream) {
             const member = poolRouteMember(id);
             answering = members.find((item) => item.providerId === member?.providerId && item.modelId === member?.modelId);
             started.at = Date.now();
-            if (member) log15("[gateway] pool attempt: " + member.providerId + "/" + member.modelId);
+            if (member) log14("[gateway] pool attempt: " + member.providerId + "/" + member.modelId);
           },
           onFailure: (id, error) => {
             const member = poolRouteMember(id);
@@ -11594,7 +10579,7 @@ async function handlePoolRequest(res, row, parsed, log15, options, stream) {
             const reason = describePoolFailure(error);
             const detail = reason.startsWith("simulated") ? void 0 : poolErrorDetail(error);
             recordPoolActivity({ target: "antigravity", event: "failed", ...member, requestId, reason, ...detail ? { detail } : {}, ms: Date.now() - started.at });
-            log15("[gateway] pool member failed: " + member.providerId + "/" + member.modelId + " (" + reason + ")" + (detail ? ": " + detail : ""));
+            log14("[gateway] pool member failed: " + member.providerId + "/" + member.modelId + " (" + reason + ")" + (detail ? ": " + detail : ""));
           }
         });
         const noteServed = () => {
@@ -11620,11 +10605,11 @@ async function handlePoolRequest(res, row, parsed, log15, options, stream) {
           onReasoningWithToolCall: (reasoning) => options.onReasoningWithToolCall?.(reasoning, answering)
         };
         if (stream) {
-          const completed = await writeCloudCodeStream(events, res, row, { log: log15, options: poolOptions, toolNames, pool: true, cancelled: () => abort.signal.aborted });
+          const completed = await writeCloudCodeStream(events, res, row, { log: log14, options: poolOptions, toolNames, request: request2, pool: true, cancelled: () => abort.signal.aborted });
           if (completed) noteServed();
           else if (!abort.signal.aborted) recordPoolActivity({ target: "antigravity", event: "gave-up", providerId: "relay-free-pool", modelId: row.modelId, requestId });
         } else {
-          const response = await collectCloudCodeResponse(events, row, poolOptions);
+          const response = await collectCloudCodeResponse(events, row, poolOptions, geminiAllowedTools(request2, toolNames));
           noteServed();
           respondJson(res, 200, { response, traceId: "relay-trace", metadata: {} });
         }
@@ -11640,7 +10625,7 @@ async function handlePoolRequest(res, row, parsed, log15, options, stream) {
       return;
     }
     const gaveUp = error instanceof PoolAttemptError || error instanceof Error && error.message.startsWith("No eligible free pool members");
-    log15("[gateway] pool request failed: " + formatUpstreamError(error.cause ?? error));
+    log14("[gateway] pool request failed: " + formatUpstreamError(error.cause ?? error));
     if (gaveUp) recordPoolActivity({ target: "antigravity", event: "gave-up", providerId: "relay-free-pool", modelId: row.modelId, requestId });
     if (!res.headersSent) {
       const message = error instanceof Error && error.message.startsWith("No eligible free pool members") ? error.message : "All free pool members failed";
@@ -11652,218 +10637,162 @@ async function handlePoolRequest(res, row, parsed, log15, options, stream) {
     res.off("close", onClose);
   }
 }
-async function collectCloudCodeResponse(events, route, options) {
-  let text7 = "";
+function cloudFunctionCall(call) {
+  return { name: call.name, args: normalizeFunctionCallArgs(call.args) };
+}
+function unaryCloudResponse(route, options, parts, { reason, usage }) {
   let reasoning = "";
-  const calls = [];
-  const toolBuffers = /* @__PURE__ */ new Map();
-  let finish = "";
-  let usage;
-  for await (const part of events) {
-    const p17 = part;
-    if (p17.type === "reasoning-delta" || p17.type === "reasoning") reasoning += reasoningDeltaText(p17);
-    else if (p17.type === "text-delta") text7 += reasoningDeltaText(p17);
-    else if (p17.type === "tool-input-start") toolBuffers.set(p17.id ?? p17.toolCallId, { name: p17.toolName, json: "" });
-    else if (p17.type === "tool-input-delta") {
-      const buf = toolBuffers.get(p17.id ?? p17.toolCallId);
-      if (buf) buf.json += p17.delta;
-    } else if (p17.type === "tool-call") {
-      const buf = toolBuffers.get(p17.toolCallId ?? p17.id);
-      calls.push({ name: p17.toolName ?? buf?.name, args: normalizeFunctionCallArgs(p17.input ?? {}) });
-    } else if (p17.type === "finish") {
-      finish = p17.finishReason ?? "";
-      usage = p17.totalUsage;
-    }
+  let hasCall = false;
+  for (const part of parts) {
+    if ("functionCall" in part) {
+      hasCall = true;
+      part.functionCall = cloudFunctionCall(part.functionCall);
+    } else if (part.thought) reasoning += part.text;
   }
-  const parts = [];
-  if (reasoning) parts.push({ text: reasoning, thought: true });
-  if (text7) parts.push({ text: text7 });
-  for (const call of calls) parts.push({ functionCall: { name: call.name, args: call.args } });
-  if (reasoning && calls.length) options.onReasoningWithToolCall?.(reasoning);
-  if (parts.length === 0) parts.push({ text: "" });
+  if (hasCall) options.onReasoningWithToolCall?.(reasoning);
+  if (!parts.length) parts.push({ text: "" });
+  const promptTokenCount = usage?.inputTokens ?? 0;
+  const candidatesTokenCount = usage?.outputTokens ?? 0;
   return {
-    candidates: [{ content: { role: "model", parts }, finishReason: mapFinishReason2(finish) }],
-    usageMetadata: {
-      promptTokenCount: usage?.inputTokens || 0,
-      candidatesTokenCount: usage?.outputTokens || 0,
-      totalTokenCount: (usage?.inputTokens || 0) + (usage?.outputTokens || 0)
-    },
+    candidates: [{ content: { role: "model", parts }, finishReason: reason }],
+    usageMetadata: { promptTokenCount, candidatesTokenCount, totalTokenCount: promptTokenCount + candidatesTokenCount },
     modelVersion: route.catalogId,
-    responseId: `relay-${Date.now()}`
+    responseId: "relay-" + Date.now()
   };
 }
+function appendCloudText(tools) {
+  const filter = createThinkFilter();
+  return (chunk, final = false) => {
+    const { thought, text: text7 } = filter(chunk, final);
+    tools.text(thought, true);
+    tools.text(text7);
+  };
+}
+async function readCloudStream(events, send, allowed, callbacks) {
+  const tools = new GeminiToolCalls(send, allowed);
+  const append = appendCloudText(tools);
+  let finish;
+  try {
+    for await (const part of events) {
+      const p15 = part;
+      if (p15.type === "error") {
+        callbacks?.onErrorPart?.();
+        throw p15.error ?? new Error("Upstream stream failed");
+      }
+      if (p15.type === "abort") throw new Error(p15.reason || "Upstream stream aborted");
+      if (finish) throw new Error("Upstream sent data after the finish event");
+      if (p15.type === "reasoning-delta" || p15.type === "reasoning") tools.text(reasoningDeltaText(p15), true);
+      else if (p15.type === "text-delta") append(reasoningDeltaText(p15));
+      else if (p15.type === "tool-input-start") tools.start(p15);
+      else if (p15.type === "tool-input-delta") tools.append(p15);
+      else if (p15.type === "tool-call") {
+        append("", true);
+        callbacks?.beforeTool();
+        tools.complete(p15);
+      } else if (p15.type === "finish") {
+        const failure = streamFinishError(p15.finishReason, p15.rawFinishReason);
+        if (failure) throw new Error(failure);
+        finish = p15;
+      }
+    }
+    append("", true);
+    if (!finish) throw new Error("Upstream stream ended without a finish event");
+    const reason = mapFinishReason(finish.finishReason ?? "");
+    tools.finish(reason);
+    return { reason, usage: finish.totalUsage };
+  } catch (error) {
+    append("", true);
+    tools.flush();
+    throw error;
+  }
+}
+async function collectCloudCodeResponse(events, route, options, allowed) {
+  const parts = [];
+  const finish = await readCloudStream(events, (part) => {
+    const last = parts.at(-1);
+    if (last && "text" in last && "text" in part && part.thought === last.thought) last.text += part.text;
+    else parts.push(part);
+  }, allowed);
+  return unaryCloudResponse(route, options, parts, finish);
+}
 async function writeCloudCodeStream(stream, res, route, ctx) {
-  const { log: log15, options } = ctx;
-  let streamFailed = false;
-  const responseId = `relay-${Date.now()}`;
+  const { log: log14, options } = ctx;
+  const responseId = "relay-" + Date.now();
   const startSse = () => {
-    if (res.headersSent) return;
-    res.writeHead(200, {
+    if (!res.headersSent) res.writeHead(200, {
       "content-type": "text/event-stream",
       "cache-control": "no-cache",
       "grpc-status": "0"
     });
   };
-  const thinkFilter = createThinkFilter();
-  const toolCallBuffers = /* @__PURE__ */ new Map();
-  const knownToolNames = ctx.toolNames;
-  let responseReasoning = "";
-  let sawToolCall = false;
+  const emit = (part) => {
+    startSse();
+    const chunk = formatCloudCodeChunk({ ...part, modelVersion: route.catalogId, responseId });
+    res.write("data: " + JSON.stringify(chunk) + "\n\n");
+  };
+  let reasoning = "";
   let textBuffer = "";
-  let bufferingJsonText = false;
-  const flushBufferedText = () => {
-    if (!textBuffer) return;
-    startSse();
-    const chunk = formatCloudCodeChunk({
-      text: textBuffer,
-      modelVersion: route.catalogId,
-      responseId
-    });
-    res.write(`data: ${JSON.stringify(chunk)}
-
-`);
+  let sentProse = false;
+  let hasCall = false;
+  const flushJson = () => {
+    if (textBuffer) emit({ text: textBuffer });
     textBuffer = "";
-    bufferingJsonText = false;
+    sentProse = true;
   };
-  const emitPseudoToolCall = (pseudoTool) => {
-    sawToolCall = true;
-    startSse();
-    const chunk = formatCloudCodeChunk({
-      functionCall: { name: pseudoTool.name, args: normalizeFunctionCallArgs(pseudoTool.args) },
-      modelVersion: route.catalogId,
-      responseId
-    });
-    res.write(`data: ${JSON.stringify(chunk)}
-
-`);
-    textBuffer = "";
-    bufferingJsonText = false;
+  const onCall = (call, thoughtSignature) => {
+    hasCall = true;
+    log14("[gateway] tool-call: " + call.name);
+    emit({ functionCall: cloudFunctionCall(call), thoughtSignature });
   };
+  const onText = (text7) => {
+    if (options.trace) log14("[gateway] text-delta: " + JSON.stringify(text7.slice(0, 500)));
+    if (!sentProse && ctx.toolNames?.size && (textBuffer || text7.trimStart().startsWith("{"))) {
+      textBuffer += text7;
+    } else {
+      if (text7.trim()) sentProse = true;
+      emit({ text: text7 });
+    }
+  };
+  let finish;
   try {
-    for await (const part of stream) {
-      const p17 = part;
-      if (p17.type === "reasoning-delta" || p17.type === "reasoning") {
-        const reasoning = reasoningDeltaText(p17);
-        responseReasoning += reasoning;
-        emitThinkingDelta(res, route, responseId, reasoning, startSse);
-        continue;
-      }
-      if (p17.type === "text-delta") {
-        const { thought, text: text7 } = thinkFilter(reasoningDeltaText(p17));
-        if (thought) {
-          responseReasoning += thought;
-          emitThinkingDelta(res, route, responseId, thought, startSse);
-        }
-        if (text7) {
-          log15(`[gateway] text-delta: ${JSON.stringify(text7.slice(0, 500))}`);
-          if (!bufferingJsonText && (textBuffer + text7).trimStart().startsWith("{")) {
-            bufferingJsonText = true;
-          }
-          if (bufferingJsonText) {
-            textBuffer += text7;
-            const pseudoTool = textBuffer.trimEnd().endsWith("}") ? parsePseudoToolCall(textBuffer, knownToolNames) : null;
-            if (pseudoTool) {
-              log15(`[gateway] parsed pseudo tool-call from text: ${pseudoTool.name}`);
-              emitPseudoToolCall(pseudoTool);
-            }
-          } else {
-            startSse();
-            const chunk = formatCloudCodeChunk({
-              text: text7,
-              modelVersion: route.catalogId,
-              responseId
-            });
-            res.write(`data: ${JSON.stringify(chunk)}
-
-`);
-          }
-        }
-      } else if (p17.type === "tool-input-start") {
-        const id = p17.id ?? p17.toolCallId;
-        toolCallBuffers.set(id, { name: p17.toolName, json: "" });
-      } else if (p17.type === "tool-input-delta") {
-        const id = p17.id ?? p17.toolCallId;
-        const buf = toolCallBuffers.get(id);
-        if (buf) buf.json += p17.delta;
-      } else if (p17.type === "tool-call") {
-        sawToolCall = true;
-        const id = p17.toolCallId ?? p17.id;
-        const buf = toolCallBuffers.get(id);
-        let args = {};
-        try {
-          args = buf ? JSON.parse(buf.json || "{}") : p17.input || {};
-        } catch {
-          args = p17.input || {};
-        }
-        const name = buf ? buf.name : p17.toolName;
-        log15(`[gateway] tool-call: ${name}`);
-        startSse();
-        const chunk = formatCloudCodeChunk({
-          functionCall: { name, args: normalizeFunctionCallArgs(args) },
-          modelVersion: route.catalogId,
-          responseId
-        });
-        res.write(`data: ${JSON.stringify(chunk)}
-
-`);
-      } else if (p17.type === "finish") {
-        log15(`[gateway] finish: ${p17.finishReason ?? "unknown"}`);
-        if (textBuffer) {
-          const pseudoTool = parsePseudoToolCall(textBuffer, knownToolNames);
-          if (pseudoTool) {
-            log15(`[gateway] parsed pseudo tool-call on finish: ${pseudoTool.name}`);
-            emitPseudoToolCall(pseudoTool);
-          } else {
-            flushBufferedText();
-          }
-        }
-        startSse();
-        const reason = mapFinishReason2(p17.finishReason ?? "");
-        const chunk = formatCloudCodeChunk({
-          modelVersion: route.catalogId,
-          responseId,
-          finishReason: reason,
-          usage: {
-            promptTokens: p17.totalUsage?.inputTokens || 0,
-            completionTokens: p17.totalUsage?.outputTokens || 0
-          }
-        });
-        res.write(`data: ${JSON.stringify(chunk)}
-
-`);
-      } else if (p17.type === "error") {
-        const message = formatUpstreamError(p17.error);
-        log15(`[gateway] stream provider error: ${message}`);
-        if (options.trace) {
-          log15(`[gateway] stream provider error detail: ${formatUpstreamErrorTrace(p17.error)}`);
-        }
-        flushBufferedText();
-        emitStreamError(res, route, responseId, message, startSse);
-        break;
-      } else if (p17.type === "reasoning-start" || p17.type === "reasoning-end") {
-        log15(`[gateway] ${p17.type}`);
-      }
-    }
+    finish = await readCloudStream(stream, (part) => {
+      if ("functionCall" in part) onCall(part.functionCall, part.thoughtSignature);
+      else if (part.thought) {
+        if (textBuffer) flushJson();
+        reasoning += part.text;
+        emit({ thought: part.text });
+      } else onText(part.text);
+    }, geminiAllowedTools(ctx.request, ctx.toolNames), { beforeTool: flushJson, onErrorPart: ctx.pool ? void 0 : startSse });
   } catch (error) {
-    if (!ctx.pool || !res.headersSent) throw error;
-    if (!ctx.cancelled?.()) {
-      flushBufferedText();
-      emitStreamError(res, route, responseId, formatUpstreamError(error.cause ?? error), startSse);
-    }
-    streamFailed = true;
+    if (res.destroyed || ctx.cancelled?.()) return false;
+    if (!res.headersSent && (ctx.pool || !textBuffer)) throw error;
+    const cause = ctx.pool ? error?.cause ?? error : error;
+    const message = formatUpstreamError(cause);
+    log14("[gateway] stream provider error: " + message);
+    if (options.trace) log14("[gateway] stream provider error detail: " + formatUpstreamErrorTrace(cause));
+    if (textBuffer) emit({ text: textBuffer });
+    emit({ text: "\n\n\u26A0 " + message + "\n", finishReason: "OTHER" });
+    res.end();
+    return false;
   }
-  if (!res.headersSent) {
-    throw new Error("Provider returned an empty stream");
+  const { reason, usage } = finish;
+  if (textBuffer) {
+    const pseudo = reason === "STOP" && ctx.toolNames && parsePseudoToolCall(textBuffer, ctx.toolNames);
+    if (pseudo) onCall(pseudo);
+    else emit({ text: textBuffer });
   }
-  if (!streamFailed && sawToolCall && responseReasoning.trim()) {
-    options.onReasoningWithToolCall?.(responseReasoning);
-  }
+  log14("[gateway] finish: " + reason);
+  emit({ finishReason: reason, usage: {
+    promptTokens: usage?.inputTokens ?? 0,
+    completionTokens: usage?.outputTokens ?? 0
+  } });
+  if (hasCall) options.onReasoningWithToolCall?.(reasoning);
   res.end();
-  return !streamFailed;
+  return true;
 }
-async function handleUnaryRequest(res, route, providerOptions, parsed, log15, options = {}) {
+async function handleUnaryRequest(res, route, providerOptions, parsed, log14, options = {}) {
   if (route.poolMembers?.length) {
-    await handlePoolRequest(res, route, parsed, log15, options, false);
+    await handlePoolRequest(res, route, parsed, log14, options, false);
     return;
   }
   const sdkParams = applyClaudeCodeOAuthIdentity(route, translateRequest(parsed, {
@@ -11872,16 +10801,18 @@ async function handleUnaryRequest(res, route, providerOptions, parsed, log15, op
     maxTools: maxToolsForNpm(route.npm)
   }));
   if (options.trace) {
-    log15(`[gateway]   sdk request: ${JSON.stringify(summarizeSdkRequestForTrace(sdkParams))}`);
+    log14(`[gateway]   sdk request: ${JSON.stringify(summarizeSdkRequestForTrace(sdkParams))}`);
   }
   const effectiveProviderOptions = deepMergeProviderOptions(
     providerOptions,
     sdkParams.providerOptions
   );
+  const signal = responseAbortSignal(res);
   const langModel = await createRouteLanguageModel(route, options.sessionId);
-  const responseId = `relay-${Date.now()}`;
+  if (signal.aborted) return;
   const result = await generateTextStreamingIfRequired({
     model: langModel,
+    abortSignal: signal,
     instructions: sdkParams.instructions,
     messages: sdkParams.messages,
     tools: sdkParams.tools,
@@ -11889,40 +10820,22 @@ async function handleUnaryRequest(res, route, providerOptions, parsed, log15, op
     providerOptions: effectiveProviderOptions,
     headers: sdkParams.headers
   });
+  if (result.finishReason === "error") throw new Error("Upstream generation failed");
+  const reason = mapFinishReason(result.finishReason ?? "");
   const parts = [];
-  const reasoning = reasoningOutputText(result.reasoning);
-  if (reasoning) {
-    parts.push({ text: reasoning, thought: true });
-  }
-  if (result.text) {
-    parts.push({ text: result.text });
-  }
-  if (result.toolCalls?.length) {
-    for (const tc of result.toolCalls) {
-      parts.push({
-        functionCall: { name: tc.toolName, args: normalizeFunctionCallArgs(tc.input) }
-      });
+  const tools = new GeminiToolCalls((part) => parts.push(part), geminiAllowedTools(parsed?.request, geminiToolNames(sdkParams)));
+  const append = appendCloudText(tools);
+  for (const part of generatedParts(result)) {
+    if (part.type === "text") append(part.text);
+    else if (part.type === "reasoning") tools.text(part.text, true);
+    else {
+      append("", true);
+      tools.complete(part);
     }
   }
-  if (reasoning && result.toolCalls?.length) {
-    options.onReasoningWithToolCall?.(reasoning);
-  }
-  if (parts.length === 0) {
-    parts.push({ text: "" });
-  }
-  const response = {
-    candidates: [{
-      content: { role: "model", parts },
-      finishReason: mapFinishReason2(result.finishReason ?? "")
-    }],
-    usageMetadata: {
-      promptTokenCount: result.usage?.inputTokens || 0,
-      candidatesTokenCount: result.usage?.outputTokens || 0,
-      totalTokenCount: (result.usage?.inputTokens || 0) + (result.usage?.outputTokens || 0)
-    },
-    modelVersion: route.catalogId,
-    responseId
-  };
+  append("", true);
+  tools.finish(reason);
+  const response = unaryCloudResponse(route, options, parts, { reason, usage: result.usage });
   respondJson(res, 200, { response, traceId: "relay-trace", metadata: {} });
 }
 
@@ -11942,23 +10855,18 @@ function buildAntigravityPoolRoutes(opts) {
     if (!apiKey) continue;
     const freeStatus = poolFreeStatus({ model, providerId: provider.id });
     if (freeStatus !== "verified_free") continue;
-    if (!Number.isSafeInteger(model.contextWindow) || !meetsContextFloor("antigravity", model.contextWindow)) continue;
-    const revision = poolEndpointRevision({
-      providerId: provider.id,
-      authRef: provider.authRef,
-      npm: model.npm,
-      baseURL: model.apiBaseUrl,
-      upstreamModelId: model.upstreamModelId,
-      headers: provider.headers
-    });
-    const receipt = currentPoolReceipt(opts.receipts, member, revision, now);
+    if (!Number.isSafeInteger(model.contextWindow)) continue;
+    const revision = poolModelRevision(provider, model);
+    const receipt = currentPoolReceipt(opts.receipts, member, revision, now, model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes("antigravity")) continue;
+    if (!meetsContextFloor("antigravity", receipt.contextWindow)) continue;
     const concrete = buildAntigravityRoutes([{
       providerId: provider.id,
       providerName: provider.name,
       model,
       apiKey,
       authType: provider.authType,
+      ...isClinePassOAuth(provider.id, provider.authType) ? { refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef) } : {},
       oauthAccountId: provider.oauthAccountId,
       providerData: provider.providerData,
       headers: provider.headers
@@ -11969,7 +10877,7 @@ function buildAntigravityPoolRoutes(opts) {
         ...base,
         reasoningEffort: void 0,
         reasoningMetadata: void 0,
-        contextWindow: model.contextWindow,
+        contextWindow: receipt.contextWindow,
         poolEvidence: { revision, receipt }
       });
     }
@@ -11977,7 +10885,7 @@ function buildAntigravityPoolRoutes(opts) {
     for (const route of concrete) {
       if (!route.reasoningEffort || !receipt.effortLevels.includes(route.reasoningEffort)) continue;
       if (!byLevel.has(route.reasoningEffort)) {
-        byLevel.set(route.reasoningEffort, { ...route, contextWindow: model.contextWindow, poolEvidence: { revision, receipt } });
+        byLevel.set(route.reasoningEffort, { ...route, contextWindow: receipt.contextWindow, poolEvidence: { revision, receipt } });
       }
     }
     if (byLevel.size > 0) routesByMember.set(provider.id + ":" + model.id, byLevel);
@@ -11993,6 +10901,7 @@ function buildAntigravityPoolRoutes(opts) {
       modelId: "free-pool-auto",
       displayName: "Relay Free Pool",
       apiKey: "",
+      refreshToken: void 0,
       reasoningEffort: void 0,
       reasoningMetadata: void 0,
       contextWindow: Math.min(...autoRoutes.map((member) => member.contextWindow).filter(
@@ -12019,6 +10928,7 @@ function buildAntigravityPoolRoutes(opts) {
       modelId: "free-pool-" + level,
       displayName: "Relay Free Pool " + effortLabel(level),
       apiKey: "",
+      refreshToken: void 0,
       reasoningEffort: level,
       contextWindow: Math.min(...members.map((member) => member.contextWindow).filter(
         (window) => Number.isSafeInteger(window) && window > 0
@@ -12115,26 +11025,26 @@ async function buildAntigravityLaunchPoolRows(allProviders, maxRows, effortMode,
 
 // src/antigravity/launch-cli.ts
 import { execFileSync, execSync as execSync4 } from "child_process";
-import spawn5 from "cross-spawn";
-import { existsSync as existsSync8 } from "fs";
-import { homedir as homedir9 } from "os";
-import { join as join12 } from "path";
-var isWindows5 = process.platform === "win32";
-var FALLBACK_PATHS2 = isWindows5 ? [
-  join12(process.env["APPDATA"] ?? homedir9(), "npm", "agy.cmd"),
-  join12(process.env["APPDATA"] ?? homedir9(), "npm", "agy"),
-  join12(homedir9(), "AppData", "Roaming", "npm", "agy.cmd")
+import spawn4 from "cross-spawn";
+import { existsSync as existsSync7 } from "fs";
+import { homedir as homedir8 } from "os";
+import { join as join11 } from "path";
+var isWindows4 = process.platform === "win32";
+var FALLBACK_PATHS2 = isWindows4 ? [
+  join11(process.env["APPDATA"] ?? homedir8(), "npm", "agy.cmd"),
+  join11(process.env["APPDATA"] ?? homedir8(), "npm", "agy"),
+  join11(homedir8(), "AppData", "Roaming", "npm", "agy.cmd")
 ] : [
-  join12(homedir9(), ".local", "bin", "agy"),
-  join12(homedir9(), ".npm", "bin", "agy"),
+  join11(homedir8(), ".local", "bin", "agy"),
+  join11(homedir8(), ".npm", "bin", "agy"),
   "/usr/local/bin/agy",
   "/opt/homebrew/bin/agy"
 ];
 function findAntigravityCliBinary() {
   const override = getAppPathOverride("agy");
-  if (override) return existsSync8(override) ? override : null;
+  if (override) return existsSync7(override) ? override : null;
   try {
-    const result = execSync4(isWindows5 ? "where.exe agy" : "which agy", {
+    const result = execSync4(isWindows4 ? "where.exe agy" : "which agy", {
       encoding: "utf8",
       stdio: ["pipe", "pipe", "pipe"]
     });
@@ -12143,7 +11053,7 @@ function findAntigravityCliBinary() {
   } catch {
   }
   for (const path3 of FALLBACK_PATHS2) {
-    if (existsSync8(path3)) return path3;
+    if (existsSync7(path3)) return path3;
   }
   return null;
 }
@@ -12174,7 +11084,7 @@ function launchAntigravityCli(env, extraArgs) {
       resolve2(127);
       return;
     }
-    const child = spawn5(binaryPath, extraArgs, {
+    const child = spawn4(binaryPath, extraArgs, {
       stdio: "inherit",
       env
     });
@@ -12367,36 +11277,36 @@ async function waitForExistingIdeShutdownWithConfirm(watcher, confirmClose) {
 import {
   closeSync as closeSync2,
   linkSync as linkSync2,
-  existsSync as existsSync9,
-  mkdirSync as mkdirSync5,
+  existsSync as existsSync8,
+  mkdirSync as mkdirSync4,
   openSync as openSync2,
   readFileSync as readFileSync6,
-  rmSync as rmSync4,
+  rmSync as rmSync3,
   unlinkSync as unlinkSync3,
-  writeFileSync as writeFileSync6
+  writeFileSync as writeFileSync5
 } from "fs";
 import { createRequire as createRequire2 } from "module";
-import { dirname as dirname3, join as join13 } from "path";
-import { createHash as createHash5, randomUUID as randomUUID5 } from "crypto";
+import { dirname as dirname3, join as join12 } from "path";
+import { createHash as createHash5, randomUUID as randomUUID4 } from "crypto";
 import { parse, modify, applyEdits } from "jsonc-parser";
 var require3 = createRequire2(import.meta.url);
 var MODEL_PREFERENCES_KEY2 = "antigravityUnifiedStateSync.modelPreferences";
 var JETSKI_CLOUD_CODE_URL_KEY = "jetski.cloudCodeUrl";
 function getAntigravityHome(env = process.env) {
-  return join13(getAppHome(env), "antigravity");
+  return join12(getAppHome(env), "antigravity");
 }
 function getExistingIdeLockPath(env = process.env) {
-  return join13(getAntigravityHome(env), "existing-ide-session.json");
+  return join12(getAntigravityHome(env), "existing-ide-session.json");
 }
 function getExistingIdeRecoveryRecordPath(env = process.env) {
-  return join13(getAntigravityHome(env), "existing-ide-recovery.json");
+  return join12(getAntigravityHome(env), "existing-ide-recovery.json");
 }
 function fileSha256(filePath) {
   return createHash5("sha256").update(readFileSync6(filePath)).digest("hex");
 }
 function readExistingIdeLock(env = process.env) {
   const lockPath = getExistingIdeLockPath(env);
-  if (!existsSync9(lockPath)) return null;
+  if (!existsSync8(lockPath)) return null;
   const rawText = readFileSync6(lockPath, "utf8");
   if (rawText.trim().length === 0) {
     throw new Error(`Lock file at ${lockPath} is currently empty or in the process of being created.`);
@@ -12414,12 +11324,12 @@ function readExistingIdeLock(env = process.env) {
   return lock;
 }
 function clearExistingIdeLock(env = process.env) {
-  const p17 = getExistingIdeLockPath(env);
-  if (existsSync9(p17)) rmSync4(p17, { force: true });
+  const p15 = getExistingIdeLockPath(env);
+  if (existsSync8(p15)) rmSync3(p15, { force: true });
 }
 function readExistingIdeRecoveryRecord(env = process.env) {
   const recordPath = getExistingIdeRecoveryRecordPath(env);
-  if (!existsSync9(recordPath)) return null;
+  if (!existsSync8(recordPath)) return null;
   const rawText = readFileSync6(recordPath, "utf8");
   let parsed;
   try {
@@ -12438,8 +11348,8 @@ function writeExistingIdeRecoveryRecord(record, env = process.env) {
 `);
 }
 function clearExistingIdeRecoveryRecord(env = process.env) {
-  const p17 = getExistingIdeRecoveryRecordPath(env);
-  if (existsSync9(p17)) rmSync4(p17, { force: true });
+  const p15 = getExistingIdeRecoveryRecordPath(env);
+  if (existsSync8(p15)) rmSync3(p15, { force: true });
 }
 function assertNoActiveExistingIdeSession(env = process.env) {
   const lock = readExistingIdeLock(env);
@@ -12449,10 +11359,10 @@ function assertNoActiveExistingIdeSession(env = process.env) {
 }
 function acquireExistingIdeSession(profileDir, env = process.env, options = {}) {
   const lockPath = getExistingIdeLockPath(env);
-  mkdirSync5(dirname3(lockPath), { recursive: true, mode: 448 });
+  mkdirSync4(dirname3(lockPath), { recursive: true, mode: 448 });
   const lock = { pid: process.pid, profileDir, startedAt: (/* @__PURE__ */ new Date()).toISOString() };
-  const tempPath = `${lockPath}.${process.pid}.${randomUUID5()}.tmp`;
-  writeFileSync6(tempPath, JSON.stringify(lock), { mode: 384, flag: "wx" });
+  const tempPath = `${lockPath}.${process.pid}.${randomUUID4()}.tmp`;
+  writeFileSync5(tempPath, JSON.stringify(lock), { mode: 384, flag: "wx" });
   const publish = () => linkSync2(tempPath, lockPath);
   try {
     try {
@@ -12478,16 +11388,16 @@ function acquireExistingIdeSession(profileDir, env = process.env, options = {}) 
         }
       } finally {
         closeSync2(guard);
-        rmSync4(guardPath, { force: true });
+        rmSync3(guardPath, { force: true });
       }
     }
   } finally {
-    rmSync4(tempPath, { force: true });
+    rmSync3(tempPath, { force: true });
   }
   return { lock, release: () => releaseEmptyExistingIdeSession(env) };
 }
 function releaseEmptyExistingIdeSession(env = process.env) {
-  if (existsSync9(getExistingIdeRecoveryRecordPath(env))) return;
+  if (existsSync8(getExistingIdeRecoveryRecordPath(env))) return;
   try {
     const lock = readExistingIdeLock(env);
     if (lock && lock.pid === process.pid) {
@@ -12515,7 +11425,7 @@ function checkNodeSqliteAvailable() {
   }
 }
 function readSqliteModelPreferences(dbPath) {
-  if (!existsSync9(dbPath)) return void 0;
+  if (!existsSync8(dbPath)) return void 0;
   const originalEmitWarning = process.emitWarning;
   try {
     process.emitWarning = ((warning, ...rest) => {
@@ -12552,7 +11462,7 @@ function readSqliteModelPreferences(dbPath) {
   }
 }
 function clearSqliteModelPreferencesRow(dbPath) {
-  if (!existsSync9(dbPath)) return;
+  if (!existsSync8(dbPath)) return;
   const originalEmitWarning = process.emitWarning;
   try {
     process.emitWarning = ((warning, ...rest) => {
@@ -12572,7 +11482,7 @@ function clearSqliteModelPreferencesRow(dbPath) {
   }
 }
 function restoreSqliteModelPreferences(dbPath, saved) {
-  if (!existsSync9(dbPath)) return;
+  if (!existsSync8(dbPath)) return;
   const originalEmitWarning = process.emitWarning;
   try {
     process.emitWarning = ((warning, ...rest) => {
@@ -12607,16 +11517,16 @@ function beginExistingIdeSession(profileDir, gatewayUrl, env = process.env) {
   if (readExistingIdeRecoveryRecord(env)) throw new Error("An IDE session needs restoration before another overlay can be applied.");
   checkNodeSqliteAvailable();
   acquireExistingIdeSession(profileDir, env);
-  const userDir = join13(profileDir, "User");
-  mkdirSync5(userDir, { recursive: true });
-  const settingsPath = join13(userDir, "settings.json");
+  const userDir = join12(profileDir, "User");
+  mkdirSync4(userDir, { recursive: true });
+  const settingsPath = join12(userDir, "settings.json");
   let originalSettingsSha256;
   let backupSettingsPath;
   let originalContent = "";
   let hadSettingsFile = false;
   let originalGatewayUrl = null;
   let hadGatewayUrl = false;
-  if (existsSync9(settingsPath)) {
+  if (existsSync8(settingsPath)) {
     hadSettingsFile = true;
     originalContent = readFileSync6(settingsPath, "utf8");
     const errors = [];
@@ -12629,14 +11539,14 @@ function beginExistingIdeSession(profileDir, gatewayUrl, env = process.env) {
       originalGatewayUrl = parsedObj[JETSKI_CLOUD_CODE_URL_KEY] ?? null;
     }
     originalSettingsSha256 = fileSha256(settingsPath);
-    const backupsDir = join13(getAntigravityHome(env), "backups");
-    mkdirSync5(backupsDir, { recursive: true });
-    backupSettingsPath = join13(backupsDir, `settings.${Date.now()}.bak`);
+    const backupsDir = join12(getAntigravityHome(env), "backups");
+    mkdirSync4(backupsDir, { recursive: true });
+    backupSettingsPath = join12(backupsDir, `settings.${Date.now()}.bak`);
     atomicWriteFile(backupSettingsPath, originalContent);
   }
-  const dbPath = join13(userDir, "globalStorage", "state.vscdb");
+  const dbPath = join12(userDir, "globalStorage", "state.vscdb");
   let savedModelPref;
-  if (existsSync9(dbPath)) {
+  if (existsSync8(dbPath)) {
     savedModelPref = readSqliteModelPreferences(dbPath);
   }
   const record = {
@@ -12650,10 +11560,10 @@ function beginExistingIdeSession(profileDir, gatewayUrl, env = process.env) {
     originalGatewayUrl,
     hadGatewayUrl,
     savedModelPreferencesRow: savedModelPref,
-    sqliteDbPath: existsSync9(dbPath) ? dbPath : void 0
+    sqliteDbPath: existsSync8(dbPath) ? dbPath : void 0
   };
   writeExistingIdeRecoveryRecord(record, env);
-  if (existsSync9(dbPath) && savedModelPref?.existed) {
+  if (existsSync8(dbPath) && savedModelPref?.existed) {
     clearSqliteModelPreferencesRow(dbPath);
   }
   let newContent = "";
@@ -12703,16 +11613,16 @@ function restoreExistingIdeSession(env = process.env, options = {}) {
   }
   if (record) {
     const { settingsPath, backupSettingsPath, originalSettingsSha256, patchedSettingsSha256, hadGatewayUrl, originalGatewayUrl, gatewayUrl } = record;
-    if (existsSync9(settingsPath)) {
+    if (existsSync8(settingsPath)) {
       const currentSha = fileSha256(settingsPath);
       const backupValid = Boolean(
-        backupSettingsPath && existsSync9(backupSettingsPath) && originalSettingsSha256 && fileSha256(backupSettingsPath) === originalSettingsSha256
+        backupSettingsPath && existsSync8(backupSettingsPath) && originalSettingsSha256 && fileSha256(backupSettingsPath) === originalSettingsSha256
       );
       if (patchedSettingsSha256 && currentSha === patchedSettingsSha256 && backupValid) {
         const backupContent = readFileSync6(backupSettingsPath, "utf8");
         atomicWriteFile(settingsPath, backupContent);
       } else if (!record.originalSettingsSha256 && currentSha === patchedSettingsSha256) {
-        rmSync4(settingsPath, { force: true });
+        rmSync3(settingsPath, { force: true });
       } else {
         try {
           const currentContent = readFileSync6(settingsPath, "utf8");
@@ -12727,7 +11637,7 @@ function restoreExistingIdeSession(env = process.env, options = {}) {
           if (parsed && typeof parsed === "object") {
             const currentGw = parsed[JETSKI_CLOUD_CODE_URL_KEY];
             if (!record.originalSettingsSha256 && Object.keys(parsed).length === 1 && currentGw === gatewayUrl) {
-              rmSync4(settingsPath, { force: true });
+              rmSync3(settingsPath, { force: true });
             } else if (currentGw !== void 0 && currentGw !== gatewayUrl) {
               warnings.push(`jetski.cloudCodeUrl was modified to "${currentGw}" during the session; preserved user change.`);
             } else if (currentGw !== void 0) {
@@ -12744,7 +11654,7 @@ function restoreExistingIdeSession(env = process.env, options = {}) {
         }
       }
     }
-    if (record.sqliteDbPath && record.savedModelPreferencesRow && existsSync9(record.sqliteDbPath)) {
+    if (record.sqliteDbPath && record.savedModelPreferencesRow && existsSync8(record.sqliteDbPath)) {
       try {
         restoreSqliteModelPreferences(record.sqliteDbPath, record.savedModelPreferencesRow);
       } catch (err) {
@@ -12765,12 +11675,12 @@ function restoreExistingIdeSession(env = process.env, options = {}) {
 }
 
 // src/antigravity/launch-ide.ts
-import { execFileSync as execFileSync2, execSync as execSync5, spawn as spawn6 } from "child_process";
-import { existsSync as existsSync10, readFileSync as readFileSync7 } from "fs";
-import { homedir as homedir10 } from "os";
-import { dirname as dirname4, join as join14, normalize } from "path";
-var LINUX_APP_PROFILE_DIR = join14(homedir10(), ".relay-ai", "antigravity", "app-profile");
-var LINUX_IDE_PROFILE_DIR = join14(homedir10(), ".relay-ai", "antigravity", "profile");
+import { execFileSync as execFileSync2, execSync as execSync5, spawn as spawn5 } from "child_process";
+import { existsSync as existsSync9, readFileSync as readFileSync7 } from "fs";
+import { homedir as homedir9 } from "os";
+import { dirname as dirname4, join as join13, normalize } from "path";
+var LINUX_APP_PROFILE_DIR = join13(homedir9(), ".relay-ai", "antigravity", "app-profile");
+var LINUX_IDE_PROFILE_DIR = join13(homedir9(), ".relay-ai", "antigravity", "profile");
 function sleep(ms) {
   return new Promise((resolve2) => setTimeout(resolve2, ms));
 }
@@ -12778,10 +11688,10 @@ function linuxAntigravityBinary() {
   const candidates = [
     "/usr/share/antigravity/antigravity",
     "/opt/antigravity/antigravity",
-    join14(homedir10(), ".local", "share", "antigravity", "antigravity")
+    join13(homedir9(), ".local", "share", "antigravity", "antigravity")
   ];
   for (const candidate of candidates) {
-    if (existsSync10(candidate)) return candidate;
+    if (existsSync9(candidate)) return candidate;
   }
   return null;
 }
@@ -12943,15 +11853,15 @@ function quitAntigravityAppGracefully() {
 function getDefaultAntigravityIdeProfileDir() {
   const binary = findAntigravityIdeBinary();
   if (!binary) throw new Error("Antigravity IDE not found.");
-  const appDir = process.platform === "darwin" ? join14(binary.slice(0, binary.indexOf(".app/") + 4), "Contents", "Resources", "app") : join14(dirname4(binary), "resources", "app");
-  const product = JSON.parse(readFileSync7(join14(appDir, "product.json"), "utf8"));
+  const appDir = process.platform === "darwin" ? join13(binary.slice(0, binary.indexOf(".app/") + 4), "Contents", "Resources", "app") : join13(dirname4(binary), "resources", "app");
+  const product = JSON.parse(readFileSync7(join13(appDir, "product.json"), "utf8"));
   const name = product.nameShort;
   if (!name || /[\\/]/.test(name) || name === "." || name === "..") {
     throw new Error("Cannot identify the installed Antigravity IDE profile.");
   }
-  const base = process.platform === "darwin" ? join14(homedir10(), "Library", "Application Support") : process.platform === "win32" ? process.env["APPDATA"] ?? join14(homedir10(), "AppData", "Roaming") : process.env["XDG_CONFIG_HOME"] ?? join14(homedir10(), ".config");
-  const profile = join14(base, name);
-  if (!existsSync10(join14(profile, "User"))) {
+  const base = process.platform === "darwin" ? join13(homedir9(), "Library", "Application Support") : process.platform === "win32" ? process.env["APPDATA"] ?? join13(homedir9(), "AppData", "Roaming") : process.env["XDG_CONFIG_HOME"] ?? join13(homedir9(), ".config");
+  const profile = join13(base, name);
+  if (!existsSync9(join13(profile, "User"))) {
     throw new Error("The normal Antigravity IDE profile was not found. Open the IDE normally first.");
   }
   return profile;
@@ -13057,34 +11967,34 @@ function forceQuitExistingAntigravityIde(profileDir) {
 }
 function findAntigravityAppBinary() {
   const override = getAppPathOverride("antigravity");
-  if (override) return existsSync10(override) ? override : null;
+  if (override) return existsSync9(override) ? override : null;
   if (process.platform === "win32") {
-    const localAppData = process.env["LOCALAPPDATA"] ?? join14(homedir10(), "AppData", "Local");
-    const winPath = join14(localAppData, "Programs", "Antigravity", "Antigravity.exe");
-    return existsSync10(winPath) ? winPath : null;
+    const localAppData = process.env["LOCALAPPDATA"] ?? join13(homedir9(), "AppData", "Local");
+    const winPath = join13(localAppData, "Programs", "Antigravity", "Antigravity.exe");
+    return existsSync9(winPath) ? winPath : null;
   }
   if (process.platform === "linux") return linuxAntigravityBinary();
   if (process.platform !== "darwin") return null;
   const defaultPath = "/Applications/Antigravity.app/Contents/MacOS/Antigravity";
-  if (existsSync10(defaultPath)) return defaultPath;
-  const homePath = join14(homedir10(), "Applications", "Antigravity.app", "Contents", "MacOS", "Antigravity");
-  if (existsSync10(homePath)) return homePath;
+  if (existsSync9(defaultPath)) return defaultPath;
+  const homePath = join13(homedir9(), "Applications", "Antigravity.app", "Contents", "MacOS", "Antigravity");
+  if (existsSync9(homePath)) return homePath;
   return null;
 }
 function findAntigravityIdeBinary() {
   const override = getAppPathOverride("antigravity-ide");
-  if (override) return existsSync10(override) ? override : null;
+  if (override) return existsSync9(override) ? override : null;
   if (process.platform === "win32") {
-    const localAppData = process.env["LOCALAPPDATA"] ?? join14(homedir10(), "AppData", "Local");
-    const winPath = join14(localAppData, "Programs", "Antigravity IDE", "Antigravity IDE.exe");
-    return existsSync10(winPath) ? winPath : null;
+    const localAppData = process.env["LOCALAPPDATA"] ?? join13(homedir9(), "AppData", "Local");
+    const winPath = join13(localAppData, "Programs", "Antigravity IDE", "Antigravity IDE.exe");
+    return existsSync9(winPath) ? winPath : null;
   }
   if (process.platform === "linux") return linuxAntigravityBinary();
   if (process.platform !== "darwin") return null;
   const defaultPath = "/Applications/Antigravity IDE.app/Contents/Resources/app/bin/antigravity-ide";
-  if (existsSync10(defaultPath)) return defaultPath;
-  const homePath = join14(homedir10(), "Applications", "Antigravity IDE.app", "Contents", "Resources", "app", "bin", "antigravity-ide");
-  if (existsSync10(homePath)) return homePath;
+  if (existsSync9(defaultPath)) return defaultPath;
+  const homePath = join13(homedir9(), "Applications", "Antigravity IDE.app", "Contents", "Resources", "app", "bin", "antigravity-ide");
+  if (existsSync9(homePath)) return homePath;
   return null;
 }
 function launchAntigravityApp(env, profileDir, gatewayUrl, extraArgs) {
@@ -13107,7 +12017,7 @@ function launchAntigravityApp(env, profileDir, gatewayUrl, extraArgs) {
       `--user-data-dir=${profileDir}`,
       ...extraArgs
     ];
-    const child = spawn6(binaryPath, args, {
+    const child = spawn5(binaryPath, args, {
       // GUI app: don't inherit the terminal's stdio (its Electron logs would
       // corrupt relay's interactive prompts) and detach into its own process
       // group so a Ctrl+C meant for the relay gateway doesn't also kill the app
@@ -13150,13 +12060,13 @@ function launchAntigravityIde(env, profileDir, gatewayUrl, extraArgs, options = 
     }
     const args = [];
     if (!options.existingProfile) {
-      const relayExtensionsDir = join14(homedir10(), ".relay-ai", "antigravity", "extensions");
+      const relayExtensionsDir = join13(homedir9(), ".relay-ai", "antigravity", "extensions");
       args.push(`--user-data-dir=${profileDir}`, `--extensions-dir=${relayExtensionsDir}`);
     } else {
       args.push(`--user-data-dir=${profileDir}`);
     }
     args.push(...extraArgs);
-    const child = spawn6(binaryPath, args, {
+    const child = spawn5(binaryPath, args, {
       // GUI app: don't inherit the terminal's stdio (its Electron logs would
       // corrupt relay's interactive prompts) and detach into its own process
       // group so a Ctrl+C meant for the relay gateway doesn't also kill the app
@@ -13197,8 +12107,8 @@ function launchAntigravityIde(env, profileDir, gatewayUrl, extraArgs, options = 
 }
 
 // src/antigravity.ts
-import { homedir as homedir11 } from "os";
-import { join as join15 } from "path";
+import { homedir as homedir10 } from "os";
+import { join as join14 } from "path";
 var SHUTDOWN_DRAIN_MS = 500;
 var AGY_FAVORITES_PROVIDER_ID = "__relay_agy_favorites__";
 var AGY_FAVORITES_PROVIDER_LABEL = "\u2B50 Favorites Catalog";
@@ -13253,34 +12163,34 @@ function resolveAntigravityBootModel(provider, modelSelector) {
 }
 async function resolveAntigravityLaunch(prefs, boot) {
   let catalog;
-  const catalogSpinner = p13.spinner();
+  const catalogSpinner = p11.spinner();
   catalogSpinner.start("Loading providers...");
   try {
     catalog = await fetchProviderCatalog({ agent: "antigravity" });
   } catch (err) {
     catalogSpinner.stop("");
-    p13.log.error(String(err instanceof Error ? err.message : err));
+    p11.log.error(String(err instanceof Error ? err.message : err));
     return null;
   }
   catalogSpinner.stop("");
   const allProviders = providersForTarget(providersForPicker(catalog), "antigravity");
   if (allProviders.length === 0) {
-    p13.log.warn("No providers available.");
-    p13.log.info(pc8.dim("Run relay-ai providers add or import to get started."));
+    p11.log.warn("No providers available.");
+    p11.log.info(pc7.dim("Run relay-ai providers add or import to get started."));
     return null;
   }
   if (boot?.pool === true || boot?.launchProvider === "relay-free-pool" && boot.launchModel === "relay-free-pool") {
     return { startOnPool: true, allProviders };
   }
   if (boot?.launchProvider && boot?.launchModel) {
-    const provider = allProviders.find((p17) => p17.id === boot.launchProvider);
+    const provider = allProviders.find((p15) => p15.id === boot.launchProvider);
     if (!provider) {
-      p13.log.error(`Provider not found: ${boot.launchProvider}`);
+      p11.log.error(`Provider not found: ${boot.launchProvider}`);
       return null;
     }
     const { model, error } = resolveAntigravityBootModel(provider, boot.launchModel);
     if (!model) {
-      p13.log.error(error ?? `Model not found: ${boot.launchModel} on provider ${provider.name}`);
+      p11.log.error(error ?? `Model not found: ${boot.launchModel} on provider ${provider.name}`);
       return null;
     }
     return { provider, model, allProviders };
@@ -13288,7 +12198,7 @@ async function resolveAntigravityLaunch(prefs, boot) {
   const providerOptions = [
     {
       value: AGY_FAVORITES_PROVIDER_ID,
-      label: pc8.cyan(AGY_FAVORITES_PROVIDER_LABEL),
+      label: pc7.cyan(AGY_FAVORITES_PROVIDER_LABEL),
       hint: `${prefs.favoriteModels?.length ?? 0}/${MAX_MODEL_CATALOG} saved \xB7 manage with relay-ai favorites`
     },
     ...allProviders.map((lp) => providerSelectOption(lp))
@@ -13296,7 +12206,7 @@ async function resolveAntigravityLaunch(prefs, boot) {
   if ((await buildAntigravityLaunchPoolRows(allProviders, 1, "rows")).length > 0) {
     providerOptions.splice(1, 0, {
       value: AGY_POOL_PROVIDER_ID,
-      label: pc8.cyan("\u{1F3CA} " + POOL_LAUNCH_LABEL),
+      label: pc7.cyan("\u{1F3CA} " + POOL_LAUNCH_LABEL),
       hint: "experimental \xB7 starts on the pool, falls back across your free models"
     });
   }
@@ -13304,13 +12214,13 @@ async function resolveAntigravityLaunch(prefs, boot) {
   const conflicts = detectConflicts();
   let currentInitialProvider = initialProvider;
   while (true) {
-    const chosen = await p13.select({
+    const chosen = await p11.select({
       message: "Which provider?",
       options: providerOptions,
       initialValue: currentInitialProvider
     });
-    if (p13.isCancel(chosen)) {
-      p13.cancel("Cancelled.");
+    if (p11.isCancel(chosen)) {
+      p11.cancel("Cancelled.");
       return null;
     }
     if (chosen === AGY_POOL_PROVIDER_ID) return { startOnPool: true, allProviders };
@@ -13333,8 +12243,8 @@ async function resolveAntigravityLaunch(prefs, boot) {
         continue;
       }
       if (!favoriteSelection) {
-        p13.log.warn("No favorites are available for Antigravity.");
-        p13.log.info(pc8.dim("Manage them with `relay-ai favorites`."));
+        p11.log.warn("No favorites are available for Antigravity.");
+        p11.log.info(pc7.dim("Manage them with `relay-ai favorites`."));
         currentInitialProvider = AGY_FAVORITES_PROVIDER_ID;
         continue;
       }
@@ -13361,39 +12271,39 @@ async function resolveAndBuildRoutes(provider, model, allProviders, prefs, opts)
     effortMode: opts.effortMode
   });
   if (!result) {
-    if (opts.startOnPool) p13.log.error("No servable Relay Free Pool member for Antigravity. Run: relay-ai pool verify");
-    else p13.log.error(`No credential for ${provider.name}. Run: relay-ai providers auth ${provider.id} or add an API key.`);
+    if (opts.startOnPool) p11.log.error("No servable Relay Free Pool member for Antigravity. Run: relay-ai pool verify");
+    else p11.log.error(`No credential for ${provider.name}. Run: relay-ai providers auth ${provider.id} or add an API key.`);
     return null;
   }
   if (result.routes.length > 1) {
     const effortNote = opts.effortMode === "slider" ? `each model's low/medium/high/max share one row with an effort slider.` : opts.effortMode === "submenu" ? `each model's low/medium/high share one row with an effort submenu.` : `effort levels are listed separately.`;
     if (provider?.launchAllModels) {
       const modelCount = new Set(result.routes.map((route) => `${route.providerId}:${route.modelId}`)).size;
-      p13.log.info(
+      p11.log.info(
         `All provider models mode active \u2014 ${modelCount} models, ${result.routes.length} entries; favorites will not be used. ${effortNote}`
       );
     } else {
-      p13.log.info(`Favorites mode active \u2014 ${result.routes.length} entries; ${effortNote}`);
-      p13.log.info("Edit with `relay-ai favorites`.");
+      p11.log.info(`Favorites mode active \u2014 ${result.routes.length} entries; ${effortNote}`);
+      p11.log.info("Edit with `relay-ai favorites`.");
     }
   }
   if (result.droppedFavorites.length > 0) {
-    p13.log.warn(
+    p11.log.warn(
       `Skipped ${result.droppedFavorites.length} stale/unauthorized favorite(s): ` + result.droppedFavorites.map((fav) => `${fav.providerId}:${fav.modelId}`).join(", ")
     );
   }
   if (result.capacitySkippedFavorites.length > 0) {
-    p13.log.warn(formatAgyCapacityWarning(opts.maxRoutes, result.capacitySkippedFavorites.length));
-    p13.log.warn(
+    p11.log.warn(formatAgyCapacityWarning(opts.maxRoutes, result.capacitySkippedFavorites.length));
+    p11.log.warn(
       "Not exposed: " + result.capacitySkippedFavorites.map((fav) => `${fav.providerId}:${fav.modelId}`).join(", ")
     );
     if (opts.pauseForCapacityWarning && isInteractiveTerminal() && !agyArgsAreNonInteractive(opts.childArgs)) {
-      const proceed = await p13.confirm({
+      const proceed = await p11.confirm({
         message: "Continue with the validated AGY switch catalog?",
         initialValue: true
       });
-      if (p13.isCancel(proceed) || !proceed) {
-        p13.cancel("Cancelled.");
+      if (p11.isCancel(proceed) || !proceed) {
+        p11.cancel("Cancelled.");
         return null;
       }
     }
@@ -13457,24 +12367,24 @@ function assessEnterpriseAccountRisk(tracePrefix, prefs) {
   return null;
 }
 async function confirmEnterpriseAccountUse(risk, providerName) {
-  p13.log.warn("Antigravity is signed in with a Gemini Enterprise (work) account.");
+  p11.log.warn("Antigravity is signed in with a Gemini Enterprise (work) account.");
   if (risk.source === "last-session") {
-    p13.log.warn(
-      `Last session used tier ${pc8.bold(risk.userTier ?? "unknown")}` + (risk.project ? ` on project ${pc8.bold(risk.project)}` : "") + "."
+    p11.log.warn(
+      `Last session used tier ${pc7.bold(risk.userTier ?? "unknown")}` + (risk.project ? ` on project ${pc7.bold(risk.project)}` : "") + "."
     );
   }
-  p13.log.warn(`Relay routes this session's model calls to ${pc8.bold(providerName)}; using a company account with relay may violate your organization's usage policy.`);
-  p13.log.warn("To avoid this, sign in with a personal account in the Antigravity client (or set AGY_ACCOUNT) and relaunch.");
+  p11.log.warn(`Relay routes this session's model calls to ${pc7.bold(providerName)}; using a company account with relay may violate your organization's usage policy.`);
+  p11.log.warn("To avoid this, sign in with a personal account in the Antigravity client (or set AGY_ACCOUNT) and relaunch.");
   if (!isInteractiveTerminal()) {
-    p13.log.warn("Continuing without confirmation (non-interactive session).");
+    p11.log.warn("Continuing without confirmation (non-interactive session).");
     return true;
   }
-  const proceed = await p13.confirm({
+  const proceed = await p11.confirm({
     message: "Proceed with the enterprise account?",
     initialValue: false
   });
-  if (p13.isCancel(proceed)) {
-    p13.cancel("Cancelled.");
+  if (p11.isCancel(proceed)) {
+    p11.cancel("Cancelled.");
     return false;
   }
   return Boolean(proceed);
@@ -13482,11 +12392,11 @@ async function confirmEnterpriseAccountUse(risk, providerName) {
 function reportDetectedAuthTier(info) {
   savePreferences({ antigravityAuthTier: info.userTier, antigravityAuthProject: info.project });
   if (!isEnterpriseAuthTier(info.userTier)) return;
-  p13.log.warn(
-    `Enterprise Gemini account detected in this session (${pc8.bold(info.userTier)}` + (info.project ? ` \xB7 project ${pc8.bold(info.project)}` : "") + ")."
+  p11.log.warn(
+    `Enterprise Gemini account detected in this session (${pc7.bold(info.userTier)}` + (info.project ? ` \xB7 project ${pc7.bold(info.project)}` : "") + ")."
   );
-  p13.log.warn("If this is your work account, using relay with it may violate your organization's usage policy.");
-  p13.log.warn("Sign in with a personal account (or set AGY_ACCOUNT) and relaunch to avoid this; the next launch will ask for confirmation.");
+  p11.log.warn("If this is your work account, using relay with it may violate your organization's usage policy.");
+  p11.log.warn("Sign in with a personal account (or set AGY_ACCOUNT) and relaunch to avoid this; the next launch will ask for confirmation.");
 }
 async function runAntigravityCommand(intro, tracePrefix, trace, boot, launch, opts = {}) {
   const prefs = loadPreferences();
@@ -13509,7 +12419,7 @@ async function runAntigravityCommand(intro, tracePrefix, trace, boot, launch, op
     fixture: fetchAvailableModels_default
   });
   for (const warning of compatibility.warnings) {
-    p13.log.warn(warning);
+    p11.log.warn(warning);
   }
   const routeLimit = compatibility.mode === "multi-model" ? MAX_MODEL_CATALOG : 1;
   const routeResult = await resolveAndBuildRoutes(provider, model, allProviders, prefs, {
@@ -13532,12 +12442,12 @@ async function runAntigravityCommand(intro, tracePrefix, trace, boot, launch, op
       onAuthTierDetected: reportDetectedAuthTier
     });
   } catch (err) {
-    p13.log.error(`Failed to start Cloud Code gateway: ${err}`);
+    p11.log.error(`Failed to start Cloud Code gateway: ${err}`);
     return 1;
   }
-  p13.log.info(`Cloud Code gateway on ${pc8.cyan(`127.0.0.1:${gatewayHandle.port}`)}`);
-  p13.log.success(`Active model: ${launchName} ${pc8.dim("via")} ${launchVia}`);
-  if (traceLogPath) p13.log.info(`Gateway trace \u2192 ${pc8.dim(traceLogPath)}`);
+  p11.log.info(`Cloud Code gateway on ${pc7.cyan(`127.0.0.1:${gatewayHandle.port}`)}`);
+  p11.log.success(`Active model: ${launchName} ${pc7.dim("via")} ${launchVia}`);
+  if (traceLogPath) p11.log.info(`Gateway trace \u2192 ${pc7.dim(traceLogPath)}`);
   relayOutro("Launching", `${launchName} (${launchVia})`);
   try {
     const cleanEnv = buildAntigravityChildEnv(gatewayHandle.url);
@@ -13563,14 +12473,14 @@ async function runAntigravityAppCommand(childArgs, trace = false, boot) {
     trace,
     boot,
     async (env, _routes, gatewayHandle) => {
-      const profileDir = join15(homedir11(), ".relay-ai", "antigravity", "app-profile");
+      const profileDir = join14(homedir10(), ".relay-ai", "antigravity", "app-profile");
       if (isAntigravityAppRunning(profileDir)) {
-        const restart = await p13.confirm({
+        const restart = await p11.confirm({
           message: "Restart Antigravity to apply this Relay gateway?",
           initialValue: true
         });
-        if (p13.isCancel(restart) || !restart) {
-          p13.log.info("Quit and reopen Antigravity when you are ready for the new gateway to take effect.");
+        if (p11.isCancel(restart) || !restart) {
+          p11.log.info("Quit and reopen Antigravity when you are ready for the new gateway to take effect.");
           return 0;
         }
         quitAntigravityAppGracefully();
@@ -13579,22 +12489,22 @@ async function runAntigravityAppCommand(childArgs, trace = false, boot) {
           await waitForAntigravityAppQuit(profileDir);
         }
       }
-      clearAppLastSelectedModel(join15(homedir11(), ".gemini", "antigravity", "antigravity_state.pbtxt"));
+      clearAppLastSelectedModel(join14(homedir10(), ".gemini", "antigravity", "antigravity_state.pbtxt"));
       const launchCode = await launchAntigravityApp(env, profileDir, gatewayHandle.url, childArgs);
       if (launchCode !== 0) return launchCode;
-      p13.log.info("Antigravity is using the Relay Cloud Code gateway.");
-      p13.log.info(pc8.cyan("Press Ctrl+C to stop the gateway."));
+      p11.log.info("Antigravity is using the Relay Cloud Code gateway.");
+      p11.log.info(pc7.cyan("Press Ctrl+C to stop the gateway."));
       printUiUrlLast();
       await waitForShutdown();
       await new Promise((r) => setTimeout(r, SHUTDOWN_DRAIN_MS));
       console.log("");
-      p13.log.step("Gateway stopped.");
-      const shouldClose = await p13.confirm({
+      p11.log.step("Gateway stopped.");
+      const shouldClose = await p11.confirm({
         message: "Close Antigravity?",
         initialValue: true
       });
-      if (!p13.isCancel(shouldClose) && shouldClose) {
-        p13.log.step("Stopping Antigravity...");
+      if (!p11.isCancel(shouldClose) && shouldClose) {
+        p11.log.step("Stopping Antigravity...");
         quitAntigravityAppGracefully();
         if (!await waitForAntigravityAppQuit(profileDir)) {
           forceQuitAntigravityApp(profileDir);
@@ -13617,8 +12527,8 @@ function existingIdeControl(profileDir) {
 function restoreExistingProfile() {
   const result = restoreExistingIdeSession(process.env, { allowOwnPid: true });
   if (!result.restored) throw new Error(result.message ?? "Could not restore the Antigravity IDE profile. Run relay-ai antigravity-ide --restore.");
-  for (const warning of result.warnings ?? []) p13.log.warn(warning);
-  p13.log.success("Restored your Antigravity IDE configuration. The IDE is closed.");
+  for (const warning of result.warnings ?? []) p11.log.warn(warning);
+  p11.log.success("Restored your Antigravity IDE configuration. The IDE is closed.");
 }
 async function runAntigravityIdeCommand(childArgs, trace = false, boot) {
   let existingProfileDir;
@@ -13631,7 +12541,7 @@ async function runAntigravityIdeCommand(childArgs, trace = false, boot) {
       acquireExistingIdeSession(pending.profileDir, process.env, { recovery: true });
       const latest = readExistingIdeRecoveryRecord();
       if (latest) {
-        p13.log.step("Recovering the previous Antigravity IDE profile...");
+        p11.log.step("Recovering the previous Antigravity IDE profile...");
         await stopExistingIde(existingIdeControl(latest.profileDir));
         restoreExistingProfile();
       } else {
@@ -13640,7 +12550,7 @@ async function runAntigravityIdeCommand(childArgs, trace = false, boot) {
     } else if (boot?.restore) {
       if (lock) acquireExistingIdeSession(lock.profileDir);
       releaseEmptyExistingIdeSession();
-      p13.log.info("Nothing to restore.");
+      p11.log.info("Nothing to restore.");
     }
     if (boot?.restore) return 0;
     if (boot?.useExistingProfile) {
@@ -13648,7 +12558,7 @@ async function runAntigravityIdeCommand(childArgs, trace = false, boot) {
       acquireExistingIdeSession(existingProfileDir);
     }
   } catch (error) {
-    p13.log.error(String(error));
+    p11.log.error(String(error));
     return 1;
   }
   try {
@@ -13665,8 +12575,8 @@ async function runAntigravityIdeCommand(childArgs, trace = false, boot) {
           const shutdown = watchExistingIdeShutdown(control.isRunning);
           let started = false;
           try {
-            p13.log.warn("Using your existing Antigravity IDE profile and its signed-in Google account.");
-            p13.log.info("Relay will close the IDE, temporarily apply its model catalog, and restore the profile on exit.");
+            p11.log.warn("Using your existing Antigravity IDE profile and its signed-in Google account.");
+            p11.log.info("Relay will close the IDE, temporarily apply its model catalog, and restore the profile on exit.");
             await stopExistingIde(control);
             if (shutdown.interrupted) return 0;
             beginExistingIdeSession(profileDir2, gatewayHandle.url);
@@ -13675,17 +12585,17 @@ async function runAntigravityIdeCommand(childArgs, trace = false, boot) {
             const launchCode2 = await launchAntigravityIde(env, profileDir2, gatewayHandle.url, childArgs, { existingProfile: true });
             if (launchCode2 !== 0) return launchCode2;
             shutdown.launched();
-            p13.log.info("Antigravity IDE is using Relay models. Close the IDE when you are done, or press Ctrl+C to restore your normal configuration.");
+            p11.log.info("Antigravity IDE is using Relay models. Close the IDE when you are done, or press Ctrl+C to restore your normal configuration.");
             printUiUrlLast();
             await waitForExistingIdeShutdownWithConfirm(shutdown, async () => {
-              const choice = await p13.select({
+              const choice = await p11.select({
                 message: "Close Antigravity IDE and restore your normal configuration?",
                 options: [
                   { value: "yes", label: "Yes, close Antigravity IDE and restore config" },
                   { value: "no", label: "No, keep session running" }
                 ]
               });
-              return p13.isCancel(choice) || choice === "yes";
+              return p11.isCancel(choice) || choice === "yes";
             });
             return 0;
           } finally {
@@ -13701,14 +12611,14 @@ async function runAntigravityIdeCommand(childArgs, trace = false, boot) {
             }
           }
         }
-        const profileDir = join15(homedir11(), ".relay-ai", "antigravity", "profile");
+        const profileDir = join14(homedir10(), ".relay-ai", "antigravity", "profile");
         if (isAntigravityIdeRunning(profileDir)) {
-          const restart = await p13.confirm({
+          const restart = await p11.confirm({
             message: "Restart Antigravity IDE to apply this Relay gateway?",
             initialValue: true
           });
-          if (p13.isCancel(restart) || !restart) {
-            p13.log.info("Quit and reopen Antigravity IDE when you are ready for the new gateway to take effect.");
+          if (p11.isCancel(restart) || !restart) {
+            p11.log.info("Quit and reopen Antigravity IDE when you are ready for the new gateway to take effect.");
             return 0;
           }
           quitAntigravityIdeGracefully();
@@ -13719,19 +12629,19 @@ async function runAntigravityIdeCommand(childArgs, trace = false, boot) {
         }
         const launchCode = await launchAntigravityIde(env, profileDir, gatewayHandle.url, childArgs);
         if (launchCode !== 0) return launchCode;
-        p13.log.info("Antigravity IDE is using the Relay Cloud Code gateway.");
-        p13.log.info(pc8.cyan("Press Ctrl+C to stop the gateway."));
+        p11.log.info("Antigravity IDE is using the Relay Cloud Code gateway.");
+        p11.log.info(pc7.cyan("Press Ctrl+C to stop the gateway."));
         printUiUrlLast();
         await waitForShutdown();
         await new Promise((r) => setTimeout(r, SHUTDOWN_DRAIN_MS));
         console.log("");
-        p13.log.step("Gateway stopped.");
-        const shouldClose = await p13.confirm({
+        p11.log.step("Gateway stopped.");
+        const shouldClose = await p11.confirm({
           message: "Close Antigravity IDE?",
           initialValue: true
         });
-        if (!p13.isCancel(shouldClose) && shouldClose) {
-          p13.log.step("Stopping Antigravity IDE...");
+        if (!p11.isCancel(shouldClose) && shouldClose) {
+          p11.log.step("Stopping Antigravity IDE...");
           quitAntigravityIdeGracefully();
           if (!await waitForAntigravityIdeQuit(profileDir)) {
             forceQuitAntigravityIde(profileDir);
@@ -13748,34 +12658,12 @@ async function runAntigravityIdeCommand(childArgs, trace = false, boot) {
 }
 
 // src/codex-app.ts
-import pc9 from "picocolors";
-import * as p14 from "@clack/prompts";
+import pc8 from "picocolors";
+import * as p12 from "@clack/prompts";
 import { readFileSync as readFileSync11 } from "fs";
-import { dirname as dirname6, join as join18 } from "path";
+import { dirname as dirname6, join as join17 } from "path";
 
 // src/codex/app-provider-routes.ts
-function codexRouteToProxyRoute(provider, model, apiKey) {
-  const route = resolveCodexRoute(provider, model, apiKey);
-  return {
-    modelId: route.modelId,
-    npm: route.npm,
-    apiKey: route.apiKey,
-    baseURL: route.baseURL,
-    upstreamModelId: route.upstreamModelId,
-    providerId: route.providerId,
-    authType: route.authType,
-    oauthAccountId: route.oauthAccountId,
-    providerData: route.providerData,
-    contextWindow: route.contextWindow,
-    supportedParameters: route.supportedParameters,
-    reasoning: route.reasoning,
-    interleavedReasoningField: route.interleavedReasoningField,
-    reasoningEffortLevels: route.reasoningEffortLevels,
-    reasoningEffortConflict: route.reasoningEffortConflict,
-    headers: route.headers,
-    refreshToken: route.refreshToken
-  };
-}
 async function buildCodexAppProviderCatalogRoutes(provider, apiKey, selectedModelId, trace) {
   const routable = routableModelsForProvider(provider, "codex-app");
   const ordered = [
@@ -13787,7 +12675,7 @@ async function buildCodexAppProviderCatalogRoutes(provider, apiKey, selectedMode
   const backendModels = ordered.filter((model) => needsCloudCodeBackend(model, provider.authType));
   const regularModels = ordered.filter((model) => !needsCloudCodeBackend(model, provider.authType));
   for (const model of regularModels) {
-    routeByModelId.set(model.id, codexRouteToProxyRoute(provider, model, apiKey));
+    routeByModelId.set(model.id, toCodexProxyRoute(resolveCodexRoute(provider, model, apiKey)));
     catalogModelByModelId.set(model.id, model);
   }
   const partitioned = await partitionAndStartCloudCodeBackend(
@@ -13844,14 +12732,14 @@ async function buildCodexAppProviderCatalogRoutes(provider, apiKey, selectedMode
 }
 
 // src/codex/app-config.ts
-import { existsSync as existsSync11, readFileSync as readFileSync8, rmSync as rmSync5, writeFileSync as writeFileSync7, mkdirSync as mkdirSync6 } from "fs";
-import { dirname as dirname5, join as join16 } from "path";
+import { existsSync as existsSync10, readFileSync as readFileSync8, rmSync as rmSync4, writeFileSync as writeFileSync6, mkdirSync as mkdirSync5 } from "fs";
+import { dirname as dirname5, join as join15 } from "path";
 import { parse as parse2, stringify } from "smol-toml";
 function getCodexConfigPath() {
-  return join16(getCodexHome(), "config.toml");
+  return join15(getCodexHome(), "config.toml");
 }
 function getCodexAppSidecarProfilePath() {
-  return join16(getCodexHome(), `${CODEX_APP_PROVIDER_ID}.config.toml`);
+  return join15(getCodexHome(), `${CODEX_APP_PROVIDER_ID}.config.toml`);
 }
 function asRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -13878,7 +12766,7 @@ function isMultiAgentV2Enabled(value) {
   return asRecord(value).enabled === true;
 }
 function readCodexConfigText(path3 = getCodexConfigPath()) {
-  if (!existsSync11(path3)) return "";
+  if (!existsSync10(path3)) return "";
   return readFileSync8(path3, "utf8");
 }
 function parseCodexConfig(text7) {
@@ -13895,7 +12783,6 @@ function captureRestoreState(text7) {
   const reasoning = rootString(config, "model_reasoning_effort");
   const contextWindow = rootNumber(config, "model_context_window");
   const autoCompact = rootNumber(config, "model_auto_compact_token_limit");
-  const unloadDelay = rootNumber(config, "thread_unload_delay_secs");
   const features = asRecord(config.features);
   const multiAgentV2 = "multi_agent_v2" in features;
   return {
@@ -13916,8 +12803,6 @@ function captureRestoreState(text7) {
     hadModelAutoCompactTokenLimit: autoCompact.had,
     modelAutoCompactTokenLimit: autoCompact.value,
     managedModelContext: false,
-    hadThreadUnloadDelaySecs: unloadDelay.had,
-    threadUnloadDelaySecs: unloadDelay.value,
     hadMultiAgentV2: multiAgentV2,
     multiAgentV2: features.multi_agent_v2
   };
@@ -13938,10 +12823,6 @@ function mergeAppConfig(existing, spec) {
   out.model_provider = patch.model_provider;
   out.openai_base_url = patch.openai_base_url;
   out.model_catalog_json = patch.model_catalog_json;
-  const existingDelay = out.thread_unload_delay_secs;
-  if (typeof existingDelay !== "number" || existingDelay < patch.thread_unload_delay_secs) {
-    out.thread_unload_delay_secs = patch.thread_unload_delay_secs;
-  }
   const features = asRecord(out.features);
   if (spec.multiAgentV2Enabled) {
     const existingV2 = features.multi_agent_v2;
@@ -14026,7 +12907,7 @@ function applyAppConfigPatch(spec, configPath = getCodexConfigPath()) {
   const text7 = `${stringify(merged)}
 `;
   validateAppConfigText(text7, spec);
-  mkdirSync6(dirname5(configPath), { recursive: true });
+  mkdirSync5(dirname5(configPath), { recursive: true });
   atomicWriteFile(configPath, text7);
   const written = readCodexConfigText(configPath);
   if (written !== text7) {
@@ -14076,22 +12957,24 @@ function restoreConfigFromState(state, configPath = getCodexConfigPath()) {
     applyRestoreNumber(config, "model_context_window", state.hadModelContextWindow ?? false, state.modelContextWindow);
     applyRestoreNumber(config, "model_auto_compact_token_limit", state.hadModelAutoCompactTokenLimit ?? false, state.modelAutoCompactTokenLimit);
   }
-  applyRestoreNumber(config, "thread_unload_delay_secs", state.hadThreadUnloadDelaySecs ?? false, state.threadUnloadDelaySecs);
+  if (state.hadThreadUnloadDelaySecs !== void 0) {
+    applyRestoreNumber(config, "thread_unload_delay_secs", state.hadThreadUnloadDelaySecs, state.threadUnloadDelaySecs);
+  }
   const sidecar = getCodexAppSidecarProfilePath();
-  if (existsSync11(sidecar)) {
+  if (existsSync10(sidecar)) {
     try {
-      rmSync5(sidecar, { force: true });
+      rmSync4(sidecar, { force: true });
     } catch {
     }
   }
-  const hadFile = existsSync11(configPath);
+  const hadFile = existsSync10(configPath);
   const empty = Object.keys(config).length === 0 || Object.keys(config).length === 1 && "model_providers" in config && Object.keys(asRecord(config.model_providers)).length === 0;
   if (!hadFile && empty) return false;
   if (empty) {
-    rmSync5(configPath, { force: true });
+    rmSync4(configPath, { force: true });
     return true;
   }
-  writeFileSync7(configPath, `${stringify(config)}
+  writeFileSync6(configPath, `${stringify(config)}
 `, "utf8");
   return true;
 }
@@ -14139,30 +13022,30 @@ async function verifyCodexAppReadiness(spec, options = {}) {
 // src/codex/app-session.ts
 import {
   copyFileSync as copyFileSync3,
-  existsSync as existsSync12,
-  mkdirSync as mkdirSync7,
+  existsSync as existsSync11,
+  mkdirSync as mkdirSync6,
   readdirSync as readdirSync2,
   readFileSync as readFileSync10,
-  rmSync as rmSync6,
+  rmSync as rmSync5,
   statSync as statSync2
 } from "fs";
-import { basename as basename2, join as join17 } from "path";
+import { basename as basename2, join as join16 } from "path";
 import { createHash as createHash6 } from "crypto";
 function getAppSessionLockPath(env = process.env) {
-  return join17(getRelayAiCodexDir(env), "session-app.json");
+  return join16(getRelayAiCodexDir(env), "session-app.json");
 }
 function getAppRestoreStatePath(env = process.env) {
-  return join17(getRelayAiCodexDir(env), "app-restore-state.json");
+  return join16(getRelayAiCodexDir(env), "app-restore-state.json");
 }
 function getAppCatalogPath(providerId, env = process.env) {
-  return join17(getRelayAiCodexDir(env), `app-models-${providerId}.json`);
+  return join16(getRelayAiCodexDir(env), `app-models-${providerId}.json`);
 }
 function fileSha2562(path3) {
   return createHash6("sha256").update(readFileSync10(path3)).digest("hex");
 }
 function readAppSessionLock(env = process.env) {
   const path3 = getAppSessionLockPath(env);
-  if (!existsSync12(path3)) return null;
+  if (!existsSync11(path3)) return null;
   try {
     const parsed = JSON.parse(readFileSync10(path3, "utf8"));
     if (typeof parsed.pid === "number" && typeof parsed.startedAt === "string") return parsed;
@@ -14176,11 +13059,11 @@ function writeAppSessionLock(lock, env = process.env) {
 }
 function clearAppSessionLock(env = process.env) {
   const path3 = getAppSessionLockPath(env);
-  if (existsSync12(path3)) rmSync6(path3, { force: true });
+  if (existsSync11(path3)) rmSync5(path3, { force: true });
 }
 function readAppRestoreState(env = process.env) {
   const path3 = getAppRestoreStatePath(env);
-  if (!existsSync12(path3)) return null;
+  if (!existsSync11(path3)) return null;
   try {
     return JSON.parse(readFileSync10(path3, "utf8"));
   } catch {
@@ -14194,16 +13077,16 @@ function writeAppRestoreState(state, env = process.env) {
 }
 function clearAppRestoreState(env = process.env) {
   const path3 = getAppRestoreStatePath(env);
-  if (existsSync12(path3)) rmSync6(path3, { force: true });
+  if (existsSync11(path3)) rmSync5(path3, { force: true });
 }
 function backupConfigToml(env = process.env) {
   const configPath = getCodexConfigPath();
-  if (!existsSync12(configPath)) return void 0;
+  if (!existsSync11(configPath)) return void 0;
   rotateBackups(configPath, env);
   const backupsDir = getBackupsDir(env);
-  mkdirSync7(backupsDir, { recursive: true });
+  mkdirSync6(backupsDir, { recursive: true });
   const base = basename2(configPath);
-  const backupPath = join17(backupsDir, `${base}.${Date.now()}.bak`);
+  const backupPath = join16(backupsDir, `${base}.${Date.now()}.bak`);
   copyFileSync3(configPath, backupPath);
   return backupPath;
 }
@@ -14219,14 +13102,14 @@ function saveAppRestoreStateBeforePatch(env = process.env) {
 }
 function ownedAppCatalogPaths(env = process.env) {
   const codexDir = getRelayAiCodexDir(env);
-  if (!existsSync12(codexDir)) return [];
-  return readdirSync2(codexDir).filter((n) => n.startsWith("app-models-") && n.endsWith(".json")).map((n) => join17(codexDir, n));
+  if (!existsSync11(codexDir)) return [];
+  return readdirSync2(codexDir).filter((n) => n.startsWith("app-models-") && n.endsWith(".json")).map((n) => join16(codexDir, n));
 }
 function removeAppCatalogs(env = process.env) {
   const removed = [];
   for (const path3 of ownedAppCatalogPaths(env)) {
     try {
-      rmSync6(path3, { force: true });
+      rmSync5(path3, { force: true });
       removed.push(path3);
     } catch {
     }
@@ -14235,10 +13118,10 @@ function removeAppCatalogs(env = process.env) {
 }
 function newestConfigBackup(env = process.env) {
   const backupDir = getBackupsDir(env);
-  if (!existsSync12(backupDir)) return null;
+  if (!existsSync11(backupDir)) return null;
   const configBase = basename2(getCodexConfigPath());
   const candidates = readdirSync2(backupDir).filter((name) => name.startsWith(`${configBase}.`) && name.endsWith(".bak")).map((name) => {
-    const path3 = join17(backupDir, name);
+    const path3 = join16(backupDir, name);
     try {
       return { path: path3, mtimeMs: statSync2(path3).mtimeMs };
     } catch {
@@ -14265,13 +13148,13 @@ function restoreCodexAppOverlay(env = process.env) {
     return { restored: false, message: "Nothing to restore." };
   }
   const exactBackupIsSafe = Boolean(
-    managed && lock?.backupPath && existsSync12(lock.backupPath) && lock.patchedConfigSha256 && lock.originalConfigSha256 && fileSha2562(getCodexConfigPath()) === lock.patchedConfigSha256 && fileSha2562(lock.backupPath) === lock.originalConfigSha256
+    managed && lock?.backupPath && existsSync11(lock.backupPath) && lock.patchedConfigSha256 && lock.originalConfigSha256 && fileSha2562(getCodexConfigPath()) === lock.patchedConfigSha256 && fileSha2562(lock.backupPath) === lock.originalConfigSha256
   );
   if (exactBackupIsSafe) {
     copyFileSync3(lock.backupPath, getCodexConfigPath());
   } else if (restoreState) {
     restoreConfigFromState(restoreState);
-  } else if (lock?.backupPath && existsSync12(lock.backupPath)) {
+  } else if (lock?.backupPath && existsSync11(lock.backupPath)) {
     copyFileSync3(lock.backupPath, getCodexConfigPath());
   } else if (managed) {
     const backupPath = newestConfigBackup(env);
@@ -14326,13 +13209,13 @@ function waitForShutdown2() {
 }
 
 // src/codex/usage-unlock.ts
-import { spawn as spawn7 } from "child_process";
-import { existsSync as existsSync13 } from "fs";
+import { spawn as spawn6 } from "child_process";
+import { existsSync as existsSync12 } from "fs";
 var BINDING = "__relayUsageNote";
 var RESET_TICK_MS = 5e3;
 var READY_TIMEOUT_MS = 1e4;
 function usageUnlockSupported(platform = process.platform) {
-  return platform === "darwin";
+  return platform === "darwin" || platform === "win32" || platform === "linux";
 }
 function installUsageHook(binding, tickMs) {
   const scope = globalThis;
@@ -14402,10 +13285,13 @@ function installUsageHook(binding, tickMs) {
   };
 }
 function openCodexAppWithUsageUnlock(appPath, options = {}) {
-  const executable = darwinMainExecutableCandidates(appPath).find((candidate) => existsSync13(candidate));
+  let candidates = [appPath];
+  if (process.platform === "win32") candidates = windowsMainExecutableCandidates(appPath);
+  if (process.platform === "darwin") candidates = darwinMainExecutableCandidates(appPath);
+  const executable = candidates.find((candidate) => existsSync12(candidate));
   if (!executable) throw new Error(`Could not find the ChatGPT program inside ${appPath}.`);
-  const app = spawn7(executable, ["--remote-debugging-pipe", ...options.args ?? []], {
-    env: options.env ?? process.env,
+  const app = spawn6(executable, ["--remote-debugging-pipe", ...options.args ?? []], {
+    env: process.platform === "linux" ? linuxLaunchEnv(options.env) : options.env ?? process.env,
     detached: true,
     stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"]
   });
@@ -14520,6 +13406,8 @@ function codexProxyRouteToCodexRoute(route, fallbackProviderId) {
     upstreamModelId: route.upstreamModelId,
     authType: route.authType,
     oauthAccountId: route.oauthAccountId,
+    useResponsesLite: route.useResponsesLite,
+    preferWebSockets: route.preferWebSockets,
     contextWindow: route.contextWindow,
     supportedParameters: route.supportedParameters,
     reasoning: route.reasoning,
@@ -14540,20 +13428,20 @@ async function waitForShutdownWithConfirm(assumeYes = false) {
     if (signal !== "sigint") return signal;
     if (assumeYes) return signal;
     console.log("");
-    const choice = await p14.select({
+    const choice = await p12.select({
       message: "Close ChatGPT Desktop and restore your Codex config?",
       options: [
         { value: "yes", label: "Yes, close ChatGPT Desktop and restore config" },
         { value: "no", label: "No, keep session running" }
       ]
     });
-    if (p14.isCancel(choice) || choice === "yes") return signal;
+    if (p12.isCancel(choice) || choice === "yes") return signal;
   }
 }
 var USAGE_CHECK_DELAY_MS = 12e4;
 function signedInWithChatGpt() {
   try {
-    return JSON.parse(readFileSync11(join18(dirname6(getCodexConfigPath()), "auth.json"), "utf8")).auth_mode === "chatgpt";
+    return JSON.parse(readFileSync11(join17(dirname6(getCodexConfigPath()), "auth.json"), "utf8")).auth_mode === "chatgpt";
   } catch {
     return false;
   }
@@ -14567,14 +13455,14 @@ async function launchCodexAppKeepingSend(assumeYes = false) {
     const before = shown;
     shown = state;
     if (state === before) return;
-    if (state === "exhausted") console.log(pc9.yellow("\nChatGPT plan is out of usage: keeping Send available for Relay models. ChatGPT's own models stop until it resets."));
-    else if (before === "exhausted") console.log(pc9.green("\nChatGPT plan has usage available again."));
+    if (state === "exhausted") console.log(pc8.yellow("\nChatGPT plan is out of usage: keeping Send available for Relay models. ChatGPT's own models stop until it resets."));
+    else if (before === "exhausted") console.log(pc8.green("\nChatGPT plan has usage available again."));
   };
   await launchOrRestartCodexApp(void 0, assumeYes, (appPath) => {
     try {
       session = openCodexAppWithUsageUnlock(appPath, {
         onState,
-        onProblem: (message) => console.log(pc9.yellow(`
+        onProblem: (message) => console.log(pc8.yellow(`
 Relay may not be able to keep Send available: ${message}`))
       });
     } catch {
@@ -14587,22 +13475,22 @@ Relay may not be able to keep Send available: ${message}`))
     if (!isCodexAppRunning()) openCodexApp();
   }
   if (!session || openedNormally) {
-    p14.log.warn(openedNormally ? `Opened ChatGPT normally. ${unavailable}` : `Relay did not start this ChatGPT window. ${unavailable}`);
+    p12.log.warn(openedNormally ? `Opened ChatGPT normally. ${unavailable}` : `Relay did not start this ChatGPT window. ${unavailable}`);
     return;
   }
-  p14.log.info("Relay models stay usable if your ChatGPT plan runs out of usage. Keep this terminal open: closing it closes ChatGPT.");
+  p12.log.info("Relay models stay usable if your ChatGPT plan runs out of usage. Keep this terminal open: closing it closes ChatGPT.");
   const { app } = session;
   setTimeout(() => {
     if (shown || app.exitCode !== null || app.signalCode !== null || !signedInWithChatGpt()) return;
-    console.log(pc9.yellow(`
+    console.log(pc8.yellow(`
 Relay hasn't been able to read ChatGPT's usage; a ChatGPT update may have changed it. ${unavailable}`));
   }, USAGE_CHECK_DELAY_MS).unref();
 }
 function codexAppHelpText() {
-  return `${pc9.bold("relay-ai codex-app")} \u2014 launch the ChatGPT desktop app (Codex mode) with your registry providers
-${pc9.dim('(OpenAI merged the Codex app into ChatGPT desktop on 2026-07-09; "chatgpt" is an alias for this command)')}
+  return `${pc8.bold("relay-ai codex-app")} \u2014 launch the ChatGPT desktop app (Codex mode) with your registry providers
+${pc8.dim('(OpenAI merged the Codex app into ChatGPT desktop on 2026-07-09; "chatgpt" is an alias for this command)')}
 
-${pc9.bold("Usage:")}
+${pc8.bold("Usage:")}
   relay-ai codex-app [options]
   relay-ai chatgpt [options]
   relay-ai codex-app --vertex
@@ -14611,11 +13499,11 @@ ${pc9.bold("Usage:")}
   relay-ai codex-app --help
   relay-ai codex-app --version
 
-${pc9.bold("Options:")}
+${pc8.bold("Options:")}
   --vertex     Use Claude on Google Vertex AI (with the Vertex provider added, works with
                --with-native, favorites and --yes: relay-ai providers add vertex-anthropic)
-  --with-native Load native Codex models beside Relay models for this launch. On macOS, Relay
-               models stay usable when your ChatGPT plan runs out (see docs/CODEX.md)
+  --with-native Load native Codex models beside Relay models for this launch. On macOS, Windows
+               and Linux, keep Send available for Relay models if your ChatGPT plan runs out (see docs/CODEX.md)
   --relay-only Keep the current Relay-only launch behavior
   --pool       Launch the shared free-model pool (requires relay-ai pool verify)
   --yes, -y     Approve a fully specified launch and skip restart prompts
@@ -14625,32 +13513,33 @@ ${pc9.bold("Options:")}
   --help       Show this command help
   --version    Show version
 
-${pc9.bold("Description:")}
+${pc8.bold("Description:")}
   Picks a provider and model from ~/.relay-ai/providers.json, patches ~/.codex/config.toml
   (with backup + restore on Ctrl+C), starts a local Responses proxy, and opens the
   ChatGPT desktop app in Codex mode. Keep this terminal open while using Codex.
+  Codex controls when idle threads unload. Relay leaves your delay setting alone.
 
-${pc9.bold("Platforms:")}
+${pc8.bold("Platforms:")}
   macOS, Windows, and Linux (ChatGPT desktop app preview).
 
-${pc9.bold("Cleanup:")}
+${pc8.bold("Cleanup:")}
   Ctrl+C closes ChatGPT Desktop, restores your previous Codex config, and stops the proxy.
   After crash: relay-ai codex-app --restore
 
-${pc9.bold("Preview (no writes):")}
+${pc8.bold("Preview (no writes):")}
   relay-ai codex-app --config
 
   See docs/CODEX.md for CLI vs app, files touched, and restore.
 
-${pc9.bold("Examples:")}
+${pc8.bold("Examples:")}
   relay-ai codex-app
   relay-ai codex-app --vertex
   relay-ai codex-app --provider antigravity --model gemini-3.1-pro-high --with-native --yes
   relay-ai codex-app --config
   relay-ai codex-app --restore
   
-${pc9.bold("Favorites:")}
-  When you have saved favorites via ${pc9.cyan("relay-ai models")}, the Codex App
+${pc8.bold("Favorites:")}
+  When you have saved favorites via ${pc8.cyan("relay-ai models")}, the Codex App
   picker will show your starting model + favorites for mid-session switching.
   Zen/Go favorites are included when an OpenCode API key is available.`;
 }
@@ -14672,26 +13561,26 @@ function vertexEntryToLocalModel2(entry) {
 }
 async function runCodexAppVertexLaunch(configOnly, trace = false) {
   if (!hasApplicationDefaultCredentials()) {
-    p14.log.error("Google Application Default Credentials not found.");
-    p14.log.info("Run: gcloud auth application-default login");
+    p12.log.error("Google Application Default Credentials not found.");
+    p12.log.info("Run: gcloud auth application-default login");
     return 1;
   }
   const config = buildVertexRuntimeConfig();
   if (!config) {
-    p14.log.error("ANTHROPIC_VERTEX_PROJECT_ID (or GOOGLE_CLOUD_PROJECT) is not set.");
-    p14.log.info("Set your project: export ANTHROPIC_VERTEX_PROJECT_ID=your-project-id");
+    p12.log.error("ANTHROPIC_VERTEX_PROJECT_ID (or GOOGLE_CLOUD_PROJECT) is not set.");
+    p12.log.info("Set your project: export ANTHROPIC_VERTEX_PROJECT_ID=your-project-id");
     return 1;
   }
   let selectedEntry;
   if (config.models.length === 1) {
     selectedEntry = config.models[0];
   } else {
-    const choice = await p14.select({
+    const choice = await p12.select({
       message: "Select a starting Vertex AI model:",
       options: config.models.map((m) => ({ value: m, label: m.display_name, hint: m.id }))
     });
-    if (p14.isCancel(choice)) {
-      p14.cancel("Cancelled.");
+    if (p12.isCancel(choice)) {
+      p12.cancel("Cancelled.");
       return 0;
     }
     selectedEntry = choice;
@@ -14714,19 +13603,19 @@ async function runCodexAppVertexLaunch(configOnly, trace = false) {
     const home = process.env["HOME"] ?? "";
     const shortenPath = (fp) => home ? fp.replace(home, "~") : fp;
     console.log("");
-    console.log(pc9.bold(pc9.cyan("  CONFIG PREVIEW \u2014 relay-ai codex-app --vertex")));
+    console.log(pc8.bold(pc8.cyan("  CONFIG PREVIEW \u2014 relay-ai codex-app --vertex")));
     console.log("");
-    console.log(`  ${pc9.bold("Mode:")}     Vertex AI`);
-    console.log(`  ${pc9.bold("Project:")} ${config.project}`);
-    console.log(`  ${pc9.bold("Location:")} ${config.location}`);
-    console.log(`  ${pc9.bold("Model:")}    ${selectedEntry.display_name}`);
-    console.log(`  ${pc9.bold("Catalog:")} ${vertexModels.length} model${vertexModels.length !== 1 ? "s" : ""} available`);
+    console.log(`  ${pc8.bold("Mode:")}     Vertex AI`);
+    console.log(`  ${pc8.bold("Project:")} ${config.project}`);
+    console.log(`  ${pc8.bold("Location:")} ${config.location}`);
+    console.log(`  ${pc8.bold("Model:")}    ${selectedEntry.display_name}`);
+    console.log(`  ${pc8.bold("Catalog:")} ${vertexModels.length} model${vertexModels.length !== 1 ? "s" : ""} available`);
     console.log("");
-    console.log(`  ${pc9.bold("Catalog file:")}`);
-    console.log(`    ${pc9.dim(shortenPath(catalogPath))}`);
+    console.log(`  ${pc8.bold("Catalog file:")}`);
+    console.log(`    ${pc8.dim(shortenPath(catalogPath))}`);
     console.log("");
-    console.log(pc9.dim("  No app was launched."));
-    console.log(pc9.dim("  Run ") + pc9.cyan("relay-ai codex-app --vertex") + pc9.dim(" to launch."));
+    console.log(pc8.dim("  No app was launched."));
+    console.log(pc8.dim("  Run ") + pc8.cyan("relay-ai codex-app --vertex") + pc8.dim(" to launch."));
     console.log("");
     return 0;
   }
@@ -14748,7 +13637,7 @@ async function runCodexAppVertexLaunch(configOnly, trace = false) {
     try {
       restoreOverlay();
     } catch (err) {
-      p14.log.error(String(err instanceof Error ? err.message : err));
+      p12.log.error(String(err instanceof Error ? err.message : err));
     }
   };
   try {
@@ -14788,14 +13677,14 @@ async function runCodexAppVertexLaunch(configOnly, trace = false) {
       patchedConfigSha256: fileSha2562(getCodexConfigPath()),
       ...backupPath ? { originalConfigSha256: fileSha2562(backupPath) } : {}
     });
-    p14.log.info(`Vertex AI \xB7 ${selectedEntry.display_name} \u2014 project: ${config.project} / location: ${config.location}`);
+    p12.log.info(`Vertex AI \xB7 ${selectedEntry.display_name} \u2014 project: ${config.project} / location: ${config.location}`);
     logProxy(proxyPort);
     logActiveModel(selectedEntry.display_name, selectedEntry.id);
     try {
       await launchOrRestartCodexApp();
     } catch (err) {
-      p14.log.warn(String(err instanceof Error ? err.message : err));
-      p14.log.info(codexAppInstallHint());
+      p12.log.warn(String(err instanceof Error ? err.message : err));
+      p12.log.info(codexAppInstallHint());
       throw err;
     }
     printCodexAppSessionPanel({
@@ -14817,18 +13706,18 @@ async function runCodexAppVertexLaunch(configOnly, trace = false) {
         restoreOverlay,
         closeResources
       });
-      p14.log.success(result.message);
+      p12.log.success(result.message);
       return 0;
     } catch (err) {
       shutdownFailed = true;
-      p14.log.error(String(err instanceof Error ? err.message : err));
+      p12.log.error(String(err instanceof Error ? err.message : err));
       return 1;
     }
   } finally {
     if (sessionActive && !isCodexAppRunning()) restoreOverlaySafely();
     closeResources();
     if (sessionActive && !shutdownFailed) {
-      p14.log.error("ChatGPT Desktop is still running; config restoration was skipped. Close Desktop, then run relay-ai codex-app --restore.");
+      p12.log.error("ChatGPT Desktop is still running; config restoration was skipped. Close Desktop, then run relay-ai codex-app --restore.");
     }
   }
 }
@@ -14847,36 +13736,36 @@ async function runCodexAppCommand(args, opts = {}) {
   const legacyVertex = Boolean(opts.vertex) && !vertexProviderAdded;
   const launchProvider = vertexProviderAdded ? opts.launchProvider ?? VERTEX_ANTHROPIC_PROVIDER_ID : opts.launchProvider;
   if (legacyVertex && opts.codexLaunchMode === "mixed") {
-    console.error(pc9.red("--vertex --with-native needs the Vertex provider. Add it once with: relay-ai providers add vertex-anthropic"));
+    console.error(pc8.red("--vertex --with-native needs the Vertex provider. Add it once with: relay-ai providers add vertex-anthropic"));
     return 1;
   }
   if (opts.assumeYes && !configOnly) {
     if (legacyVertex || !launchProvider || !opts.launchModel || !opts.codexLaunchMode) {
-      console.error(pc9.red("--yes requires --provider, --model, and either --with-native or --relay-only."));
+      console.error(pc8.red("--yes requires --provider, --model, and either --with-native or --relay-only."));
       return 1;
     }
   }
   try {
     codexAppSupported();
   } catch (err) {
-    console.error(pc9.red(String(err instanceof Error ? err.message : err)));
+    console.error(pc8.red(String(err instanceof Error ? err.message : err)));
     return 1;
   }
   const interrupted = recoverInterruptedCodexAppSession();
   const trace = args.includes("--trace");
   const debugLogPath = getCodexProxyDebugLogPath();
   if (trace && !configOnly) {
-    p14.log.info(`Debug log: ${debugLogPath}`);
+    p12.log.info(`Debug log: ${debugLogPath}`);
   }
   const isTty = Boolean(process.stdin.isTTY);
   if (!configOnly) {
     const sessionCheck = checkAppSessionLock(isTty || Boolean(opts.assumeYes));
     if (!sessionCheck.ok) {
       if (sessionCheck.reason === "non_tty") {
-        console.error(pc9.red("relay-ai codex-app requires an interactive terminal."));
+        console.error(pc8.red("relay-ai codex-app requires an interactive terminal."));
         return 1;
       }
-      console.error(pc9.yellow(`Another relay-ai codex-app session may be running (pid ${sessionCheck.lock.pid}).`));
+      console.error(pc8.yellow(`Another relay-ai codex-app session may be running (pid ${sessionCheck.lock.pid}).`));
       console.error("Stop it with Ctrl+C in that terminal, or run relay-ai codex-app --restore after it exits.");
       return 1;
     }
@@ -14884,28 +13773,28 @@ async function runCodexAppCommand(args, opts = {}) {
   if (!configOnly) {
     codexAppIntro();
     if (interrupted.recovered) {
-      p14.log.warn("Recovered from an interrupted codex-app session (restored Codex config).");
+      p12.log.warn("Recovered from an interrupted codex-app session (restored Codex config).");
     }
   }
   if (legacyVertex) {
     return runCodexAppVertexLaunch(configOnly, trace);
   }
-  const catalogSpinner = p14.spinner();
+  const catalogSpinner = p12.spinner();
   catalogSpinner.start("Loading your providers...");
   let catalog;
   try {
     catalog = await fetchProviderCatalog({ agent: "codex-app" });
   } catch (err) {
     catalogSpinner.stop("");
-    console.error(pc9.red(String(err instanceof Error ? err.message : err)));
+    console.error(pc8.red(String(err instanceof Error ? err.message : err)));
     return 1;
   }
   catalogSpinner.stop("");
   const compatible = codexCompatibleProviders(providersForPicker(catalog), "codex-app");
   if (compatible.length === 0) {
     if (!configOnly) {
-      p14.log.warn("No Codex-compatible providers in your registry.");
-      p14.log.info("Add a provider with relay-ai providers add.");
+      p12.log.warn("No Codex-compatible providers in your registry.");
+      p12.log.info("Add a provider with relay-ai providers add.");
     }
     return 0;
   }
@@ -14917,7 +13806,7 @@ async function runCodexAppCommand(args, opts = {}) {
   const additivePoolRuntime = appAdditive?.runtime;
   const additivePoolModel = appAdditive?.catalog;
   if (additivePool && !appAdditive && !configOnly) {
-    p14.log.warn("Relay Free Pool is enabled but has no verified member. Run: relay-ai pool verify");
+    p12.log.warn("Relay Free Pool is enabled but has no verified member. Run: relay-ai pool verify");
   }
   let favorites = prefs.favoriteModels ?? [];
   let mixedMode = opts.codexLaunchMode === "mixed";
@@ -14943,7 +13832,7 @@ async function runCodexAppCommand(args, opts = {}) {
       providerForCodexPicker
     );
     if ("error" in bootSelection) {
-      p14.log.error(bootSelection.error);
+      p12.log.error(bootSelection.error);
       return 1;
     }
     activeProvider = bootSelection.provider;
@@ -14951,7 +13840,7 @@ async function runCodexAppCommand(args, opts = {}) {
   } else if (vertexProviderAdded) {
     const vertexProvider = compatible.find((lp) => lp.id === launchProvider);
     if (!vertexProvider) {
-      p14.log.error(`Provider '${launchProvider}' has no models available for the ChatGPT app.`);
+      p12.log.error(`Provider '${launchProvider}' has no models available for the ChatGPT app.`);
       return 1;
     }
     activeProvider = providerForCodexPicker(vertexProvider);
@@ -14990,7 +13879,7 @@ async function runCodexAppCommand(args, opts = {}) {
           continue;
         }
         if (!favoriteStart) {
-          p14.log.warn("No saved Codex App favorites are currently available.");
+          p12.log.warn("No saved Codex App favorites are currently available.");
           return 0;
         }
         activeProvider = favoriteStart.provider;
@@ -15015,7 +13904,7 @@ async function runCodexAppCommand(args, opts = {}) {
   }
   const poolStart = startOnPool ? additivePoolModel : void 0;
   if (startOnPool && !poolStart) {
-    console.error(pc9.red("No verified free pool member can be advertised yet. Run: relay-ai pool verify"));
+    console.error(pc8.red("No verified free pool member can be advertised yet. Run: relay-ai pool verify"));
     return 1;
   }
   const poolRoute = {
@@ -15032,20 +13921,20 @@ async function runCodexAppCommand(args, opts = {}) {
   }
   if (favoritesActive && !configOnly) {
     if (activeProvider.launchAllModels) {
-      p14.log.info(
+      p12.log.info(
         `All provider models mode active \u2014 Codex App picker will show up to ${Math.min(favorites.length, MAX_MODEL_CATALOG)} models; saved favorites are not used.`
       );
     } else {
-      p14.log.info(
+      p12.log.info(
         `Favorites mode active \u2014 Codex App picker will show ${favorites.length + 1} models (1 starting + ${favorites.length} favorites).`
       );
-      p14.log.info("Edit with `relay-ai models`.");
+      p12.log.info("Edit with `relay-ai models`.");
     }
   }
   const apiKey = startOnPool ? "" : await resolveLocalProviderApiKey(activeProvider) ?? "";
   if (!apiKey && !startOnPool) {
     if (!configOnly) {
-      p14.log.error(`No credential for ${activeProvider.name}. Run relay-ai providers auth ${activeProvider.id}.`);
+      p12.log.error(`No credential for ${activeProvider.name}. Run relay-ai providers auth ${activeProvider.id}.`);
     }
     return 1;
   }
@@ -15087,7 +13976,7 @@ async function runCodexAppCommand(args, opts = {}) {
         subagentFavorites: prefs.codexSubagentModels ?? []
       });
       if (mixedModels.capacitySkipped.length > 0) {
-        p14.log.warn(
+        p12.log.warn(
           `Skipped ${mixedModels.capacitySkipped.length} favorite(s) because the mixed catalog is full: ` + mixedModels.capacitySkipped.map((f) => `${f.providerId}:${f.modelId}`).join(", ")
         );
       }
@@ -15109,7 +13998,7 @@ async function runCodexAppCommand(args, opts = {}) {
     } catch (err) {
       cloudCodeBackendFav?.handle.close();
       cloudCodeBackendFav = null;
-      console.error(pc9.red(`
+      console.error(pc8.red(`
 Mixed Codex App mode is unavailable: ${err instanceof Error ? err.message : err}`));
       console.error("Use relay-ai codex-app --relay-only to continue with Relay models.");
       return 1;
@@ -15135,11 +14024,11 @@ Mixed Codex App mode is unavailable: ${err instanceof Error ? err.message : err}
     try {
       restoreOverlay();
     } catch (err) {
-      p14.log.error(String(err instanceof Error ? err.message : err));
+      p12.log.error(String(err instanceof Error ? err.message : err));
     }
   };
   try {
-    const catalogPath = mixedPlan ? join18(getRelayAiCodexDir(), "app-models-mixed.json") : favoritesActive && resolvedFavorites.length > 0 ? getFavoritesAppCatalogPath() : getAppCatalogPath(route.providerId);
+    const catalogPath = mixedPlan ? join17(getRelayAiCodexDir(), "app-models-mixed.json") : favoritesActive && resolvedFavorites.length > 0 ? getFavoritesAppCatalogPath() : getAppCatalogPath(route.providerId);
     const activeRoute = mixedPlan ? {
       tier: "proxy",
       modelId: mixedPlan.selectedSlug,
@@ -15162,30 +14051,30 @@ Mixed Codex App mode is unavailable: ${err instanceof Error ? err.message : err}
       const home = process.env["HOME"] ?? "";
       const shortenPath = (fp) => home ? fp.replace(home, "~") : fp;
       console.log("");
-      console.log(pc9.bold(pc9.cyan("  CONFIG PREVIEW \u2014 relay-ai codex-app")));
+      console.log(pc8.bold(pc8.cyan("  CONFIG PREVIEW \u2014 relay-ai codex-app")));
       console.log("");
       if (mixedPlan) {
-        console.log(`  ${pc9.bold("Mode:")}     Native + Relay mixed catalog`);
-        console.log(`  ${pc9.bold("Native:")}   ${mixedPlan.nativeModelIds.size} native Codex models`);
-        console.log(`  ${pc9.bold("Relay:")}    ${mixedPlan.relayRoutes.length} Relay routes (${mixedPlan.subagentModelCount} Codex SubAgent model)`);
+        console.log(`  ${pc8.bold("Mode:")}     Native + Relay mixed catalog`);
+        console.log(`  ${pc8.bold("Native:")}   ${mixedPlan.nativeModelIds.size} native Codex models`);
+        console.log(`  ${pc8.bold("Relay:")}    ${mixedPlan.relayRoutes.length} Relay routes (${mixedPlan.subagentModelCount} Codex SubAgent model)`);
       } else if (favoritesActive) {
-        console.log(`  ${pc9.bold("Mode:")}     Favorites Catalog (${resolvedFavorites.length} model${resolvedFavorites.length !== 1 ? "s" : ""})`);
+        console.log(`  ${pc8.bold("Mode:")}     Favorites Catalog (${resolvedFavorites.length} model${resolvedFavorites.length !== 1 ? "s" : ""})`);
         console.log("");
-        console.log(`  ${pc9.bold("Models:")}`);
+        console.log(`  ${pc8.bold("Models:")}`);
         for (const r of resolvedFavorites) {
-          console.log(`    ${pc9.cyan(r.model.id)}  ${pc9.dim(`(${r.providerName})`)}`);
+          console.log(`    ${pc8.cyan(r.model.id)}  ${pc8.dim(`(${r.providerName})`)}`);
         }
       } else if (poolStart) {
-        console.log(`  ${pc9.bold("Mode:")}     Relay Free Pool`);
-        console.log(`  ${pc9.bold("Model:")}    ${poolStart.display_name} (${FREE_POOL_MODEL_ID})`);
+        console.log(`  ${pc8.bold("Mode:")}     Relay Free Pool`);
+        console.log(`  ${pc8.bold("Model:")}    ${poolStart.display_name} (${FREE_POOL_MODEL_ID})`);
       } else {
-        console.log(`  ${pc9.bold("Mode:")}     Single model`);
-        console.log(`  ${pc9.bold("Provider:")} ${activeProvider.name}`);
-        console.log(`  ${pc9.bold("Model:")}    ${formatCodexModelLabel(selectedModel)}`);
-        console.log(`  ${pc9.bold("Catalog:")}  ${routable.length} model${routable.length !== 1 ? "s" : ""} available`);
+        console.log(`  ${pc8.bold("Mode:")}     Single model`);
+        console.log(`  ${pc8.bold("Provider:")} ${activeProvider.name}`);
+        console.log(`  ${pc8.bold("Model:")}    ${formatCodexModelLabel(selectedModel)}`);
+        console.log(`  ${pc8.bold("Catalog:")}  ${routable.length} model${routable.length !== 1 ? "s" : ""} available`);
       }
       console.log("");
-      console.log(`  ${pc9.bold("config.toml patch preview:")}`);
+      console.log(`  ${pc8.bold("config.toml patch preview:")}`);
       const tomlPreview = previewAppConfigToml({
         ...specBase,
         proxyPort: PREVIEW_PROXY_PORT,
@@ -15193,14 +14082,14 @@ Mixed Codex App mode is unavailable: ${err instanceof Error ? err.message : err}
         ...mixedPlan ? { proxyBaseUrl: `${mixedProxyBaseUrl(PREVIEW_PROXY_PORT, mixedPlan.capability)}/v1` } : {}
       });
       for (const line of tomlPreview.split("\n")) {
-        console.log(`    ${pc9.dim(line)}`);
+        console.log(`    ${pc8.dim(line)}`);
       }
       console.log("");
-      console.log(`  ${pc9.bold("Catalog file:")}`);
-      console.log(`    ${pc9.dim(shortenPath(catalogPath))}`);
+      console.log(`  ${pc8.bold("Catalog file:")}`);
+      console.log(`    ${pc8.dim(shortenPath(catalogPath))}`);
       console.log("");
-      console.log(pc9.dim("  No app was launched."));
-      console.log(pc9.dim("  Run ") + pc9.cyan("relay-ai codex-app") + pc9.dim(" to launch."));
+      console.log(pc8.dim("  No app was launched."));
+      console.log(pc8.dim("  Run ") + pc8.cyan("relay-ai codex-app") + pc8.dim(" to launch."));
       console.log("");
       return 0;
     }
@@ -15220,7 +14109,7 @@ Mixed Codex App mode is unavailable: ${err instanceof Error ? err.message : err}
         }
       });
       proxyPort = proxyHandle.port;
-      p14.log.info(`Route audit (metadata only): ${routeAuditPath}`);
+      p12.log.info(`Route audit (metadata only): ${routeAuditPath}`);
     } else if (favoritesActive && resolvedFavorites.length > 0) {
       const needsBackend = (r) => {
         const m = r.model;
@@ -15317,8 +14206,8 @@ Mixed Codex App mode is unavailable: ${err instanceof Error ? err.message : err}
       if (mixedPlan && usageUnlockSupported()) await launchCodexAppKeepingSend(opts.assumeYes);
       else await launchOrRestartCodexApp(void 0, opts.assumeYes);
     } catch (err) {
-      p14.log.warn(String(err instanceof Error ? err.message : err));
-      p14.log.info(codexAppInstallHint());
+      p12.log.warn(String(err instanceof Error ? err.message : err));
+      p12.log.info(codexAppInstallHint());
       throw err;
     }
     printCodexAppSessionPanel({
@@ -15341,122 +14230,25 @@ Mixed Codex App mode is unavailable: ${err instanceof Error ? err.message : err}
         restoreOverlay,
         closeResources
       });
-      p14.log.success(result.message);
+      p12.log.success(result.message);
       return 0;
     } catch (err) {
       shutdownFailed = true;
-      p14.log.error(String(err instanceof Error ? err.message : err));
+      p12.log.error(String(err instanceof Error ? err.message : err));
       return 1;
     }
   } finally {
     if (sessionActive && !isCodexAppRunning()) restoreOverlaySafely();
     closeResources();
     if (sessionActive && !shutdownFailed) {
-      p14.log.error("ChatGPT Desktop is still running; config restoration was skipped. Close Desktop, then run relay-ai codex-app --restore.");
+      p12.log.error("ChatGPT Desktop is still running; config restoration was skipped. Close Desktop, then run relay-ai codex-app --restore.");
     }
   }
 }
 
 // src/claude-app.ts
-import pc10 from "picocolors";
-import * as p15 from "@clack/prompts";
-
-// src/claude-desktop/app-config.ts
-import { existsSync as existsSync14, readFileSync as readFileSync12, writeFileSync as writeFileSync8, mkdirSync as mkdirSync8 } from "fs";
-import { homedir as homedir12 } from "os";
-import { join as join19, dirname as dirname7 } from "path";
-import { randomUUID as randomUUID6 } from "crypto";
-function getClaudeDesktopHome() {
-  if (process.platform === "win32") {
-    return join19(process.env.LOCALAPPDATA || join19(homedir12(), "AppData", "Local"), "Claude-3p");
-  }
-  if (process.platform === "linux") {
-    return join19(process.env.XDG_CONFIG_HOME || join19(homedir12(), ".config"), "Claude-3p");
-  }
-  return join19(homedir12(), "Library", "Application Support", "Claude-3p");
-}
-function getConfigLibraryPath() {
-  return join19(getClaudeDesktopHome(), "configLibrary");
-}
-function getMetaJsonPath() {
-  return join19(getConfigLibraryPath(), "_meta.json");
-}
-function getClaudeDesktopConfigJsonPath() {
-  return join19(getClaudeDesktopHome(), "claude_desktop_config.json");
-}
-function readDesktopConfigJson() {
-  const path3 = getClaudeDesktopConfigJsonPath();
-  if (!existsSync14(path3)) return {};
-  try {
-    const parsed = JSON.parse(readFileSync12(path3, "utf8"));
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-function writeDesktopConfigJson(config) {
-  const path3 = getClaudeDesktopConfigJsonPath();
-  mkdirSync8(dirname7(path3), { recursive: true });
-  writeFileSync8(path3, `${JSON.stringify(config, null, 2)}
-`, "utf8");
-}
-function readDeploymentMode() {
-  const mode = readDesktopConfigJson()["deploymentMode"];
-  return mode === "3p" || mode === "1p" ? mode : null;
-}
-function applyDeploymentMode3p() {
-  const config = readDesktopConfigJson();
-  const previous = readDeploymentMode();
-  if (previous === "3p") return void 0;
-  config["deploymentMode"] = "3p";
-  writeDesktopConfigJson(config);
-  return { previous };
-}
-function restoreDeploymentMode(previous) {
-  const config = readDesktopConfigJson();
-  if (previous === null) delete config["deploymentMode"];
-  else config["deploymentMode"] = previous;
-  writeDesktopConfigJson(config);
-}
-function readMetaJson() {
-  const metaPath = getMetaJsonPath();
-  if (!existsSync14(metaPath)) return null;
-  try {
-    return JSON.parse(readFileSync12(metaPath, "utf8"));
-  } catch {
-    return null;
-  }
-}
-function writeMetaJson(meta) {
-  const metaPath = getMetaJsonPath();
-  mkdirSync8(dirname7(metaPath), { recursive: true });
-  writeFileSync8(metaPath, `${JSON.stringify(meta, null, 2)}
-`, "utf8");
-}
-function buildRelayAiConfig(proxyPort) {
-  return {
-    inferenceProvider: "gateway",
-    inferenceGatewayBaseUrl: `http://127.0.0.1:${proxyPort}/anthropic`,
-    inferenceGatewayApiKey: "dummy",
-    inferenceGatewayAuthScheme: "bearer",
-    coworkEgressAllowedHosts: ["*"]
-  };
-}
-function writeRelayAiConfig(proxyPort) {
-  const uuid = randomUUID6();
-  const configPath = join19(getConfigLibraryPath(), `${uuid}.json`);
-  const config = buildRelayAiConfig(proxyPort);
-  mkdirSync8(dirname7(configPath), { recursive: true });
-  writeFileSync8(configPath, `${JSON.stringify(config, null, 2)}
-`, "utf8");
-  const meta = readMetaJson() || { appliedId: "", entries: [] };
-  meta.appliedId = uuid;
-  if (!meta.entries.some((e) => e.id === uuid)) {
-    meta.entries.push({ id: uuid, name: "Relay AI Gateway" });
-  }
-  writeMetaJson(meta);
-  return uuid;
-}
+import pc9 from "picocolors";
+import * as p13 from "@clack/prompts";
 
 // src/claude-desktop/model-catalog.ts
 async function resolveClaudeAppCatalog(selectedProvider, selectedModel, compatibleProviders, favorites, max = MAX_MODEL_CATALOG) {
@@ -15628,44 +14420,236 @@ function expandClaudeAppEffortVariants(models, max = MAX_MODEL_CATALOG) {
 
 // src/claude-desktop/app-session.ts
 import {
+  constants,
   copyFileSync as copyFileSync4,
-  existsSync as existsSync15,
-  mkdirSync as mkdirSync9,
+  existsSync as existsSync13,
+  linkSync as linkSync3,
+  lstatSync as lstatSync2,
+  mkdirSync as mkdirSync8,
   readFileSync as readFileSync13,
-  renameSync as renameSync3,
+  renameSync as renameSync4,
   rmSync as rmSync7,
-  unlinkSync as unlinkSync4,
-  writeFileSync as writeFileSync9
+  writeFileSync as writeFileSync8
 } from "fs";
-import { dirname as dirname8, join as join20 } from "path";
-function getSessionLockPath2() {
-  return join20(getClaudeDesktopHome(), ".relay-ai.lock");
+import { randomUUID as randomUUID6 } from "crypto";
+import { dirname as dirname8, join as join19 } from "path";
+import { isDeepStrictEqual } from "util";
+
+// src/claude-desktop/app-config.ts
+import { chmodSync as chmodSync3, lstatSync, mkdirSync as mkdirSync7, readFileSync as readFileSync12, realpathSync, renameSync as renameSync3, rmSync as rmSync6, writeFileSync as writeFileSync7 } from "fs";
+import { homedir as homedir11 } from "os";
+import { basename as basename3, dirname as dirname7, join as join18 } from "path";
+import { randomUUID as randomUUID5 } from "crypto";
+function getClaudeDesktopHome() {
+  if (process.platform === "win32") {
+    return join18(process.env.LOCALAPPDATA || join18(homedir11(), "AppData", "Local"), "Claude-3p");
+  }
+  if (process.platform === "linux") {
+    return join18(process.env.XDG_CONFIG_HOME || join18(homedir11(), ".config"), "Claude-3p");
+  }
+  return join18(homedir11(), "Library", "Application Support", "Claude-3p");
 }
-function inspectSessionLock() {
-  const path3 = getSessionLockPath2();
-  if (!existsSync15(path3)) return { status: "missing" };
+function getConfigLibraryPath() {
+  return join18(getClaudeDesktopHome(), "configLibrary");
+}
+function followLink(path3) {
   try {
-    const parsed = JSON.parse(readFileSync13(path3, "utf8"));
-    if (typeof parsed.pid === "number" && typeof parsed.startedAt === "string" && typeof parsed.uuid === "string" && typeof parsed.proxyPort === "number") {
-      return { status: "valid", lock: parsed };
+    return lstatSync(path3).isSymbolicLink() ? realpathSync(path3) : path3;
+  } catch {
+    return path3;
+  }
+}
+function getMetaJsonPath() {
+  return followLink(join18(getConfigLibraryPath(), "_meta.json"));
+}
+function getClaudeDesktopConfigJsonPath() {
+  return followLink(join18(getClaudeDesktopHome(), "claude_desktop_config.json"));
+}
+function readJsonObject(path3) {
+  try {
+    const file = lstatSync(path3, { throwIfNoEntry: false });
+    if (!file) return null;
+    if (file.isFile()) {
+      const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync12(path3)));
+      if (value && typeof value === "object" && !Array.isArray(value)) return value;
     }
   } catch {
   }
-  return { status: "unreadable" };
+  throw new Error(`Cannot read Claude Desktop ${basename3(path3)}.`);
+}
+function writeJson(path3, value) {
+  const temporary = `${path3}.tmp.${randomUUID5()}`;
+  try {
+    mkdirSync7(dirname7(path3), { recursive: true });
+    const file = lstatSync(path3, { throwIfNoEntry: false });
+    if (file && !file.isFile()) throw new Error();
+    writeFileSync7(temporary, `${JSON.stringify(value, null, 2)}
+`, { flag: "wx", mode: 384 });
+    if (file) chmodSync3(temporary, file.mode & 511);
+    renameSync3(temporary, path3);
+  } catch {
+    try {
+      rmSync6(temporary, { force: true });
+    } catch {
+    }
+    throw new Error(`Cannot write Claude Desktop ${basename3(path3)}.`);
+  }
+}
+function deploymentMode(config) {
+  const mode = config.deploymentMode;
+  if (mode == null) return null;
+  if (mode === "3p" || mode === "1p") return mode;
+  throw new Error("Cannot read Claude Desktop claude_desktop_config.json.");
+}
+function readDeploymentMode() {
+  return deploymentMode(readJsonObject(getClaudeDesktopConfigJsonPath()) ?? {});
+}
+function applyDeploymentMode3p(expected) {
+  const path3 = getClaudeDesktopConfigJsonPath();
+  const config = readJsonObject(path3) ?? {};
+  const previous = deploymentMode(config);
+  if (expected !== void 0 && expected !== previous) {
+    throw new Error("Claude Desktop deployment mode changed during launch. Try again.");
+  }
+  if (previous === "3p") return void 0;
+  config["deploymentMode"] = "3p";
+  writeJson(path3, config);
+  return { previous };
+}
+function restoreDeploymentMode(previous) {
+  const path3 = getClaudeDesktopConfigJsonPath();
+  const config = readJsonObject(path3) ?? {};
+  if (deploymentMode(config) !== "3p") return;
+  if (previous === null) delete config["deploymentMode"];
+  else config["deploymentMode"] = previous;
+  writeJson(path3, config);
+}
+function readMetaJson(path3 = getMetaJsonPath()) {
+  const meta = readJsonObject(path3);
+  if (!meta) return null;
+  meta.appliedId ??= "";
+  if (typeof meta.appliedId !== "string" || !Array.isArray(meta.entries) || !meta.entries.every((entry) => typeof entry?.id === "string" && typeof entry?.name === "string")) throw new Error(`Cannot read Claude Desktop ${basename3(path3)}.`);
+  return meta;
+}
+function writeMetaJson(meta) {
+  writeJson(getMetaJsonPath(), meta);
+}
+function buildRelayAiConfig(proxyPort) {
+  return {
+    inferenceProvider: "gateway",
+    inferenceGatewayBaseUrl: `http://127.0.0.1:${proxyPort}/anthropic`,
+    inferenceGatewayApiKey: "dummy",
+    inferenceGatewayAuthScheme: "bearer",
+    coworkEgressAllowedHosts: ["*"]
+  };
+}
+function writeRelayAiConfig(proxyPort, uuid = randomUUID5()) {
+  const meta = readMetaJson() ?? { appliedId: "", entries: [] };
+  const configPath = join18(getConfigLibraryPath(), `${uuid}.json`);
+  meta.appliedId = uuid;
+  meta.entries.push({ id: uuid, name: "Relay AI Gateway" });
+  writeJson(configPath, buildRelayAiConfig(proxyPort));
+  try {
+    writeMetaJson(meta);
+  } catch (error) {
+    try {
+      rmSync6(configPath, { force: true });
+    } catch {
+    }
+    throw error;
+  }
+  return uuid;
+}
+
+// src/claude-desktop/app-session.ts
+function getSessionLockPath2() {
+  return join19(getClaudeDesktopHome(), ".relay-ai.lock");
+}
+var sessionIdPattern = /^[a-z0-9-]+$/i;
+var gatewayName = "Relay AI Gateway";
+var launchedGateway;
+function inspectSessionLock() {
+  let text7;
+  try {
+    text7 = readFileSync13(getSessionLockPath2(), "utf8");
+  } catch (error) {
+    return { status: error.code === "ENOENT" ? "missing" : "blocked" };
+  }
+  try {
+    const parsed = JSON.parse(text7);
+    if (!parsed || typeof parsed !== "object") return { status: "corrupt" };
+    if (typeof parsed.pid === "number" && typeof parsed.startedAt === "string" && typeof parsed.uuid === "string" && sessionIdPattern.test(parsed.uuid) && typeof parsed.proxyPort === "number") {
+      const mode = parsed.previousDeploymentMode;
+      if (mode != null && mode !== "1p" && mode !== "3p") return { status: "blocked" };
+      return { status: "valid", lock: parsed };
+    }
+    if (Object.hasOwn(parsed, "previousDeploymentMode") || typeof parsed.pid === "number" && isProcessAlive3(parsed.pid)) {
+      return { status: "blocked" };
+    }
+  } catch {
+  }
+  return { status: "corrupt" };
+}
+function readSessionLock2() {
+  const state = inspectSessionLock();
+  return state.status === "valid" ? state.lock : null;
+}
+function publishExclusive(path3, prepare) {
+  const temp = `${path3}.tmp.${randomUUID6()}`;
+  try {
+    prepare(temp);
+    linkSync3(temp, path3);
+  } finally {
+    try {
+      rmSync7(temp, { force: true });
+    } catch {
+    }
+  }
 }
 function writeSessionLock2(lock) {
   const path3 = getSessionLockPath2();
-  const tempPath = `${path3}.tmp.${process.pid}`;
-  mkdirSync9(dirname8(path3), { recursive: true });
   try {
-    writeFileSync9(tempPath, `${JSON.stringify(lock, null, 2)}
-`, "utf8");
-    renameSync3(tempPath, path3);
-  } finally {
-    try {
-      rmSync7(tempPath, { force: true });
-    } catch {
+    mkdirSync8(dirname8(path3), { recursive: true });
+    publishExclusive(path3, (temp) => {
+      writeFileSync8(temp, `${JSON.stringify(lock, null, 2)}
+`, { flag: "wx", mode: 384 });
+    });
+  } catch (error) {
+    if (error.code === "EEXIST") {
+      throw new Error("Another claude-app session acquired the lock. Stop it before launching again.");
     }
+    throw new Error("Cannot write the Claude Desktop session lock.");
+  }
+}
+function startSession(proxyPort, startedAt) {
+  const previous = readDeploymentMode();
+  readMetaJson();
+  if (readMetaJson(`${getMetaJsonPath()}.bak`)) {
+    throw new Error("A Claude Desktop backup already exists. Run relay-ai claude-app --restore first.");
+  }
+  const uuid = randomUUID6();
+  const lock = {
+    pid: process.pid,
+    startedAt,
+    uuid,
+    proxyPort,
+    ...previous !== "3p" ? { previousDeploymentMode: previous } : {}
+  };
+  writeSessionLock2(lock);
+  try {
+    applyDeploymentMode3p(previous);
+  } catch (error) {
+    if (readSessionLock2()?.uuid === uuid) removeSessionLock();
+    throw error;
+  }
+  try {
+    const backupVersion = createMetaBackup();
+    writeRelayAiConfig(proxyPort, uuid);
+    launchedGateway = { uuid, proxyPort, backupVersion };
+    return lock;
+  } catch (error) {
+    cleanupSession(uuid);
+    throw error;
   }
 }
 function isProcessAlive3(pid) {
@@ -15673,48 +14657,159 @@ function isProcessAlive3(pid) {
   try {
     process.kill(pid, 0);
     return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+function createMetaBackup() {
+  const metaPath = getMetaJsonPath();
+  const backupPath = `${metaPath}.bak`;
+  if (readMetaJson() && !existsSync13(backupPath)) {
+    try {
+      publishExclusive(backupPath, (temp) => copyFileSync4(metaPath, temp, constants.COPYFILE_EXCL));
+      return desktopFileVersion(backupPath);
+    } catch {
+      throw new Error("Cannot back up Claude Desktop _meta.json.");
+    }
+  }
+}
+function onlyGatewayAdded(backup, current) {
+  const id = current.appliedId;
+  return sessionIdPattern.test(id) && id !== backup.appliedId && !backup.entries.some((entry) => entry.id === id) && isDeepStrictEqual(current, {
+    ...backup,
+    appliedId: id,
+    entries: [...backup.entries, { id, name: gatewayName }]
+  });
+}
+function desktopFileVersion(path3) {
+  try {
+    const file = lstatSync2(path3, { bigint: true, throwIfNoEntry: false });
+    if (!file) return void 0;
+    if (file.isFile()) return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs];
   } catch {
-    return false;
+  }
+  throw new Error("Cannot verify the Claude Desktop files.");
+}
+function verifyDesktopFileVersion(path3, version) {
+  if (!isDeepStrictEqual(version, desktopFileVersion(path3))) {
+    throw new Error("Claude Desktop files changed during recovery.");
   }
 }
-function backupMetaJson() {
+function verifiedGateway({ uuid, proxyPort }) {
+  const path3 = join19(getConfigLibraryPath(), `${uuid}.json`);
+  const version = desktopFileVersion(path3);
+  if (!version) return { path: path3, version };
+  try {
+    const config = JSON.parse(readFileSync13(path3, "utf8"));
+    const expected = buildRelayAiConfig(proxyPort);
+    const key = config?.inferenceGatewayApiKey;
+    if (config && typeof key === "string" && key.startsWith("__sealed__:")) {
+      config.inferenceGatewayApiKey = expected.inferenceGatewayApiKey;
+    }
+    const { coworkEgressAllowedHosts: _, ...legacy } = expected;
+    if (isDeepStrictEqual(config, expected) || isDeepStrictEqual(config, legacy)) return { path: path3, version };
+  } catch {
+  }
+  throw new Error("Cannot verify the Claude Desktop gateway profile.");
+}
+function readGatewayAndMeta(owner, gateway) {
+  const profile = gateway && verifiedGateway(gateway);
+  const metaPath = getMetaJsonPath();
+  const version = desktopFileVersion(metaPath);
+  const meta = readMetaJson();
+  if (!isDeepStrictEqual(inspectSessionLock(), owner)) throw new Error("Claude Desktop session changed.");
+  verifyDesktopFileVersion(metaPath, version);
+  if (profile) verifyDesktopFileVersion(profile.path, profile.version);
+  return { path: profile?.version ? profile.path : void 0, meta };
+}
+function sessionUnchanged(lock) {
+  return lock ? isDeepStrictEqual(readSessionLock2(), lock) : inspectSessionLock().status === "missing";
+}
+function restoreMetaJson(uuid, expectedLock) {
   const metaPath = getMetaJsonPath();
   const backupPath = `${metaPath}.bak`;
-  if (existsSync15(metaPath) && !existsSync15(backupPath)) {
-    copyFileSync4(metaPath, backupPath);
+  const backupVersion = desktopFileVersion(backupPath);
+  const backup = backupVersion ? readMetaJson(backupPath) : null;
+  const state = inspectSessionLock();
+  const lock = state.status === "valid" ? state.lock : void 0;
+  if (state.status === "blocked" || lock?.uuid !== uuid || expectedLock && !isDeepStrictEqual(lock, expectedLock)) {
+    throw new Error("Claude Desktop session changed.");
+  }
+  if (uuid && (backup?.appliedId === uuid || backup?.entries.some((entry) => entry.id === uuid))) {
+    throw new Error("Claude Desktop session conflicts with an existing profile.");
+  }
+  const { path: path3, meta: current } = readGatewayAndMeta(state, lock);
+  verifyDesktopFileVersion(backupPath, backupVersion);
+  if (lock && !path3 && current?.entries.some((entry) => entry.id === uuid && entry.name !== gatewayName)) {
+    throw new Error("Cannot verify the Claude Desktop gateway profile.");
+  }
+  if (!uuid || !current) {
+    if (backup && current && !isDeepStrictEqual(current, backup) && !onlyGatewayAdded(backup, current)) {
+      throw new Error("Cannot identify the Claude Desktop changes made by Relay.");
+    }
+    if (backup) renameSync4(backupPath, metaPath);
+    return;
+  }
+  if (current.appliedId === uuid || current.entries.some((entry) => entry.id === uuid)) {
+    current.entries = current.entries.filter((entry) => entry.id !== uuid);
+    if (current.appliedId === uuid) {
+      const previous = backup?.appliedId ?? "";
+      current.appliedId = current.entries.some((entry) => entry.id === previous) ? previous : "";
+    }
+    if (backup && isDeepStrictEqual(current, backup)) {
+      renameSync4(backupPath, metaPath);
+      return;
+    }
+    if (!backup && isDeepStrictEqual(current, { appliedId: "", entries: [] })) rmSync7(metaPath);
+    else writeMetaJson(current);
+  } else if (backup && !isDeepStrictEqual(current, backup)) {
+    if (launchedGateway?.uuid !== uuid || !isDeepStrictEqual(launchedGateway.backupVersion, backupVersion)) {
+      throw new Error("Cannot verify the Claude Desktop backup.");
+    }
+  }
+  if (lock && sessionUnchanged(lock)) {
+    verifyDesktopFileVersion(backupPath, backupVersion);
+    if (backup) rmSync7(backupPath);
   }
 }
-function restoreMetaJson() {
-  const metaPath = getMetaJsonPath();
-  const backupPath = `${metaPath}.bak`;
-  if (existsSync15(backupPath)) {
-    copyFileSync4(backupPath, metaPath);
-    unlinkSync4(backupPath);
-  }
+function restoreOwnedSession(lock) {
+  if (!sessionUnchanged(lock)) return false;
+  const metaRestored = safeCleanupStep("restore _meta.json", () => restoreMetaJson(lock.uuid, lock));
+  if (!sessionUnchanged(lock)) return false;
+  const modeRestored = safeCleanupStep("restore deploymentMode", () => {
+    if ("previousDeploymentMode" in lock) restoreDeploymentMode(lock.previousDeploymentMode ?? null);
+  });
+  const removed = metaRestored && safeCleanupStep("remove gateway", () => removeRelayAiConfig(lock.uuid, lock));
+  return removed && modeRestored && sessionUnchanged(lock) && removeSessionLock();
 }
-function restoreDeploymentModeFromLock(lock) {
-  if (!lock || !("previousDeploymentMode" in lock)) return;
-  restoreDeploymentMode(lock.previousDeploymentMode ?? null);
+function removeSessionLock() {
+  return safeCleanupStep("remove lock", () => rmSync7(getSessionLockPath2(), { force: true }));
 }
 function safeCleanupStep(label, fn) {
   try {
     fn();
-  } catch (err) {
-    console.error(`[claude-app] ${label} failed: ${err instanceof Error ? err.message : String(err)}`);
+    return true;
+  } catch {
+    console.error(`[claude-app] ${label} failed. Check the Desktop files and retry relay-ai claude-app --restore.`);
+    return false;
   }
 }
-function removeRelayAiConfig(uuid) {
-  const configPath = join20(getConfigLibraryPath(), `${uuid}.json`);
-  if (existsSync15(configPath)) {
-    try {
-      rmSync7(configPath, { force: true });
-    } catch {
-    }
+function removeRelayAiConfig(uuid, expectedLock = readSessionLock2()) {
+  if (!sessionIdPattern.test(uuid)) throw new Error("Invalid Claude Desktop session id.");
+  const gateway = expectedLock?.uuid === uuid ? expectedLock : launchedGateway;
+  if (gateway?.uuid !== uuid) return;
+  const owner = expectedLock ? { status: "valid", lock: expectedLock } : { status: "missing" };
+  const { path: path3, meta } = readGatewayAndMeta(owner, gateway);
+  if (!path3) return;
+  if (meta?.appliedId === uuid || meta?.entries.some((entry) => entry.id === uuid)) {
+    if (expectedLock?.uuid !== uuid) return;
+    throw new Error("Claude Desktop still references the gateway profile.");
   }
+  rmSync7(path3, { force: true });
 }
 function hasStaleSession() {
   const state = inspectSessionLock();
-  if (state.status === "unreadable") return true;
+  if (state.status === "corrupt" || state.status === "blocked") return true;
   return state.status === "valid" && !isProcessAlive3(state.lock.pid);
 }
 function isConcurrentLiveSession() {
@@ -15724,15 +14819,54 @@ function isConcurrentLiveSession() {
 function lockHeldByAnotherLiveProcess(lock) {
   return lock !== null && lock.pid !== process.pid && isProcessAlive3(lock.pid);
 }
+function recoverKeepingCopies(lock) {
+  const suffix = `.relay-saved-${Date.now()}`;
+  const setAside = (path3) => {
+    if (lstatSync2(path3, { throwIfNoEntry: false })) renameSync4(path3, path3 + suffix);
+  };
+  const read = (path3) => {
+    try {
+      return readMetaJson(path3);
+    } catch {
+      return null;
+    }
+  };
+  return safeCleanupStep("recover with copies", () => {
+    const metaPath = getMetaJsonPath();
+    const backupPath = `${metaPath}.bak`;
+    const current = read(metaPath);
+    const backup = read(backupPath);
+    if (current) {
+      const known = new Set(backup?.entries.map((entry) => entry.id));
+      const kept = current.entries.filter((entry) => lock ? entry.id !== lock.uuid : entry.name !== gatewayName || known.has(entry.id));
+      if (kept.length !== current.entries.length || current.appliedId === lock?.uuid) {
+        copyFileSync4(metaPath, metaPath + suffix, constants.COPYFILE_EXCL);
+        const applied = [current.appliedId, backup?.appliedId].find((id) => kept.some((entry) => entry.id === id));
+        writeMetaJson({ ...current, entries: kept, appliedId: applied ?? "" });
+      }
+      setAside(backupPath);
+    } else {
+      setAside(metaPath);
+      if (backup) renameSync4(backupPath, metaPath);
+      else setAside(backupPath);
+    }
+    if (lock) {
+      if ("previousDeploymentMode" in lock) restoreDeploymentMode(lock.previousDeploymentMode ?? null);
+      setAside(join19(getConfigLibraryPath(), `${lock.uuid}.json`));
+    }
+    setAside(getSessionLockPath2());
+  });
+}
+function recoverSessionForUser() {
+  const result = recoverSession();
+  if (result.recovered || result.liveSession) return result;
+  if (!recoverKeepingCopies(readSessionLock2())) return result;
+  return { recovered: true, message: `Restored Claude Desktop. Files Relay could not verify were kept as *.relay-saved-* in ${getClaudeDesktopHome()}.` };
+}
 function recoverSession() {
   const state = inspectSessionLock();
-  if (state.status === "unreadable") {
-    safeCleanupStep("restore _meta.json", restoreMetaJson);
-    try {
-      rmSync7(getSessionLockPath2(), { force: true });
-    } catch {
-    }
-    return { recovered: true, message: "Cleared a corrupt claude-app session lock and restored shared config." };
+  if (state.status === "blocked") {
+    return { recovered: false, blocked: true, message: "Cannot safely read the claude-app session lock. Check it before retrying --restore." };
   }
   const lock = state.status === "valid" ? state.lock : null;
   if (lockHeldByAnotherLiveProcess(lock)) {
@@ -15743,20 +14877,20 @@ function recoverSession() {
       message: `Another relay-ai claude-app session is running (pid ${lock.pid}). Ctrl+C it first, then run --restore.`
     };
   }
-  if (lock) {
-    safeCleanupStep("restore _meta.json", restoreMetaJson);
-    safeCleanupStep("restore deploymentMode", () => restoreDeploymentModeFromLock(lock));
-    removeRelayAiConfig(lock.uuid);
-    try {
-      rmSync7(getSessionLockPath2(), { force: true });
-    } catch {
-    }
-  } else {
-    safeCleanupStep("restore _meta.json", restoreMetaJson);
+  let recovered = lock ? restoreOwnedSession(lock) : safeCleanupStep("restore _meta.json", restoreMetaJson);
+  if (recovered && state.status === "corrupt") {
+    recovered = inspectSessionLock().status === "corrupt" && removeSessionLock();
+  }
+  if (!recovered) {
+    return { recovered: false, blocked: true, message: "Could not restore Claude Desktop. Check the files and retry --restore." };
+  }
+  if (lock && launchedGateway?.uuid === lock.uuid) launchedGateway = void 0;
+  if (state.status === "corrupt") {
+    return { recovered: true, message: "Cleared a corrupt claude-app session lock and restored shared config." };
   }
   return { recovered: true, message: "Restored Claude Desktop relay-ai config." };
 }
-function waitForShutdown3() {
+function waitForShutdown3(signal) {
   return new Promise((resolve2) => {
     const cleanup = () => {
       process.removeListener("SIGINT", onSigint);
@@ -15772,34 +14906,28 @@ function waitForShutdown3() {
     };
     process.once("SIGINT", onSigint);
     process.once("SIGTERM", onSigterm);
+    signal?.addEventListener("abort", cleanup, { once: true });
   });
 }
 function cleanupSession(uuid) {
-  const state = inspectSessionLock();
-  const lock = state.status === "valid" ? state.lock : null;
-  const sharedStateIsOwnedElsewhere = lockHeldByAnotherLiveProcess(lock);
-  if (!sharedStateIsOwnedElsewhere) {
-    safeCleanupStep("restore _meta.json", restoreMetaJson);
-    safeCleanupStep("restore deploymentMode", () => restoreDeploymentModeFromLock(lock));
-    try {
-      rmSync7(getSessionLockPath2(), { force: true });
-    } catch {
-    }
+  const lock = readSessionLock2();
+  if (lock?.uuid === uuid) {
+    if (lock.pid === process.pid) restoreOwnedSession(lock);
+  } else {
+    safeCleanupStep("remove unreferenced gateway", () => removeRelayAiConfig(uuid, lock));
   }
-  const meta = readMetaJson();
-  const configIsReferenced = meta === null ? existsSync15(getMetaJsonPath()) : meta.appliedId === uuid || meta.entries.some((entry) => entry.id === uuid);
-  if (!sharedStateIsOwnedElsewhere || !configIsReferenced) {
-    removeRelayAiConfig(uuid);
-  }
+  if (launchedGateway?.uuid === uuid) launchedGateway = void 0;
 }
-function setupExitCleanup(uuid) {
-  process.on("exit", () => {
+function setupExitCleanup(uuid, signal) {
+  const onExit = () => {
     try {
       cleanupSession(uuid);
     } catch (err) {
       console.error(`[claude-app] cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-  });
+  };
+  process.once("exit", onExit);
+  signal?.addEventListener("abort", () => process.removeListener("exit", onExit), { once: true });
 }
 
 // src/claude-app.ts
@@ -15821,32 +14949,32 @@ var CLAUDE_APP_GATEWAY_OPTIONS = {
   longContextDisplay: "single-1m"
 };
 function claudeAppHelpText() {
-  return `${pc10.bold("relay-ai claude-app")} \u2014 launch Claude Desktop app in 3P mode with your registry providers
+  return `${pc9.bold("relay-ai claude-app")} \u2014 launch Claude Desktop app in 3P mode with your registry providers
 
-${pc10.bold("Usage:")}
+${pc9.bold("Usage:")}
   relay-ai claude-app [options]
   relay-ai claude-app --trace
   relay-ai claude-app --restore
   relay-ai claude-app --help
   relay-ai claude-app --version
 
-${pc10.bold("Options:")}
+${pc9.bold("Options:")}
   --trace      Write proxy debug logs to ~/.relay-ai/logs/
   --pool       Launch the shared free-model pool (requires relay-ai pool verify)
   --restore    Restore Claude Desktop config after an interrupted app session
   --help       Show this command help
   --version    Show version
 
-${pc10.bold("Description:")}
+${pc9.bold("Description:")}
   Picks a provider and model from ~/.relay-ai/providers.json, combines the selected model
   with your available saved favorites, patches Claude Desktop config (with backup + restore
   on Ctrl+C), starts a local Responses proxy, and opens the Claude Desktop app.
   Keep this terminal open while using Claude.
 
-${pc10.bold("Platforms:")}
+${pc9.bold("Platforms:")}
   macOS, Windows, and Linux.
 
-${pc10.bold("Cleanup:")}
+${pc9.bold("Cleanup:")}
   Ctrl+C stops the proxy and restores your previous Claude config.
   After a crash: relay-ai claude-app --restore
 `;
@@ -15860,7 +14988,7 @@ async function runClaudeAppCommand(args, boot) {
     return 0;
   }
   if (args.includes("--restore")) {
-    const result = recoverSession();
+    const result = recoverSessionForUser();
     console.log(result.message);
     return result.blocked || result.liveSession ? 1 : 0;
   }
@@ -15870,37 +14998,41 @@ async function runClaudeAppCommand(args, boot) {
   try {
     claudeAppSupported();
   } catch (err) {
-    console.error(pc10.red(String(err instanceof Error ? err.message : err)));
+    console.error(pc9.red(String(err instanceof Error ? err.message : err)));
     return 1;
   }
   const isTty = Boolean(process.stdin.isTTY);
   if (!isTty) {
-    console.error(pc10.red("relay-ai claude-app requires an interactive terminal."));
+    console.error(pc9.red("relay-ai claude-app requires an interactive terminal."));
     return 1;
   }
   if (isConcurrentLiveSession()) {
-    console.error(pc10.yellow(`Another relay-ai claude-app session may be running.`));
+    console.error(pc9.yellow(`Another relay-ai claude-app session may be running.`));
     console.error("Stop it with Ctrl+C in that terminal.");
     return 1;
   }
   if (hasStaleSession()) {
-    p15.log.warn("Recovered from an interrupted claude-app session.");
-    recoverSession();
+    const result = recoverSessionForUser();
+    if (!result.recovered) {
+      p13.log.error(result.message);
+      return 1;
+    }
+    p13.log.warn("Recovered from an interrupted claude-app session.");
   }
-  const catalogSpinner = p15.spinner();
+  const catalogSpinner = p13.spinner();
   catalogSpinner.start("Loading your providers...");
   let catalog;
   try {
     catalog = await fetchProviderCatalog({ agent: "codex-app" });
   } catch (err) {
     catalogSpinner.stop("");
-    console.error(pc10.red(String(err instanceof Error ? err.message : err)));
+    console.error(pc9.red(String(err instanceof Error ? err.message : err)));
     return 1;
   }
   catalogSpinner.stop("");
   const compatible = codexCompatibleProviders(providersForPicker(catalog), "claude-app");
   if (compatible.length === 0) {
-    p15.log.warn("No compatible providers in your registry.");
+    p13.log.warn("No compatible providers in your registry.");
     return 0;
   }
   const prefs = loadPreferences();
@@ -15914,16 +15046,16 @@ async function runClaudeAppCommand(args, boot) {
   let autoPool;
   if (prefs.freePool?.enabled === true || explicitPool) {
     try {
-      const poolProviders = await fetchProviderCatalog();
+      const poolProviders = await fetchPoolCatalog();
       autoPool = prepareClaudeAutoPool(prefs, poolProviders, Date.now(), { force: explicitPool });
       if (autoPool) await warnDisabledPoolMembers(poolProviders, autoPool.pool);
     } catch (err) {
-      p15.log.warn(`Relay Free Pool is enabled but could not be prepared: ${err instanceof Error ? err.message : String(err)}`);
+      p13.log.warn(`Relay Free Pool is enabled but could not be prepared: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   if (explicitPool) {
     if (!autoPool) {
-      p15.log.error("Relay Free Pool is not ready for Claude Desktop. Add a verified member with relay-ai pool verify or relay-ai ui (Free Pool).");
+      p13.log.error("Relay Free Pool is not ready for Claude Desktop. Add a verified member with relay-ai pool verify or relay-ai ui (Free Pool).");
       return 1;
     }
     startOnPool = true;
@@ -15935,7 +15067,7 @@ async function runClaudeAppCommand(args, boot) {
       providerForClaudePicker
     );
     if ("error" in bootSelection) {
-      p15.log.error(bootSelection.error);
+      p13.log.error(bootSelection.error);
       return 1;
     }
     activeProvider = bootSelection.provider;
@@ -15965,7 +15097,7 @@ async function runClaudeAppCommand(args, boot) {
         );
         if (favoriteStart === "back") continue providerPick;
         if (!favoriteStart) {
-          p15.log.warn("No saved Claude App favorites are currently available.");
+          p13.log.warn("No saved Claude App favorites are currently available.");
           return 0;
         }
         useFavorites = true;
@@ -15987,7 +15119,7 @@ async function runClaudeAppCommand(args, boot) {
     }
   }
   if (!startOnPool && (!activeProvider || !selectedModel)) {
-    p15.log.error("No Claude App launch model was selected.");
+    p13.log.error("No Claude App launch model was selected.");
     return 1;
   }
   const catalogLimit = MAX_MODEL_CATALOG - (autoPool ? 1 : 0);
@@ -15999,21 +15131,21 @@ async function runClaudeAppCommand(args, boot) {
     catalogLimit
   );
   if (!catalogResolution.ok) {
-    p15.log.error(catalogResolution.error);
+    p13.log.error(catalogResolution.error);
     return 1;
   }
   if (catalogResolution.droppedFavorites.length > 0) {
     const skipped = catalogResolution.droppedFavorites.map((favorite) => `${favorite.providerId}/${favorite.modelId}`).join(", ");
-    p15.log.warn(`Skipped unavailable or unauthorized favorite(s): ${skipped}`);
+    p13.log.warn(`Skipped unavailable or unauthorized favorite(s): ${skipped}`);
   }
   if (catalogResolution.capacitySkippedFavorites.length > 0) {
     const skipped = catalogResolution.capacitySkippedFavorites.map((favorite) => `${favorite.providerId}/${favorite.modelId}`).join(", ");
-    p15.log.warn(`Skipped favorite(s) beyond the ${MAX_MODEL_CATALOG}-model catalog limit: ${skipped}`);
+    p13.log.warn(`Skipped favorite(s) beyond the ${MAX_MODEL_CATALOG}-model catalog limit: ${skipped}`);
   }
   let cloudCodeBackend = null;
   let proxyHandle = null;
-  let sessionActive = false;
-  let uuid = "";
+  let uuid;
+  const lifetime = new AbortController();
   try {
     const builtCatalog = await buildClaudeAppServerCatalog(
       catalogResolution.entries,
@@ -16026,7 +15158,6 @@ async function runClaudeAppCommand(args, boot) {
       else serverModels.push(claudePoolServerModel(autoPool));
     }
     cloudCodeBackend = builtCatalog.backend;
-    backupMetaJson();
     proxyHandle = await startServer({
       host: "127.0.0.1",
       port: 0,
@@ -16039,17 +15170,10 @@ async function runClaudeAppCommand(args, boot) {
       pool: autoPool ? { runtime: autoPool.runtime, displayName: autoPool.displayName } : void 0,
       debugLogPath
     });
-    uuid = writeRelayAiConfig(proxyHandle.port);
-    const deploymentModeChange = applyDeploymentMode3p();
-    writeSessionLock2({
-      pid: process.pid,
-      startedAt: localIsoTimestamp(),
-      uuid,
-      proxyPort: proxyHandle.port,
-      ...deploymentModeChange ? { previousDeploymentMode: deploymentModeChange.previous } : {}
-    });
-    sessionActive = true;
-    setupExitCleanup(uuid);
+    const shutdown = waitForShutdown3(lifetime.signal);
+    const session = startSession(proxyHandle.port, localIsoTimestamp());
+    uuid = session.uuid;
+    setupExitCleanup(uuid, lifetime.signal);
     if (!startOnPool && activeProvider && selectedModel) {
       const prevRecent = prefs.recentModelsByProvider?.[activeProvider.id] ?? [];
       const updatedRecent = [selectedModel.id, ...prevRecent.filter((id) => id !== selectedModel.id)].slice(0, 3);
@@ -16060,67 +15184,71 @@ async function runClaudeAppCommand(args, boot) {
       });
     }
     console.log(`
-${pc10.green("\u2714")} Proxy started on port ${proxyHandle.port}`);
-    if (deploymentModeChange?.previous === "1p") {
-      p15.log.info("Claude Desktop was pinned to first-party mode; switched it to third-party for this session.");
+${pc9.green("\u2714")} Proxy started on port ${proxyHandle.port}`);
+    if (session.previousDeploymentMode === "1p") {
+      p13.log.info("Claude Desktop was pinned to first-party mode; switched it to third-party for this session.");
     }
     try {
-      await launchOrRestartClaudeApp();
+      const interrupted = await Promise.race([launchOrRestartClaudeApp(void 0, lifetime.signal), shutdown]);
+      if (interrupted) return 0;
     } catch (err) {
-      p15.log.warn(String(err instanceof Error ? err.message : err));
+      p13.log.warn(String(err instanceof Error ? err.message : err));
     }
     console.log(`
-${pc10.bold("Claude Desktop 3P Mode Active")}`);
+${pc9.bold("Claude Desktop 3P Mode Active")}`);
     if (startOnPool && autoPool) {
-      console.log(`${pc10.dim("Model:")}    ${autoPool.displayName}`);
-      console.log(`${pc10.dim("Provider:")} Relay Free Pool`);
+      console.log(`${pc9.dim("Model:")}    ${autoPool.displayName}`);
+      console.log(`${pc9.dim("Provider:")} Relay Free Pool`);
     } else if (activeProvider && selectedModel) {
-      console.log(`${pc10.dim("Model:")}    ${selectedModel.id}`);
-      console.log(`${pc10.dim("Provider:")} ${activeProvider.name}`);
+      console.log(`${pc9.dim("Model:")}    ${selectedModel.id}`);
+      console.log(`${pc9.dim("Provider:")} ${activeProvider.name}`);
     }
     if (serverModels.length > 1) {
       const parts = ["selected"];
       if (hasFavorites) parts.push("favorites");
       if (autoPool) parts.push(autoPool.displayName);
-      console.log(`${pc10.dim("Catalog:")}  ${serverModels.length} models (${parts.join(" + ")})`);
+      console.log(`${pc9.dim("Catalog:")}  ${serverModels.length} models (${parts.join(" + ")})`);
     }
-    console.log(`${pc10.cyan("Press Ctrl+C to stop and restore config.")}`);
+    console.log(`${pc9.cyan("Press Ctrl+C to stop and restore config.")}`);
     printUiUrlLast();
-    await waitForShutdown3();
+    const signal = await shutdown;
     console.log("");
     cleanupSession(uuid);
-    sessionActive = false;
-    if (cloudCodeBackend) cloudCodeBackend.handle.close();
-    if (isClaudeAppRunning()) {
-      const shouldClose = await p15.confirm({ message: "Claude Desktop is still running. Close it?" });
-      if (shouldClose && !p15.isCancel(shouldClose)) {
+    uuid = void 0;
+    if (signal === "sigint" && isClaudeAppRunning()) {
+      const shouldClose = await p13.confirm({ message: "Claude Desktop is still running. Close it?" });
+      if (shouldClose && !p13.isCancel(shouldClose)) {
         quitClaudeAppGracefully();
       }
     }
     return 0;
   } catch (err) {
-    if (proxyHandle) await proxyHandle.close();
-    if (sessionActive && uuid) {
-      cleanupSession(uuid);
-    }
-    if (cloudCodeBackend) cloudCodeBackend.handle.close();
-    p15.log.error(String(err instanceof Error ? err.message : err));
+    p13.log.error(String(err instanceof Error ? err.message : err));
     return 1;
+  } finally {
+    lifetime.abort();
+    if (uuid) cleanupSession(uuid);
+    try {
+      await proxyHandle?.close();
+    } catch (error) {
+      p13.log.warn(`Failed to close the Claude Desktop proxy: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    cloudCodeBackend?.handle.close();
   }
 }
 
 // src/ai-doc.ts
-import { existsSync as existsSync16, mkdirSync as mkdirSync10, readFileSync as readFileSync14, writeFileSync as writeFileSync10 } from "fs";
-import { homedir as homedir13 } from "os";
-import { join as join21 } from "path";
+import { existsSync as existsSync14, mkdirSync as mkdirSync9, readFileSync as readFileSync14, writeFileSync as writeFileSync9 } from "fs";
+import { homedir as homedir12 } from "os";
+import { join as join20 } from "path";
 var SKILL_DIR_NAME = "relay-ai-cli";
 var SKILL_INSTALL_DIRS = [
-  join21(getAppHome(), "skills"),
-  join21(homedir13(), ".claude", "skills"),
-  join21(homedir13(), ".agents", "skills"),
-  join21(homedir13(), ".codex", "skills"),
-  join21(homedir13(), ".cursor", "skills"),
-  join21(homedir13(), ".cursor", "skills-cursor")
+  join20(getAppHome(), "skills"),
+  join20(homedir12(), ".claude", "skills"),
+  join20(homedir12(), ".agents", "skills"),
+  join20(homedir12(), ".codex", "skills"),
+  join20(homedir12(), ".cursor", "skills"),
+  join20(homedir12(), ".cursor", "skills-cursor")
 ];
 function parseSkillVersion(content) {
   const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
@@ -16134,8 +15262,8 @@ function parseSkillVersion(content) {
   return null;
 }
 function readInstalledSkillVersion(skillDir) {
-  const skillPath = join21(skillDir, "SKILL.md");
-  if (!existsSync16(skillPath)) return null;
+  const skillPath = join20(skillDir, "SKILL.md");
+  if (!existsSync14(skillPath)) return null;
   try {
     const head = readFileSync14(skillPath, "utf-8").slice(0, 1024);
     return parseSkillVersion(head.includes("---", 4) ? head : `${head}
@@ -16147,8 +15275,8 @@ function readInstalledSkillVersion(skillDir) {
 }
 function skillInstallTargets() {
   return SKILL_INSTALL_DIRS.map((dir) => {
-    const skillDir = join21(dir, SKILL_DIR_NAME);
-    return { skillDir, skillPath: join21(skillDir, "SKILL.md") };
+    const skillDir = join20(dir, SKILL_DIR_NAME);
+    return { skillDir, skillPath: join20(skillDir, "SKILL.md") };
   });
 }
 function formatProviderModels(provider) {
@@ -16161,7 +15289,7 @@ function formatProviderModels(provider) {
 function buildLiveStateSection() {
   const prefs = loadPreferences();
   const registry = loadRegistry();
-  const enabled = registry.providers.filter((p17) => p17.enabled);
+  const enabled = registry.providers.filter((p15) => p15.enabled);
   const prefLines = [];
   if (prefs.lastProvider || prefs.lastModel) {
     prefLines.push(`  Claude last launch: provider=${prefs.lastProvider ?? "(none)"} model=${prefs.lastModel ?? "(none)"}`);
@@ -16169,18 +15297,15 @@ function buildLiveStateSection() {
   if (prefs.lastCodexProvider || prefs.lastCodexModel) {
     prefLines.push(`  Codex last launch:  provider=${prefs.lastCodexProvider ?? "(none)"} model=${prefs.lastCodexModel ?? "(none)"}`);
   }
-  if (prefs.lastGeminiProvider || prefs.lastGeminiModel) {
-    prefLines.push(`  Gemini last launch: provider=${prefs.lastGeminiProvider ?? "(none)"} model=${prefs.lastGeminiModel ?? "(none)"}`);
-  }
   if (prefs.favoriteModels?.length) {
     prefLines.push(`  Favorites (${prefs.favoriteModels.length}/${MAX_MODEL_CATALOG}):`);
     for (const f of prefs.favoriteModels) {
       prefLines.push(`    ${f.providerId} / ${f.modelId}`);
     }
   }
-  const providerBlocks = enabled.length === 0 ? ["  No registry providers configured. Built-in cloud: zen, go (OpenCode Zen/Go)."] : enabled.map((p17) => [
-    `  ${p17.name} (${p17.id}) \u2014 ${getProviderModels(p17).length} model(s)`,
-    formatProviderModels(p17)
+  const providerBlocks = enabled.length === 0 ? ["  No registry providers configured. Built-in cloud: zen, go (OpenCode Zen/Go)."] : enabled.map((p15) => [
+    `  ${p15.name} (${p15.id}) \u2014 ${getProviderModels(p15).length} model(s)`,
+    formatProviderModels(p15)
   ].join("\n"));
   return `
 ================================================================================
@@ -16216,7 +15341,7 @@ function staticAiDocBody() {
 RELAY-AI \u2014 AI AGENT REFERENCE (v${VERSION})
 ================================================================================
 
-relay-ai launches Claude Code, OpenAI Codex, Google Gemini CLI, and desktop apps
+relay-ai launches Claude Code, OpenAI Codex, Antigravity CLI, and desktop apps
 against YOUR provider registry (Groq, Mistral, OpenAI, Zen/Go, Ollama, custom endpoints, \u2026).
 It handles API translation, local proxies, env isolation, and model routing.
 
@@ -16271,14 +15396,13 @@ PREVIEW LAUNCH WITHOUT STARTING A SESSION:
 INTERACTIVE BROWSE (requires TTY \u2014 avoid in agent scripts):
   relay-ai claude          provider + model wizard
   relay-ai codex           provider + model wizard
-  relay-ai gemini          provider + model wizard
   relay-ai providers       provider management hub
 
 ================================================================================
 AGENT PLATFORM PATTERNS \u2014 MULTI-MODEL / ONE-SHOT QUERIES
 ================================================================================
 
-relay-ai is designed so agents can use Claude Code, Codex, or Gemini CLI as a PLATFORM:
+relay-ai is designed so agents can use Claude Code or Codex as a PLATFORM:
 run many models sequentially or in parallel shell jobs, each with a focused
 prompt, without interactive wizards.
 
@@ -16326,24 +15450,6 @@ OPENAI CODEX \u2014 NON-INTERACTIVE (exec / positional prompt)
     --provider <id>
     --model <id>        or provider__model-id slug
 
-GOOGLE GEMINI CLI \u2014 NON-INTERACTIVE (-p / --prompt)
-  Skips the provider/model wizard when:
-    \u2022 Both --provider and --model are set, OR
-    \u2022 Non-interactive args (-p / --prompt, -i / --prompt-interactive, or positional query)
-      and saved preferences exist
-
-  Examples:
-    relay-ai gemini --provider google --model gemini-2.5-flash -p "Review this file"
-    relay-ai gemini -p "What is the capital of France?"
-
-  Machine-readable stdout:
-    relay-ai gemini --provider google --model gemini-2.5-flash -p "task" -o json
-    relay-ai gemini --provider google --model gemini-2.5-flash -p "task" -o stream-json
-
-  Boot flags (relay-ai \u2014 NOT passed to Gemini):
-    --provider <id>
-    --model <id>        or provider__model-id slug
-
 MULTI-MODEL LOOP (shell pattern):
   for model in llama-3.3-70b-versatile mixtral-8x7b-32768; do
     relay-ai claude --provider groq --model "$model" -p "Same prompt for all models"
@@ -16353,13 +15459,9 @@ MULTI-MODEL LOOP (shell pattern):
     relay-ai codex --provider zen --model "$model" exec "Same task"
   done
 
-  for model in gemini-2.5-flash gemini-2.5-pro; do
-    relay-ai gemini --provider google --model "$model" -p "Same task"
-  done
-
 FAVORITES / MID-SESSION SWITCHING:
   relay-ai models              interactive favorites manager (max ${MAX_MODEL_CATALOG})
-  When favorites exist, interactive claude/codex/gemini launches expose /model switching.
+  When favorites exist, interactive claude/codex launches expose /model switching.
   Boot flags (--provider + --model) or print/exec/-p mode use SINGLE-MODEL launch
   (favorites catalog is skipped \u2014 better for agent one-shots).
   Exception: Claude --http-proxy combines the selected compatible model with
@@ -16372,7 +15474,7 @@ CODEX SUBAGENT / MIXED NATIVE MODE:
   Codex-marked child to the configured Codex SubAgent model.
   Enable native models alongside Relay with --with-native on codex/codex-app, or
   use the same option in the Relay UI launch card. Use --relay-only to opt out.
-  On macOS, codex-app --with-native keeps Send available for Relay models while the
+  On macOS, Windows and Linux, codex-app --with-native keeps Send available for Relay models while the
   signed-in ChatGPT plan is out of usage. The old --codex-usage-unlock flag is ignored.
 
 ================================================================================
@@ -16408,18 +15510,6 @@ CLAUDE CODE
     relay-ai claude --provider anthropic --model claude-sonnet-4-6 -p "review file.ts"
     relay-ai claude --http-proxy --provider moonshot --model kimi-k3 -p "review file.ts"
     relay-ai claude --dry-run --provider groq --model llama-3.3-70b-versatile
-
-GOOGLE GEMINI CLI
-  relay-ai gemini [relay-options] [gemini-flags]
-
-  Relay options:
-    --provider <id>    Boot provider (skip wizard with --model)
-    --model <id>       Boot model id or provider__model slug
-    --trace            Debug logs in ~/.relay-ai/logs/
-
-  Examples:
-    relay-ai gemini
-    relay-ai gemini --provider google --model gemini-2.5-flash -p "What is the capital of France?"
 
 OPENAI CODEX CLI
   relay-ai codex [relay-options] [codex-flags]
@@ -16459,7 +15549,7 @@ PROVIDERS REGISTRY
 
 MODELS / FAVORITES
   relay-ai models                 manage favoriteModels in config (alias: favorites)
-  Used for mid-session /model switching in interactive Claude/Codex/Gemini sessions.
+  Used for mid-session /model switching in interactive Claude/Codex sessions.
   relay-ai subagents              manage the separate one-model Codex SubAgent catalog.
 
 API GATEWAY (for tools that speak Anthropic/OpenAI HTTP)
@@ -16470,7 +15560,7 @@ RELAY FREE POOL (EXPERIMENTAL)
   One virtual model, "Relay Free Pool", backed by several zero-price models you add. Relay tries
   them strictly in your priority order and moves to the next only when one fails BEFORE any output
   reached the client (rate limit, timeout, error). No load balancing; free models differ in quality.
-  Where: every supported tool accepts --pool (claude, claude-app, codex, codex-app/chatgpt, gemini,
+  Where: every supported tool accepts --pool (claude, claude-app, codex, codex-app/chatgpt,
   agy, antigravity, antigravity-ide), plus embedded apps through Relay Core.
   Setup (nothing here sends a request unless it says so):
     relay-ai pool candidates [--search text]   free models available to add
@@ -16529,7 +15619,7 @@ DO:
 
 DO NOT:
   \u2022 Rely on interactive wizards in CI, scripts, or headless agent loops
-  \u2022 Pass --provider / --model to Claude, Codex, or Gemini directly \u2014 relay-ai consumes them
+  \u2022 Pass --provider / --model to Claude or Codex directly \u2014 relay-ai consumes them
   \u2022 Use Codex -p expecting print mode (it means --profile in Codex)
   \u2022 Assume favorites catalog in print/exec/-p mode \u2014 use explicit boot flags
   \u2022 Mutate settings files (e.g. ~/.claude/settings.json, ~/.codex/config.toml, ~/.gemini/config/config.json) \u2014 relay-ai uses env +
@@ -16546,7 +15636,6 @@ TROUBLESHOOTING
   relay-ai codex --restore         clean stale overlay after crash
   relay-ai claude --trace          proxy + Claude debug logs
   relay-ai codex --trace           proxy debug log on exit
-  relay-ai gemini --trace          proxy debug log on exit
   relay-ai providers list          verify provider ids
   relay-ai providers refresh-models  repopulate model cache
 
@@ -16585,7 +15674,7 @@ Human-readable guide: docs/AI-AGENTS.md in the relay-ai repo.
 ALEF AGENT INTEGRATION
 ================================================================================
 
-alef-agent shells out to relay-ai to run Claude Code, Codex, or Gemini CLI against any
+alef-agent shells out to relay-ai to run Claude Code or Codex against any
 provider in ~/.relay-ai/providers.json. relay-ai is a launcher + proxy; the
 child CLI owns NDJSON/JSONL on stdout.
 
@@ -16642,7 +15731,6 @@ ALEF CHECKLIST
   \u25A1 Always pass --provider + --model (or provider__model slug) \u2014 never rely on wizard
   \u25A1 Claude: --output-format stream-json (or json) with -p
   \u25A1 Codex: exec --json (not bare codex exec without --json if parsing stdout)
-  \u25A1 Gemini: -o json (or stream-json) with -p
   \u25A1 Parse stdout only; ignore stderr for JSONL/NDJSON stream
   \u25A1 Zen/Go: --provider zen explicitly + OPENCODE_API_KEY available
   \u25A1 Codex network: default danger-full-access \u2014 no extra -s needed for nlm/curl/npm
@@ -16716,8 +15804,8 @@ function installAiDoc(opts = {}) {
         result.skipped.push(skillPath);
         continue;
       }
-      mkdirSync10(skillDir, { recursive: true });
-      writeFileSync10(skillPath, doc, "utf-8");
+      mkdirSync9(skillDir, { recursive: true });
+      writeFileSync9(skillPath, doc, "utf-8");
       if (previous) {
         result.updated.push({ path: skillPath, fromVersion: previous });
       } else {
@@ -16878,16 +15966,16 @@ function buildHttpProxyChildEnv(baseEnv, proxyUrl, caCertPath) {
 // src/http-proxy/ca.ts
 import { randomBytes as randomBytes3, randomUUID as randomUUID7 } from "crypto";
 import {
-  chmodSync as chmodSync3,
-  existsSync as existsSync17,
-  mkdirSync as mkdirSync12,
+  chmodSync as chmodSync4,
+  existsSync as existsSync15,
+  mkdirSync as mkdirSync11,
   readFileSync as readFileSync15,
   readdirSync as readdirSync3,
   rmSync as rmSync8,
   statSync as statSync3,
-  writeFileSync as writeFileSync12
+  writeFileSync as writeFileSync11
 } from "fs";
-import { dirname as dirname10, join as join23, resolve } from "path";
+import { dirname as dirname10, join as join22, resolve } from "path";
 import forge from "node-forge";
 var SESSION_ROOT = "http-proxy-sessions";
 var OWNER_FILE = "owner.pid";
@@ -16907,16 +15995,16 @@ function processIsRunning(pid) {
   }
 }
 function cleanupStaleHttpProxySessions(appHome = getAppHome()) {
-  const root = join23(appHome, SESSION_ROOT);
-  if (!existsSync17(root)) return;
+  const root = join22(appHome, SESSION_ROOT);
+  if (!existsSync15(root)) return;
   const now = Date.now();
   for (const name of readdirSync3(root)) {
-    const sessionDir = join23(root, name);
+    const sessionDir = join22(root, name);
     try {
       const stat = statSync3(sessionDir);
       if (!stat.isDirectory()) continue;
-      const ownerPath = join23(sessionDir, OWNER_FILE);
-      if (!existsSync17(ownerPath)) {
+      const ownerPath = join22(sessionDir, OWNER_FILE);
+      if (!existsSync15(ownerPath)) {
         if (now - stat.mtimeMs > MID_CREATION_GRACE_MS) {
           rmSync8(sessionDir, { recursive: true, force: true });
         }
@@ -16938,13 +16026,13 @@ function cleanupStaleHttpProxySessions(appHome = getAppHome()) {
 }
 function createHttpProxyCertificates(appHome = getAppHome()) {
   cleanupStaleHttpProxySessions(appHome);
-  const root = join23(appHome, SESSION_ROOT);
-  mkdirSync12(root, { recursive: true, mode: 448 });
-  chmodSync3(root, 448);
-  const sessionDir = join23(root, randomUUID7());
-  mkdirSync12(sessionDir, { mode: 448 });
-  chmodSync3(sessionDir, 448);
-  writeFileSync12(join23(sessionDir, OWNER_FILE), `${process.pid}
+  const root = join22(appHome, SESSION_ROOT);
+  mkdirSync11(root, { recursive: true, mode: 448 });
+  chmodSync4(root, 448);
+  const sessionDir = join22(root, randomUUID7());
+  mkdirSync11(sessionDir, { mode: 448 });
+  chmodSync4(sessionDir, 448);
+  writeFileSync11(join22(sessionDir, OWNER_FILE), `${process.pid}
 `, { mode: 384 });
   try {
     const caKeys = forge.pki.rsa.generateKeyPair(2048);
@@ -16979,9 +16067,9 @@ function createHttpProxyCertificates(appHome = getAppHome()) {
     ]);
     server.sign(caKeys.privateKey, forge.md.sha256.create());
     const caCert = forge.pki.certificateToPem(ca);
-    const caCertPath = join23(sessionDir, "relay-ai-ca.pem");
-    writeFileSync12(caCertPath, caCert, { encoding: "utf8", mode: 384 });
-    chmodSync3(caCertPath, 384);
+    const caCertPath = join22(sessionDir, "relay-ai-ca.pem");
+    writeFileSync11(caCertPath, caCert, { encoding: "utf8", mode: 384 });
+    chmodSync4(caCertPath, 384);
     let cleaned = false;
     const cleanupOnExit = () => {
       if (cleaned) return;
@@ -17025,15 +16113,15 @@ function createHttpProxyCaBundle(relayCaCertPath, additionalCaCertPath) {
   const relayCa = readFileSync15(relayCaCertPath, "utf8").trimEnd();
   const additionalCa = readFileSync15(additionalCaCertPath, "utf8").trim();
   if (!additionalCa) return relayCaCertPath;
-  const combinedPath = join23(dirname10(relayCaCertPath), "combined-ca.pem");
-  writeFileSync12(
+  const combinedPath = join22(dirname10(relayCaCertPath), "combined-ca.pem");
+  writeFileSync11(
     combinedPath,
     `${relayCa}
 ${additionalCa}
 `,
     { encoding: "utf8", mode: 384 }
   );
-  chmodSync3(combinedPath, 384);
+  chmodSync4(combinedPath, 384);
   return combinedPath;
 }
 
@@ -17218,7 +16306,7 @@ function forwardToAdapter(req, res, rawBody, adapter) {
     upstream.end(rawBody);
   });
 }
-function fetchUpstreamModelsList(req, origin, rejectUnauthorized) {
+function fetchUpstreamModelsList(req, res, origin, rejectUnauthorized) {
   return new Promise((resolve2) => {
     const transport = origin.protocol === "https:" ? https : http2;
     const rawHeaders = requestHeadersWithoutProxyHeaders(req, ANTHROPIC_UPSTREAM_HOST);
@@ -17248,6 +16336,12 @@ function fetchUpstreamModelsList(req, origin, rejectUnauthorized) {
       });
       upstreamRes.once("error", () => resolve2(null));
     });
+    const cancel10 = () => {
+      upstream.destroy();
+      resolve2(null);
+    };
+    res.once("close", cancel10);
+    upstream.once("close", () => res.off("close", cancel10));
     upstream.once("error", () => resolve2(null));
     upstream.end();
   });
@@ -17332,11 +16426,14 @@ async function startHttpProxy(options) {
     const hasCatalog = options.routes.length > 0 || Boolean(options.pool);
     if (req.method === "GET" && modelsEndpoint && hasCatalog) {
       if (modelsEndpoint === "list") {
+        if (res.destroyed) return;
         const upstreamResult = await fetchUpstreamModelsList(
           req,
+          res,
           anthropicOrigin,
           options.anthropicRejectUnauthorized ?? true
         );
+        if (res.destroyed) return;
         const relayEntries = options.routes.filter((r) => Boolean(r.gatewayAliasId)).map((r) => formatAnthropicModelEntry(
           r.gatewayAliasId,
           r.displayName,
@@ -17357,8 +16454,11 @@ async function startHttpProxy(options) {
               }
               const responseBuffer = Buffer.from(JSON.stringify(parsed));
               const headers = { ...upstreamResult.headers };
-              delete headers["content-length"];
+              delete headers["transfer-encoding"];
+              delete headers.trailer;
               delete headers["content-encoding"];
+              delete headers.etag;
+              delete headers["last-modified"];
               headers["content-type"] = "application/json";
               headers["content-length"] = String(responseBuffer.length);
               res.writeHead(200, headers);
@@ -17958,36 +17058,6 @@ function parseArgs(args) {
     }
     return parsed2;
   }
-  if (first === "gemini") {
-    const parsed2 = emptyParsed("gemini");
-    for (let i = 0; i < rest.length; i += 1) {
-      const arg = rest[i];
-      if (arg === "--trace") {
-        parsed2.trace = true;
-        continue;
-      }
-      if (arg === "--pool") {
-        parsed2.pool = true;
-        continue;
-      }
-      if (arg === "--help" || arg === "-h") {
-        parsed2.showHelp = true;
-        continue;
-      }
-      if (arg === "--version" || arg === "-v") {
-        parsed2.showVersion = true;
-        continue;
-      }
-      const consumed = tryConsumeRelayLaunchFlag(arg, rest, i, parsed2);
-      if (consumed !== null) {
-        if ("error" in consumed) return parsed2;
-        i = consumed.next;
-        continue;
-      }
-      parsed2.claudeArgs.push(arg);
-    }
-    return parsed2;
-  }
   if (first === "agy") {
     const parsed2 = emptyParsed("agy");
     for (let i = 0; i < rest.length; i += 1) {
@@ -18076,7 +17146,7 @@ function parseArgs(args) {
   if (first !== "claude") {
     return {
       ...emptyParsed("root"),
-      error: first.startsWith("-") ? `Unknown root option: ${first}` : `Unknown command: ${first}`
+      error: first === "gemini" ? "Gemini CLI support was removed from relay-ai. Use Antigravity CLI instead: relay-ai agy" : first.startsWith("-") ? `Unknown root option: ${first}` : `Unknown command: ${first}`
     };
   }
   const parsed = emptyParsed("claude");
@@ -18115,17 +17185,16 @@ function parseArgs(args) {
   return parsed;
 }
 function rootHelpText() {
-  return `${pc11.bold("relay-ai")} v${VERSION}
+  return `${pc10.bold("relay-ai")} v${VERSION}
 Launch AI coding tools with OpenCode Zen / Go or local providers (Groq, Mistral,
 OpenAI, Gemini, Ollama, and more).
 
-${pc11.bold("Usage:")}
+${pc10.bold("Usage:")}
   relay-ai claude [options] [claude-flags]
   relay-ai claude-app [options]
   relay-ai codex [options] [codex-flags]
   relay-ai codex-app [options]
   relay-ai chatgpt [options]
-  relay-ai gemini [options] [gemini-flags]
   relay-ai agy [options] [agy-flags]
   relay-ai antigravity [options]
   relay-ai antigravity-ide [options]
@@ -18141,14 +17210,14 @@ ${pc11.bold("Usage:")}
   relay-ai --ai --install    Install or upgrade agent skill when version changed
   relay-ai --ai --install --force  Reinstall skill even if already current
 
-${pc11.bold("Root options:")}
+${pc10.bold("Root options:")}
   -h, --help       Show this help
   -v, --version    Show version
   --ai             Print the full reference for AI agents
   --ai --install   Install or upgrade the relay-ai agent skill
   --force          Reinstall the agent skill when used with --ai --install
 
-${pc11.bold("Commands:")}
+${pc10.bold("Commands:")}
   claude      Launch Claude Code \u2014 pick a provider from your registry
   models      Manage favorite models for mid-session /model switching (max ${MAX_MODEL_CATALOG})
   pool        Manage Relay Free Pool (experimental); pool --help lists actions and test costs
@@ -18157,7 +17226,6 @@ ${pc11.bold("Commands:")}
   providers   Add, import, and manage your AI providers
   server      Run a foreground API gateway (OpenCode Zen / Go and local providers)
   codex       Launch OpenAI Codex CLI with registry providers
-  gemini      Launch Google Gemini CLI with registry providers
   agy         Launch Antigravity CLI with registry providers
   antigravity Launch Antigravity app with registry providers (macOS)
   antigravity-ide  Launch Antigravity IDE with registry providers (macOS)
@@ -18165,25 +17233,24 @@ ${pc11.bold("Commands:")}
   chatgpt     Alias for codex-app
   claude-app  Launch Claude Desktop app with registry providers (macOS + Windows + Linux)
 
-${pc11.bold("Binary aliases:")}
+${pc10.bold("Binary aliases:")}
   relay       Same CLI as relay-ai (shortest)
   relayai     Same CLI as relay-ai (shorter to type)
 
-${pc11.bold("Favorites:")}
+${pc10.bold("Favorites:")}
   agy, antigravity, and antigravity-ide list the selected launch model at every
   effort level it supports, then your favorites (relay-ai favorites) at three
   effort levels each: medium and the two above it. Up to ${MAX_MODEL_CATALOG} entries.
 
-${pc11.bold("Migration:")}
+${pc10.bold("Migration:")}
   Bare relay-ai prints this help instead of launching Claude Code.
   Use relay-ai claude for the wizard and launcher.
 
-${pc11.bold("Examples:")}
+${pc10.bold("Examples:")}
   relay-ai claude
   relay-ai models
   relay-ai providers
   relay-ai codex
-  relay-ai gemini
   relay-ai agy
   relay-ai antigravity
   relay-ai antigravity-ide
@@ -18195,15 +17262,15 @@ ${pc11.bold("Examples:")}
   relay-ai claude -- --print "hello"`;
 }
 function claudeHelpText() {
-  return `${pc11.bold("relay-ai claude")} v${VERSION}
+  return `${pc10.bold("relay-ai claude")} v${VERSION}
 Launch Claude Code with OpenCode Zen, Go, or local providers as the API backend.
 
-${pc11.bold("Usage:")}
+${pc10.bold("Usage:")}
   relay-ai claude [options] [claude-flags]
   relay-ai claude --help
   relay-ai claude --version
 
-${pc11.bold("Options:")}
+${pc10.bold("Options:")}
   --dry-run    Run the wizard but show a preview instead of launching Claude Code
   --setup      Hint: use relay-ai providers to add or manage providers
   --trace      Write debug logs to ~/.relay-ai/logs/ and show errors on exit
@@ -18216,27 +17283,27 @@ ${pc11.bold("Options:")}
   --help       Show this command help
   --version    Show version
 
-${pc11.bold("Providers:")}
+${pc10.bold("Providers:")}
   Cloud (Zen/Go)  Requires OPENCODE_API_KEY \u2014 get one at https://opencode.ai/auth
   Registry        Configure with relay-ai providers add or import (Groq, Mistral,
                   Nvidia, DeepSeek, OpenAI, custom endpoints, etc.).
 
-${pc11.bold("Model switching:")}
+${pc10.bold("Model switching:")}
   Run relay-ai models to save favorites (max ${MAX_MODEL_CATALOG}).
   When favorites exist, launch starts a multi-route proxy and Claude Code /model
   lists your starting model plus favorites for live switching.
   With no favorites, launch uses a single model as before.
 
-${pc11.bold("Anthropic + Relay mode:")}
+${pc10.bold("Anthropic + Relay mode:")}
   --http-proxy keeps your normal Anthropic login and models available, then adds
   only the selected model and compatible favorites. The terminal prints the exact
   /model commands for switching; Relay models are not added to Claude's built-in picker.
 
-${pc11.bold("Note:")}
+${pc10.bold("Note:")}
   Claude Code may save the launched model to ~/.claude/settings.json.
   Bare claude later can still show that model \u2014 reset with claude --model sonnet.
 
-${pc11.bold("Examples:")}
+${pc10.bold("Examples:")}
   relay-ai claude
   relay-ai claude -c
   relay-ai claude --resume abc-123
@@ -18251,10 +17318,10 @@ ${pc11.bold("Examples:")}
   relay-ai claude -- --dangerously-skip-permissions`;
 }
 function serverHelpText() {
-  return `${pc11.bold("relay-ai server")} v${VERSION}
+  return `${pc10.bold("relay-ai server")} v${VERSION}
 Run a foreground API gateway for registry providers, Zen/Go, or Vertex AI.
 
-${pc11.bold("Usage:")}
+${pc10.bold("Usage:")}
   relay-ai server
   relay-ai server --quick
   relay-ai server --listen network --password <password>
@@ -18262,7 +17329,7 @@ ${pc11.bold("Usage:")}
   relay-ai server --help
   relay-ai server --version
 
-${pc11.bold("Options:")}
+${pc10.bold("Options:")}
   --quick, --saved             Start immediately from saved/default settings
   --listen local|network       One-run listen mode override
   --providers all|favorites|id1,id2
@@ -18274,7 +17341,7 @@ ${pc11.bold("Options:")}
   --vertex                     Use Claude on Google Vertex AI
   --trace                      Write debug logs to ~/.relay-ai/logs/ and show errors on exit
 
-${pc11.bold("Behavior:")}
+${pc10.bold("Behavior:")}
   Default: interactive wizard for exposed providers, discovery id masking (for
   Claude Desktop / Cowork), optional favorites-only catalog, then listen mode.
   Quick mode skips prompts and uses saved settings. Any one-run option also
@@ -18284,78 +17351,78 @@ ${pc11.bold("Behavior:")}
   local gcloud Application Default Credentials (no OpenCode API key).
   Binds to port 17645. Network mode asks for a server password.
 
-${pc11.bold("Container / env:")}
+${pc10.bold("Container / env:")}
   RELAY_AI_HOME               Config + providers directory (default: ~/.relay-ai)
   RELAY_AI_SERVER_PASSWORD    Network-mode gateway password (same as --password)
   OPENCODE_API_KEY            Zen/Go upstream key when those providers are exposed
   RELAY_AI_KEY_<PROVIDER>     Per-provider key override (e.g. RELAY_AI_KEY_GROQ)
   See docs/DOCKER.md for Docker Compose.
 
-${pc11.bold("Vertex env:")}
+${pc10.bold("Vertex env:")}
   ANTHROPIC_VERTEX_PROJECT_ID or GOOGLE_CLOUD_PROJECT \u2014 your GCP project
   GOOGLE_CLOUD_LOCATION or CLOUD_ML_REGION \u2014 region (default: global)
   Optional catalog: ~/.relay-ai/vertex-models.json (see assets/vertex-models.example.json)
 
-${pc11.bold("Endpoints:")}
+${pc10.bold("Endpoints:")}
   Anthropic-compatible:  ANTHROPIC_BASE_URL=http://127.0.0.1:17645/anthropic
   OpenAI-compatible:     OPENAI_BASE_URL=http://127.0.0.1:17645/openai/v1
   API key: use anything locally; use the server password in network mode.`;
 }
 function modelsHelpText(scope = "global") {
   if (scope === "codex-subagents") {
-    return `${pc11.bold("relay-ai subagents")} v${VERSION}
+    return `${pc10.bold("relay-ai subagents")} v${VERSION}
 Manage the separate Codex SubAgent model catalog.
 
-${pc11.bold("Usage:")}
+${pc10.bold("Usage:")}
   relay-ai subagents
   relay-ai subagents --help
   relay-ai subagents --version
 
-${pc11.bold("Behavior:")}
+${pc10.bold("Behavior:")}
   Starts empty and is managed independently from General Favorites.
   Search all models at once or browse models by provider.
   Select one model that Codex uses for every SubAgent in mixed mode.
   The Codex SubAgent is saved to ~/.relay-ai/config.json (max ${CODEX_SUBAGENT_MODEL_CAP}).`;
   }
-  return `${pc11.bold("relay-ai favorites")} v${VERSION}
+  return `${pc10.bold("relay-ai favorites")} v${VERSION}
 Manage favorite models for mid-session switching.
 
-${pc11.bold("Usage:")}
+${pc10.bold("Usage:")}
   relay-ai favorites
   relay-ai models
   relay-ai favorites --help
   relay-ai favorites --version
   relay-ai subagents
 
-${pc11.bold("Behavior:")}
+${pc10.bold("Behavior:")}
   Opens an interactive manager to add or remove favorites.
   Search all providers at once (paginated results) or browse one provider at a time.
   Pick from Zen, Go, or any provider in your registry.
   Global favorites are saved to ~/.relay-ai/config.json (max ${MAX_MODEL_CATALOG}).
   relay-ai subagents manages the Codex SubAgent (starts empty; does not sync with General Favorites).
 
-${pc11.bold("How it works:")}
-  Claude/Codex/Gemini/server use the global favorites list. The Codex SubAgent is a
+${pc10.bold("How it works:")}
+  Claude/Codex/server use the global favorites list. The Codex SubAgent is a
   separate model-only catalog used when Codex mixed mode is enabled.
   Favorites appear in supported /model switch menus.
   relay-ai agy, antigravity, and antigravity-ide use the same favorites. Antigravity
   has no effort control, so each model is listed once per effort level: every level
   for the launch model, three (medium and the two above it) for favorites.
 
-${pc11.bold("Examples:")}
+${pc10.bold("Examples:")}
   relay-ai favorites
   relay-ai claude    # switch menu active when favorites are set`;
 }
 function antigravityCliHelpText() {
-  return `${pc11.bold("relay-ai agy")} v${VERSION}
+  return `${pc10.bold("relay-ai agy")} v${VERSION}
 Launch Antigravity CLI with Relay AI provider registry.
 
-${pc11.bold("Usage:")}
+${pc10.bold("Usage:")}
   relay-ai agy [options] [agy-flags]
   relay-ai agy --help
   relay-ai agy --version
 
-${pc11.bold("Relay options:")}
+${pc10.bold("Relay options:")}
   --provider <id>    Use a specific provider (skip picker)
   --model <id>       Use a specific model (skip picker)
   --pool             Launch the shared free-model pool (requires relay-ai pool verify)
@@ -18363,26 +17430,26 @@ ${pc11.bold("Relay options:")}
   -h, --help         Show this help
   -v, --version      Show version
 
-${pc11.bold("How it works:")}
+${pc10.bold("How it works:")}
   Starts a local Cloud Code gateway, points agy at it via CLOUD_CODE_URL,
   and injects Relay AI models into Antigravity's native model picker.
   All Cloud Code traffic routes through Relay \u2014 no Google Cloud Code upstream.
 
-${pc11.bold("Examples:")}
+${pc10.bold("Examples:")}
   relay-ai agy
   relay-ai agy --provider zen --model deepseek-v4-flash-free
   relay-ai agy -p "fix this bug"`;
 }
 function antigravityIdeHelpText() {
-  return `${pc11.bold("relay-ai antigravity-ide")} v${VERSION}
+  return `${pc10.bold("relay-ai antigravity-ide")} v${VERSION}
 Launch Antigravity IDE with Relay AI provider registry.
 
-${pc11.bold("Usage:")}
+${pc10.bold("Usage:")}
   relay-ai antigravity-ide [options]
   relay-ai antigravity-ide --help
   relay-ai antigravity-ide --version
 
-${pc11.bold("Relay options:")}
+${pc10.bold("Relay options:")}
   --provider <id>    Use a specific provider (skip picker)
   --model <id>       Use a specific model (skip picker)
   --pool             Launch the shared free-model pool (requires relay-ai pool verify)
@@ -18392,29 +17459,29 @@ ${pc11.bold("Relay options:")}
   -h, --help         Show this help
   -v, --version      Show version
 
-${pc11.bold("How it works:")}
+${pc10.bold("How it works:")}
   Creates an isolated Relay-managed IDE profile, starts a local Cloud Code
   gateway, and injects Relay AI models into Antigravity's native picker.
   By default, the normal IDE profile is never modified. With --use-existing-profile,
   Relay temporarily applies its catalog to your normal profile and restores on exit.
 
-${pc11.bold("Platform:")}
+${pc10.bold("Platform:")}
   macOS (Apple Silicon) \u2014 other platforms coming after testing.
 
-${pc11.bold("Examples:")}
+${pc10.bold("Examples:")}
   relay-ai antigravity-ide
   relay-ai antigravity-ide --provider zen --model deepseek-v4-flash-free`;
 }
 function antigravityAppHelpText() {
-  return `${pc11.bold("relay-ai antigravity")} v${VERSION}
+  return `${pc10.bold("relay-ai antigravity")} v${VERSION}
 Launch Antigravity with Relay AI provider registry.
 
-${pc11.bold("Usage:")}
+${pc10.bold("Usage:")}
   relay-ai antigravity [options]
   relay-ai antigravity --help
   relay-ai antigravity --version
 
-${pc11.bold("Relay options:")}
+${pc10.bold("Relay options:")}
   --provider <id>    Use a specific provider (skip picker)
   --model <id>       Use a specific model (skip picker)
   --pool             Launch the shared free-model pool (requires relay-ai pool verify)
@@ -18422,19 +17489,19 @@ ${pc11.bold("Relay options:")}
   -h, --help         Show this help
   -v, --version      Show version
 
-${pc11.bold("How it works:")}
+${pc10.bold("How it works:")}
   Creates an isolated Relay-managed Antigravity profile, starts a local Cloud
   Code gateway, and injects Relay AI models into Antigravity's native picker.
   The normal Antigravity profile is never modified.
 
-${pc11.bold("Favorites:")}
+${pc10.bold("Favorites:")}
   Lists the selected launch model at every effort level it supports, then your
   favorites (relay-ai favorites) at three effort levels each. Up to ${MAX_MODEL_CATALOG} entries.
 
-${pc11.bold("Platform:")}
+${pc10.bold("Platform:")}
   macOS (Apple Silicon) \u2014 other platforms coming after testing.
 
-${pc11.bold("Examples:")}
+${pc10.bold("Examples:")}
   relay-ai antigravity
   relay-ai antigravity --provider zen --model deepseek-v4-flash-free`;
 }
@@ -18453,11 +17520,11 @@ async function launchClaudeViaCatalog(catalogRoutes, startingRoute, contextWindo
       autoPool ? { pool: { runtime: autoPool.runtime, displayName: autoPool.displayName, contextWindow: autoPool.contextWindow } } : {}
     );
     const catalogSize = catalogRoutes.length + (autoPool ? 1 : 0);
-    p16.log.info(
-      `Switch menu active \u2014 proxy on port ${proxyHandle.port} ` + pc11.dim(`(${catalogSize} model${catalogSize !== 1 ? "s" : ""} in /model)`)
+    p14.log.info(
+      `Switch menu active \u2014 proxy on port ${proxyHandle.port} ` + pc10.dim(`(${catalogSize} model${catalogSize !== 1 ? "s" : ""} in /model)`)
     );
   } catch (err) {
-    p16.log.error(`Failed to start proxy: ${err instanceof Error ? err.message : String(err)}`);
+    p14.log.error(`Failed to start proxy: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   }
   const childEnv = buildChildEnv(
@@ -18470,7 +17537,7 @@ async function launchClaudeViaCatalog(catalogRoutes, startingRoute, contextWindo
   );
   const debugLogPath = prepareClaudeTraceLog();
   const traceArgs = trace ? ["--debug-file", debugLogPath] : [];
-  if (trace) p16.log.info(`Debug log: ${debugLogPath}`);
+  if (trace) p14.log.info(`Debug log: ${debugLogPath}`);
   const exitCode = await launchClaude(
     childEnv,
     claudeCodeClientModelId(startingRoute.aliasId, contextWindow),
@@ -18489,10 +17556,10 @@ async function runModelsCommand(opts = {}) {
   const listItemLabel = subagentScope ? "Codex SubAgent model" : "favorite";
   const configKey = scope === "codex-subagents" ? "codexSubagentModels" : "favoriteModels";
   relayIntro(scopeName);
-  const spinner11 = p16.spinner();
-  spinner11.start("Loading providers...");
+  const spinner10 = p14.spinner();
+  spinner10.start("Loading providers...");
   const catalog = await fetchProviderCatalog();
-  spinner11.stop("");
+  spinner10.stop("");
   const pickedProviders = providersForPicker(catalog);
   const allProviders = scope === "codex-subagents" ? providersForCodexSubagents(pickedProviders) : pickedProviders;
   const favoriteProviders = allProviders.map((provider) => ({
@@ -18500,8 +17567,8 @@ async function runModelsCommand(opts = {}) {
     name: favoriteProviderDisplayName(provider)
   }));
   if (favoriteProviders.length === 0) {
-    p16.log.warn("No providers found.");
-    p16.log.info(`${pc11.dim("OpenCode Zen/Go is always available. Add providers with ")}${pc11.cyan("relay-ai providers")}${pc11.dim(".")}`);
+    p14.log.warn("No providers found.");
+    p14.log.info(`${pc10.dim("OpenCode Zen/Go is always available. Add providers with ")}${pc10.cyan("relay-ai providers")}${pc10.dim(".")}`);
     relayOutro("Done");
     return 0;
   }
@@ -18519,50 +17586,50 @@ async function runModelsCommand(opts = {}) {
     for (let i = 0; i < favorites.length; i++) {
       const fav = favorites[i];
       const entry = modelLookup.get(`${fav.providerId}:${fav.modelId}`);
-      const label = entry ? `${fmtEnabledStar(true)} ${fmtModel(entry.modelName)} ${pc11.dim(`(${entry.providerName})`)}` : pc11.dim(`\u2605 ${fav.modelId} \u2014 provider gone`);
+      const label = entry ? `${fmtEnabledStar(true)} ${fmtModel(entry.modelName)} ${pc10.dim(`(${entry.providerName})`)}` : pc10.dim(`\u2605 ${fav.modelId} \u2014 provider gone`);
       options.push({ value: `fav-${i}`, label, hint: "select to remove" });
     }
     const atCap = favorites.length >= maxFavorites;
     options.push({
       value: "__add__",
-      label: atCap ? pc11.dim(`+ Add a model \u2192 (limit of ${maxFavorites} reached)`) : pc11.cyan("+ Add a model \u2192"),
+      label: atCap ? pc10.dim(`+ Add a model \u2192 (limit of ${maxFavorites} reached)`) : pc10.cyan("+ Add a model \u2192"),
       hint: atCap ? `Remove a ${listItemLabel} first to make room` : `${allProviders.length} provider${allProviders.length !== 1 ? "s" : ""} available`
     });
     options.push({ value: "__done__", label: "Done", hint: "" });
     const header = favorites.length === 0 ? `${scopeName} (0/${maxFavorites})` : `${scopeName} (${favorites.length}/${maxFavorites}) \u2014 select to remove`;
-    const choice = await p16.select({
+    const choice = await p14.select({
       message: header,
       options,
       initialValue: "__done__"
     });
-    if (p16.isCancel(choice) || choice === "__done__") break;
+    if (p14.isCancel(choice) || choice === "__done__") break;
     if (choice === "__add__") {
       if (atCap) {
-        p16.log.warn(`Limit of ${maxFavorites} ${subagentScope ? "Codex SubAgent" : "favorites"} reached \u2014 remove one first.`);
+        p14.log.warn(`Limit of ${maxFavorites} ${subagentScope ? "Codex SubAgent" : "favorites"} reached \u2014 remove one first.`);
         continue;
       }
       const globalCount = buildGlobalFavoriteIndex(favoriteProviders).length;
-      const addPath = await p16.select({
+      const addPath = await p14.select({
         message: subagentScope ? "Add a Codex SubAgent model" : "Add a favorite",
         options: [
           {
             value: "global",
-            label: pc11.cyan(subagentScope ? "Search all models" : "Search all providers"),
+            label: pc10.cyan(subagentScope ? "Search all models" : "Search all providers"),
             hint: `${globalCount} models \xB7 ${favoriteProviders.length} provider${favoriteProviders.length !== 1 ? "s" : ""}`
           },
           {
             value: "free",
-            label: pc11.cyan("Search free models"),
+            label: pc10.cyan("Search free models"),
             hint: `${buildGlobalFavoriteIndex(favoriteProviders).filter((e) => e.model.isFree || e.model.freeStatus === "verified_free" || e.model.freeStatus === "free_provider").length} free/free-access models`
           },
           {
             value: "provider",
-            label: pc11.cyan("Browse by provider \u2192"),
+            label: pc10.cyan("Browse by provider \u2192"),
             hint: "Pick one provider first"
           }
         ]
       });
-      if (p16.isCancel(addPath)) continue;
+      if (p14.isCancel(addPath)) continue;
       let provider;
       let browsedMultiple = [];
       if (addPath === "global") {
@@ -18585,26 +17652,26 @@ async function runModelsCommand(opts = {}) {
         let currentInitialProvider = void 0;
         while (true) {
           const providerOptions = favoriteProviders.map((ap) => providerSelectOption(ap));
-          const pickedProviderId = await p16.select({
+          const pickedProviderId = await p14.select({
             message: "Which provider?",
             options: providerOptions,
             initialValue: currentInitialProvider
           });
-          if (p16.isCancel(pickedProviderId)) break;
+          if (p14.isCancel(pickedProviderId)) break;
           provider = favoriteProviders.find((ap) => ap.id === pickedProviderId);
           let modelsToPick = provider.models;
           if (provider.models.length > MODEL_SEARCH_THRESHOLD) {
-            const searchInput = await p16.text({
+            const searchInput = await p14.text({
               message: `Search ${provider.name} models (${provider.models.length} available):`,
               placeholder: "e.g. flash 3.6, claude, llama"
             });
-            if (p16.isCancel(searchInput)) {
+            if (p14.isCancel(searchInput)) {
               currentInitialProvider = provider.id;
               continue;
             }
             modelsToPick = filterModelsBySearch(provider.models, String(searchInput));
             if (modelsToPick.length === 0) {
-              p16.log.warn("No models match \u2014 try a different search");
+              p14.log.warn("No models match \u2014 try a different search");
               currentInitialProvider = provider.id;
               continue;
             }
@@ -18615,15 +17682,15 @@ async function runModelsCommand(opts = {}) {
             return {
               value: m.id,
               label: fmtModel(label, m.id),
-              hint: favorited ? pc11.yellow(`\u2605 already in ${listLabel}`) : ""
+              hint: favorited ? pc10.yellow(`\u2605 already in ${listLabel}`) : ""
             };
           });
-          const pickedModelIds = await p16.multiselect({
-            message: `Select models to add from ${provider.name} ${pc11.dim("(Space to select, Enter to confirm)")}`,
+          const pickedModelIds = await p14.multiselect({
+            message: `Select models to add from ${provider.name} ${pc10.dim("(Space to select, Enter to confirm)")}`,
             options: options2,
             required: false
           });
-          if (p16.isCancel(pickedModelIds)) {
+          if (p14.isCancel(pickedModelIds)) {
             currentInitialProvider = provider.id;
             continue;
           }
@@ -18658,27 +17725,27 @@ async function runModelsCommand(opts = {}) {
       if (addedModels.length > 0) {
         if (addedModels.length === 1) {
           const modelName = addedModels[0].name || addedModels[0].id;
-          p16.log.success(`Added ${modelName} (${provider.name}) to ${listLabel}.`);
+          p14.log.success(`Added ${modelName} (${provider.name}) to ${listLabel}.`);
         } else {
-          p16.log.success(`Added ${addedModels.length} models from ${provider.name} to ${listLabel}.`);
+          p14.log.success(`Added ${addedModels.length} models from ${provider.name} to ${listLabel}.`);
         }
       }
       if (duplicateCount > 0) {
-        p16.log.warn(`${duplicateCount} selected model(s) were already in ${listLabel}.`);
+        p14.log.warn(`${duplicateCount} selected model(s) were already in ${listLabel}.`);
       }
       if (limitReached) {
-        p16.log.warn(`Limit of ${maxFavorites} ${subagentScope ? "Codex SubAgent" : "favorites"} reached \u2014 some selected models could not be added.`);
+        p14.log.warn(`Limit of ${maxFavorites} ${subagentScope ? "Codex SubAgent" : "favorites"} reached \u2014 some selected models could not be added.`);
       }
     } else if (choice.startsWith("fav-")) {
       const idx = parseInt(choice.slice(4), 10);
       const fav = favorites[idx];
       const entry = modelLookup.get(`${fav.providerId}:${fav.modelId}`);
       const label = entry ? `${entry.modelName} (${entry.providerName})` : fav.modelId;
-      const confirmed = await p16.confirm({ message: `Remove ${label} from ${listLabel}?` });
-      if (p16.isCancel(confirmed) || !confirmed) continue;
+      const confirmed = await p14.confirm({ message: `Remove ${label} from ${listLabel}?` });
+      if (p14.isCancel(confirmed) || !confirmed) continue;
       favorites = removeFavorite(favorites, fav);
       favoritesDirty = true;
-      p16.log.success(`Removed ${label} from ${listLabel}.`);
+      p14.log.success(`Removed ${label} from ${listLabel}.`);
     }
   }
   if (favoritesDirty) {
@@ -18687,7 +17754,7 @@ async function runModelsCommand(opts = {}) {
   const summary = subagentScope ? favorites.length === 0 ? "No Codex SubAgent configured" : `${favorites.length} Codex SubAgent model${favorites.length !== 1 ? "s" : ""} saved` : favorites.length === 0 ? "No favorites saved" : `${favorites.length} favorite${favorites.length !== 1 ? "s" : ""} saved`;
   relayOutro(
     summary,
-    favorites.length === 0 ? pc11.dim("Launch uses single-model mode") : subagentScope ? pc11.cyan("Codex will use this model for every Relay SubAgent") : pc11.cyan("/model menu ready on next launch")
+    favorites.length === 0 ? pc10.dim("Launch uses single-model mode") : subagentScope ? pc10.cyan("Codex will use this model for every Relay SubAgent") : pc10.cyan("/model menu ready on next launch")
   );
   return 0;
 }
@@ -18698,7 +17765,7 @@ async function runClaudeCommand(parsed) {
   setAgentStdoutMode(agentStdout);
   const claudePath = findClaudeBinary();
   if (!claudePath) {
-    console.error(pc11.red("\nError: claude binary not found on PATH.\n"));
+    console.error(pc10.red("\nError: claude binary not found on PATH.\n"));
     console.error("Install Claude Code:");
     console.error("  npm install -g @anthropic-ai/claude-code\n");
     return 1;
@@ -18707,20 +17774,20 @@ async function runClaudeCommand(parsed) {
   if (parsed.claudePool && !claudePoolWithNative) {
     const pool = parseFreePool(loadPreferences().freePool);
     if (pool.members.length === 0) {
-      console.error(pc11.red("No free pool members. Add one with: relay-ai pool add <provider-account> <model>"));
+      console.error(pc10.red("No free pool members. Add one with: relay-ai pool add <provider-account> <model>"));
       return 1;
     }
     const fresh = pool.receipts.filter((receipt) => receiptInForce(receipt, Date.now()));
     if (fresh.length === 0) {
-      console.error(pc11.red("No verified free pool members. Run: relay-ai pool verify"));
-      return 1;
-    }
-    const entry = poolCatalogEntry(pool, pool.receipts, "claude");
-    if (!entry) {
-      console.error(pc11.red("No verified free pool member is currently Claude-compatible. Run: relay-ai pool verify"));
+      console.error(pc10.red("No verified free pool members. Run: relay-ai pool verify"));
       return 1;
     }
     if (dryRun) {
+      const entry = poolCatalogEntry(pool, pool.receipts, "claude");
+      if (!entry) {
+        console.error(pc10.red("No verified free pool member is currently Claude-compatible. Run: relay-ai pool verify"));
+        return 1;
+      }
       console.log("Free pool mode: " + pool.members.length + " member(s), " + fresh.length + " verified receipt(s).");
       console.log("Would launch Claude Code against " + entry.id + " with a " + entry.context_window + "-token window.");
       return 0;
@@ -18729,44 +17796,36 @@ async function runClaudeCommand(parsed) {
     try {
       poolSession = acquireClaudePoolSessionLock();
     } catch (err) {
-      console.error(pc11.red("Could not reserve this Claude pool session: " + (err instanceof Error ? err.message : String(err))));
+      console.error(pc10.red("Could not reserve this Claude pool session: " + (err instanceof Error ? err.message : String(err))));
       return 1;
     }
     if (!poolSession.ok) {
       if (poolSession.reason === "unreadable") {
-        console.error(pc11.red("The Claude pool session lock is unreadable. Remove " + getClaudePoolSessionLockPath() + " and retry."));
+        console.error(pc10.red("The Claude pool session lock is unreadable. Remove " + getClaudePoolSessionLockPath() + " and retry."));
       } else {
-        console.error(pc11.yellow("Another relay-ai claude --pool session is running (pid " + poolSession.pid + ")."));
+        console.error(pc10.yellow("Another relay-ai claude --pool session is running (pid " + poolSession.pid + ")."));
       }
       return 1;
     }
     try {
       let providers;
       try {
-        providers = await fetchProviderCatalog();
+        providers = await fetchPoolCatalog();
       } catch (err) {
-        console.error(pc11.red(String(err instanceof Error ? err.message : err)));
+        console.error(pc10.red(String(err instanceof Error ? err.message : err)));
         return 1;
       }
-      const health = new PoolHealthStore();
-      await warnDisabledPoolMembers(providers, pool, health);
-      const runtime = new ClaudePoolRuntime(pool, (body, signal, sessionId, onSkip) => prepareClaudePoolRoutes({
-        pool,
-        providers,
-        receipts: pool.receipts,
-        body,
-        signal,
-        sessionId,
-        health,
-        onSkip
-      }));
+      const prepared = prepareClaudeAutoPool({ freePool: pool }, providers, Date.now(), { force: true });
+      if (!prepared) {
+        console.error(pc10.red("No verified free pool member is currently Claude-compatible. Run: relay-ai pool verify"));
+        return 1;
+      }
+      await warnDisabledPoolMembers(providers, pool);
       let handle;
       try {
-        handle = await startProxyCatalog([], CLAUDE_POOL_MODEL_ID, trace, {
-          pool: { runtime, displayName: entry.display_name, contextWindow: entry.context_window }
-        });
+        handle = await startProxyCatalog([], CLAUDE_POOL_MODEL_ID, trace, { pool: prepared });
       } catch (err) {
-        p16.log.error("Failed to start free pool proxy: " + (err instanceof Error ? err.message : String(err)));
+        p14.log.error("Failed to start free pool proxy: " + (err instanceof Error ? err.message : String(err)));
         return 1;
       }
       try {
@@ -18775,19 +17834,19 @@ async function runClaudeCommand(parsed) {
           CLAUDE_POOL_MODEL_ID,
           handle.token,
           handle.port,
-          entry.context_window,
+          prepared.contextWindow,
           true
         );
         const debugLogPath2 = prepareClaudeTraceLog();
         const traceArgs2 = trace ? ["--debug-file", debugLogPath2] : [];
-        if (trace) p16.log.info("Debug log: " + debugLogPath2);
+        if (trace) p14.log.info("Debug log: " + debugLogPath2);
         if (!agentStdout) {
-          p16.log.info("Free pool mode - " + pool.members.length + " member(s), " + fresh.length + " verified receipt(s).");
-          p16.log.info("Proxy on port " + handle.port);
+          p14.log.info("Free pool mode - " + pool.members.length + " member(s), " + fresh.length + " verified receipt(s).");
+          p14.log.info("Proxy on port " + handle.port);
         }
         const exitCode2 = await launchClaude(
           childEnv2,
-          claudeCodeClientModelId(CLAUDE_POOL_MODEL_ID, entry.context_window),
+          claudeCodeClientModelId(CLAUDE_POOL_MODEL_ID, prepared.contextWindow),
           [...traceArgs2, ...claudeArgs]
         );
         if (trace) printTraceLog(debugLogPath2);
@@ -18810,7 +17869,7 @@ async function runClaudeCommand(parsed) {
     prefs
   });
   if (launchPlan.error) {
-    console.error(pc11.red(`
+    console.error(pc10.red(`
 Error: ${launchPlan.error}
 `));
     return 1;
@@ -18818,7 +17877,7 @@ Error: ${launchPlan.error}
   let switchMenuActive = favorites.length > 0 && !launchPlan.skip;
   if (!launchAllowsNonTty(launchPlan, httpProxyOnly) && !process.stdin.isTTY) {
     console.error(
-      pc11.red(
+      pc10.red(
         "relay-ai claude requires an interactive terminal (or use --provider and --model for non-interactive launch)."
       )
     );
@@ -18826,7 +17885,7 @@ Error: ${launchPlan.error}
   }
   if (!agentStdout) relayIntro("Claude Code");
   if (setup && !dryRun && !agentStdout) {
-    p16.log.info("Provider setup now lives in relay-ai providers \u2014 opening that next is recommended.");
+    p14.log.info("Provider setup now lives in relay-ai providers \u2014 opening that next is recommended.");
   }
   if (!httpProxyOnly && !dryRun && await needsFirstRunSetup()) {
     const firstRun = await runFirstRunWizard(trace);
@@ -18837,25 +17896,25 @@ Error: ${launchPlan.error}
     try {
       catalog = await fetchProviderCatalog();
     } catch (err) {
-      console.error(pc11.red(String(err instanceof Error ? err.message : err)));
+      console.error(pc10.red(String(err instanceof Error ? err.message : err)));
       return 1;
     }
   } else {
-    const catalogSpinner = p16.spinner();
+    const catalogSpinner = p14.spinner();
     catalogSpinner.start("Loading your providers...");
     try {
       catalog = await fetchProviderCatalog();
     } catch (err) {
       catalogSpinner.stop("");
-      console.error(pc11.red(String(err instanceof Error ? err.message : err)));
+      console.error(pc10.red(String(err instanceof Error ? err.message : err)));
       return 1;
     }
     catalogSpinner.stop("");
   }
   const allProviders = providersForTarget(providersForPicker(catalog), "claude");
   if (allProviders.length === 0 && !httpProxyOnly) {
-    p16.log.warn("No providers available.");
-    p16.log.info(pc11.dim("Run relay-ai providers add or import to get started."));
+    p14.log.warn("No providers available.");
+    p14.log.info(pc10.dim("Run relay-ai providers add or import to get started."));
     return 0;
   }
   const autoPool = dryRun || parsed.claudePool && !claudePoolWithNative ? void 0 : prepareClaudeAutoPool(prefs, catalog, Date.now(), { force: claudePoolWithNative });
@@ -18863,24 +17922,24 @@ Error: ${launchPlan.error}
   if (autoPool) switchMenuActive = true;
   const runTransparentProxy = async (selected, startOnPool = false) => {
     if (startOnPool && !autoPool) {
-      console.error(pc11.red("No verified free pool member is currently Claude-compatible. Run: relay-ai pool verify"));
+      console.error(pc10.red("No verified free pool member is currently Claude-compatible. Run: relay-ai pool verify"));
       return 1;
     }
     if (dryRun) {
       console.log("");
-      console.log(pc11.bold(pc11.cyan("  DRY RUN \u2014 would keep Anthropic and add Relay models:")));
+      console.log(pc10.bold(pc10.cyan("  DRY RUN \u2014 would keep Anthropic and add Relay models:")));
       console.log("");
-      console.log(`  ${pc11.bold("Anthropic:")} normal Claude Code login and models`);
-      console.log(`  ${pc11.bold("Selected:")}  ${startOnPool ? autoPool.displayName : selected ? `${selected.providerId} / ${selected.modelId}` : "(none)"}`);
-      console.log(`  ${pc11.bold("Favorites:")} ${favorites.length} saved`);
+      console.log(`  ${pc10.bold("Anthropic:")} normal Claude Code login and models`);
+      console.log(`  ${pc10.bold("Selected:")}  ${startOnPool ? autoPool.displayName : selected ? `${selected.providerId} / ${selected.modelId}` : "(none)"}`);
+      console.log(`  ${pc10.bold("Favorites:")} ${favorites.length} saved`);
       console.log("");
-      console.log(pc11.dim("  (dry run complete \u2014 Claude Code was NOT launched)"));
+      console.log(pc10.dim("  (dry run complete \u2014 Claude Code was NOT launched)"));
       console.log("");
       return 0;
     }
     const debugLogPath2 = prepareClaudeTraceLog();
     const traceArgs2 = trace ? ["--debug-file", debugLogPath2] : [];
-    if (trace && !agentStdout) p16.log.info(`Debug log: ${debugLogPath2}`);
+    if (trace && !agentStdout) p14.log.info(`Debug log: ${debugLogPath2}`);
     try {
       const result = await launchClaudeWithHttpProxy({
         providers: catalog,
@@ -18894,26 +17953,26 @@ Error: ${launchPlan.error}
         onProxyReady: (proxy) => {
           if (agentStdout) return;
           const count = proxy.handle.modelIds.length;
-          p16.log.info(
+          p14.log.info(
             count === 0 ? "Secure Anthropic passthrough ready; no compatible Relay models were added." : `Secure Anthropic passthrough ready with ${count} Relay model${count === 1 ? "" : "s"}.`
           );
-          for (const modelId of proxy.handle.modelIds) p16.log.message(pc11.dim(`  /model ${modelId}`));
+          for (const modelId of proxy.handle.modelIds) p14.log.message(pc10.dim(`  /model ${modelId}`));
         }
       });
       if (!agentStdout && result.proxy.loaded.unavailable.length > 0) {
-        p16.log.warn(
+        p14.log.warn(
           `${result.proxy.loaded.unavailable.length} favorite${result.proxy.loaded.unavailable.length === 1 ? "" : "s"} unavailable or missing credentials.`
         );
       }
       if (!agentStdout && result.proxy.loaded.unsupported.length > 0) {
-        p16.log.warn(
+        p14.log.warn(
           `${result.proxy.loaded.unsupported.length} incompatible favorite${result.proxy.loaded.unsupported.length === 1 ? "" : "s"} skipped.`
         );
       }
       if (trace) printTraceLog(debugLogPath2);
       return result.exitCode;
     } catch (error) {
-      p16.log.error(
+      p14.log.error(
         `Could not start secure Anthropic + Relay mode: ${error instanceof Error ? error.message : String(error)}`
       );
       return 1;
@@ -18948,7 +18007,7 @@ Error: ${launchPlan.error}
   if (launchPlan.skip && launchPlan.target) {
     const resolved = findProviderAndModel(allProviders, launchPlan.target);
     if (!resolved) {
-      p16.log.error(
+      p14.log.error(
         `Provider/model not found: ${launchPlan.target.providerId} / ${launchPlan.target.modelId}`
       );
       return 1;
@@ -18956,19 +18015,19 @@ Error: ${launchPlan.error}
     activeProvider = resolved.provider;
     selectedModel = resolved.model;
     if (!agentStdout) {
-      p16.log.step(`Using ${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} (${activeProvider.name})`);
+      p14.log.step(`Using ${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} (${activeProvider.name})`);
     }
     if (!dryRun) recordLaunchSelection("claude", activeProvider.id, selectedModel.id, prefs);
   } else {
     let currentInitialProvider = initialProvider;
     while (true) {
-      const chosen = await p16.select({
+      const chosen = await p14.select({
         message: "Which provider?",
         options: providerOptions,
         initialValue: currentInitialProvider
       });
-      if (p16.isCancel(chosen)) {
-        p16.cancel("Cancelled.");
+      if (p14.isCancel(chosen)) {
+        p14.cancel("Cancelled.");
         return 0;
       }
       const providerChoice = chosen;
@@ -18980,12 +18039,12 @@ Error: ${launchPlan.error}
         const favoriteRoutes = favorites.map((fav) => resolvePoolFavorite(fav.providerId, fav.modelId)).filter((route) => route !== void 0).slice(0, MAX_MODEL_CATALOG - 1);
         if (dryRun) {
           console.log("");
-          console.log(pc11.bold(pc11.cyan("  DRY RUN \u2014 would execute (Relay Free Pool start):")));
+          console.log(pc10.bold(pc10.cyan("  DRY RUN \u2014 would execute (Relay Free Pool start):")));
           console.log("");
-          console.log(`  ${pc11.bold("Starting model:")} ${autoPool.displayName}`);
-          console.log(`  ${pc11.bold("/model catalog:")} ${favoriteRoutes.length + 1} model(s)`);
+          console.log(`  ${pc10.bold("Starting model:")} ${autoPool.displayName}`);
+          console.log(`  ${pc10.bold("/model catalog:")} ${favoriteRoutes.length + 1} model(s)`);
           console.log("");
-          console.log(pc11.dim("  (dry run complete \u2014 Claude Code was NOT launched)"));
+          console.log(pc10.dim("  (dry run complete \u2014 Claude Code was NOT launched)"));
           console.log("");
           return 0;
         }
@@ -19017,7 +18076,7 @@ Error: ${launchPlan.error}
           continue;
         }
         if (!favStart) {
-          p16.log.warn("No saved favorites are currently available.");
+          p14.log.warn("No saved favorites are currently available.");
           return 0;
         }
         activeProvider = favStart.provider;
@@ -19048,7 +18107,7 @@ Error: ${launchPlan.error}
     if (supportsClaudeTransparentMode(selectedModel)) {
       useHttpProxy = true;
     } else {
-      p16.log.info(`${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} can't run alongside your normal Claude models, so this launch uses Relay models only.`);
+      p14.log.info(`${selectedModel.customDisplayName || selectedModel.name || selectedModel.id} can't run alongside your normal Claude models, so this launch uses Relay models only.`);
     }
   }
   if (useHttpProxy) {
@@ -19065,27 +18124,27 @@ Error: ${launchPlan.error}
     );
     const startingRoute = resolveRoute(activeProvider.id, selectedModel.id) ?? null;
     if (!startingRoute) {
-      p16.log.error("Could not resolve a proxy route for the selected model.");
+      p14.log.error("Could not resolve a proxy route for the selected model.");
       return 1;
     }
     const { routes: catalogRoutes, droppedFavorites } = buildCatalogRoutes(startingRoute, favorites, resolveRoute);
     if (droppedFavorites.length > 0) {
-      p16.log.warn(
+      p14.log.warn(
         `Skipping ${droppedFavorites.length} favorite${droppedFavorites.length === 1 ? "" : "s"} that are no longer available in /model`
       );
     }
     if (dryRun) {
       const endpoint = selectedModel.baseUrl ?? selectedModel.completionsUrl ?? "(unknown)";
       console.log("");
-      console.log(pc11.bold(pc11.cyan("  DRY RUN \u2014 would execute (switch-menu mode):")));
+      console.log(pc10.bold(pc10.cyan("  DRY RUN \u2014 would execute (switch-menu mode):")));
       console.log("");
-      console.log(`  ${pc11.bold("Provider:")}      ${activeProvider.name}`);
-      console.log(`  ${pc11.bold("Starting model:")} ${selectedModel.id}`);
-      console.log(`  ${pc11.bold("Endpoint:")}      ${endpoint}`);
-      console.log(`  ${pc11.bold("/model catalog:")} ${catalogRoutes.length} model(s)`);
-      catalogRoutes.forEach((r) => console.log(`    ${pc11.dim(r.displayName)}`));
+      console.log(`  ${pc10.bold("Provider:")}      ${activeProvider.name}`);
+      console.log(`  ${pc10.bold("Starting model:")} ${selectedModel.id}`);
+      console.log(`  ${pc10.bold("Endpoint:")}      ${endpoint}`);
+      console.log(`  ${pc10.bold("/model catalog:")} ${catalogRoutes.length} model(s)`);
+      catalogRoutes.forEach((r) => console.log(`    ${pc10.dim(r.displayName)}`));
       console.log("");
-      console.log(pc11.dim("  (dry run complete \u2014 Claude Code was NOT launched)"));
+      console.log(pc10.dim("  (dry run complete \u2014 Claude Code was NOT launched)"));
       console.log("");
       return 0;
     }
@@ -19102,21 +18161,21 @@ Error: ${launchPlan.error}
     const formatDesc = selectedModel.modelFormat === "anthropic" ? "direct passthrough" : "via SDK adapter proxy";
     const endpoint = selectedModel.modelFormat === "anthropic" ? selectedModel.baseUrl ?? "(unknown)" : selectedModel.npm ?? "SDK";
     console.log("");
-    console.log(pc11.bold(pc11.cyan("  DRY RUN \u2014 would execute:")));
+    console.log(pc10.bold(pc10.cyan("  DRY RUN \u2014 would execute:")));
     console.log("");
-    console.log(`  ${pc11.bold("Provider:")}  ${activeProvider.name}`);
-    console.log(`  ${pc11.bold("Model:")}     ${selectedModel.id}`);
-    console.log(`  ${pc11.bold("Format:")}    ${selectedModel.modelFormat} (${formatDesc})`);
-    console.log(`  ${pc11.bold(selectedModel.modelFormat === "anthropic" ? "Endpoint:" : "SDK npm:")} ${endpoint}`);
-    console.log(`  ${pc11.bold("Key:")}       ${activeProvider.name} provider key`);
+    console.log(`  ${pc10.bold("Provider:")}  ${activeProvider.name}`);
+    console.log(`  ${pc10.bold("Model:")}     ${selectedModel.id}`);
+    console.log(`  ${pc10.bold("Format:")}    ${selectedModel.modelFormat} (${formatDesc})`);
+    console.log(`  ${pc10.bold(selectedModel.modelFormat === "anthropic" ? "Endpoint:" : "SDK npm:")} ${endpoint}`);
+    console.log(`  ${pc10.bold("Key:")}       ${activeProvider.name} provider key`);
     console.log("");
-    console.log(pc11.dim("  (dry run complete \u2014 Claude Code was NOT launched)"));
+    console.log(pc10.dim("  (dry run complete \u2014 Claude Code was NOT launched)"));
     console.log("");
     return 0;
   }
   const launchApiKey = await resolveLocalProviderApiKey(activeProvider);
   if (!launchApiKey?.trim()) {
-    p16.log.error(
+    p14.log.error(
       `No credential found for ${activeProvider.name}. Add a key with relay-ai providers or set OPENCODE_API_KEY.`
     );
     return 1;
@@ -19128,7 +18187,7 @@ Error: ${launchPlan.error}
   const isOAuthAnthropic = selectedModel.modelFormat === "anthropic" && activeProvider.authType === "oauth" && !isAntigravityOAuth;
   const poolStartRoute = autoPool ? localModelToRoute(activeProvider, selectedModel) : null;
   if (autoPool && !poolStartRoute) {
-    p16.log.warn("Relay Free Pool skipped for this launch: the selected model has no proxy route.");
+    p14.log.warn("Relay Free Pool skipped for this launch: the selected model has no proxy route.");
   }
   if (autoPool && poolStartRoute) {
     try {
@@ -19136,10 +18195,10 @@ Error: ${launchPlan.error}
         pool: { runtime: autoPool.runtime, displayName: autoPool.displayName, contextWindow: autoPool.contextWindow }
       });
       if (!isAgentStdoutMode()) {
-        p16.log.info(`Relay Free Pool added to the catalog (proxy port ${proxyHandle.port}).`);
+        p14.log.info(`Relay Free Pool added to the catalog (proxy port ${proxyHandle.port}).`);
       }
     } catch (err) {
-      p16.log.error(`Failed to start catalog proxy: ${err instanceof Error ? err.message : String(err)}`);
+      p14.log.error(`Failed to start catalog proxy: ${err instanceof Error ? err.message : String(err)}`);
       return 1;
     }
     launchClaudeModelId = poolStartRoute.aliasId;
@@ -19166,9 +18225,9 @@ Error: ${launchPlan.error}
         },
         launchApiKey
       );
-      if (!isAgentStdoutMode()) p16.log.info(`Cloud Code proxy started on port ${proxyHandle.port}`);
+      if (!isAgentStdoutMode()) p14.log.info(`Cloud Code proxy started on port ${proxyHandle.port}`);
     } catch (err) {
-      p16.log.error(`Failed to start Cloud Code proxy: ${err instanceof Error ? err.message : String(err)}`);
+      p14.log.error(`Failed to start Cloud Code proxy: ${err instanceof Error ? err.message : String(err)}`);
       return 1;
     }
     childEnv = buildChildEnv(
@@ -19194,9 +18253,9 @@ Error: ${launchPlan.error}
         },
         launchApiKey
       );
-      if (!isAgentStdoutMode()) p16.log.info(`OAuth proxy started on port ${proxyHandle.port}`);
+      if (!isAgentStdoutMode()) p14.log.info(`OAuth proxy started on port ${proxyHandle.port}`);
     } catch (err) {
-      p16.log.error(`Failed to start OAuth proxy: ${err instanceof Error ? err.message : String(err)}`);
+      p14.log.error(`Failed to start OAuth proxy: ${err instanceof Error ? err.message : String(err)}`);
       return 1;
     }
     childEnv = buildChildEnv(
@@ -19222,9 +18281,9 @@ Error: ${launchPlan.error}
         },
         launchApiKey
       );
-      if (!isAgentStdoutMode()) p16.log.info(`Relay proxy started on port ${proxyHandle.port}`);
+      if (!isAgentStdoutMode()) p14.log.info(`Relay proxy started on port ${proxyHandle.port}`);
     } catch (err) {
-      p16.log.error(`Failed to start proxy: ${err instanceof Error ? err.message : String(err)}`);
+      p14.log.error(`Failed to start proxy: ${err instanceof Error ? err.message : String(err)}`);
       return 1;
     }
     childEnv = buildChildEnv(
@@ -19269,12 +18328,12 @@ Error: ${launchPlan.error}
         launchApiKey
       );
       if (!isAgentStdoutMode()) {
-        p16.log.info(
-          `SDK adapter proxy started on port ${proxyHandle.port}` + (selectedModel.npm ? pc11.dim(` (${selectedModel.npm})`) : "")
+        p14.log.info(
+          `SDK adapter proxy started on port ${proxyHandle.port}` + (selectedModel.npm ? pc10.dim(` (${selectedModel.npm})`) : "")
         );
       }
     } catch (err) {
-      p16.log.error(`Failed to start SDK adapter proxy: ${err instanceof Error ? err.message : String(err)}`);
+      p14.log.error(`Failed to start SDK adapter proxy: ${err instanceof Error ? err.message : String(err)}`);
       return 1;
     }
     childEnv = buildChildEnv(
@@ -19290,7 +18349,7 @@ Error: ${launchPlan.error}
   }
   const debugLogPath = prepareClaudeTraceLog();
   const traceArgs = trace ? ["--debug-file", debugLogPath] : [];
-  if (trace) p16.log.info(`Debug log: ${debugLogPath}`);
+  if (trace) p14.log.info(`Debug log: ${debugLogPath}`);
   const exitCode = await launchClaude(
     childEnv,
     launchClaudeModelId,
@@ -19312,7 +18371,7 @@ ${formatUpdateNotification(update.currentVersion, update.latestVersion)}
     }
   }
   if (parsed.error) {
-    console.error(pc11.red(`
+    console.error(pc10.red(`
 Error: ${parsed.error}
 `));
     printHelp(rootHelpText());
@@ -19380,24 +18439,24 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-BONMZ2ZT.js");
+      const { stopUiServer } = await import("./ui-command-T7KVPNUZ.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
-  ${pc11.green("\u2713")} ${result.message}
+  ${pc10.green("\u2713")} ${result.message}
 `);
         return 0;
       }
       console.log(`
-  ${pc11.dim(result.message)}
+  ${pc10.dim(result.message)}
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-BONMZ2ZT.js");
+    const { runUiCommand } = await import("./ui-command-T7KVPNUZ.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-53TY46US.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-NL67NSNV.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;
@@ -19414,7 +18473,7 @@ Options:
       return 0;
     }
     if (parsed.favoritesAgy) {
-      p16.log.info("Antigravity now uses your general favorites \u2014 `--agy` is no longer needed.");
+      p14.log.info("Antigravity now uses your general favorites \u2014 `--agy` is no longer needed.");
     }
     return runModelsCommand({ scope: parsed.modelCatalogScope ?? "global" });
   }
@@ -19439,7 +18498,7 @@ Options:
     return runProvidersCommand(parsed.claudeArgs);
   }
   if (isToolLaunch(parsed)) {
-    const { announceBackgroundUi, shouldEnsureBackgroundUi } = await import("./ui-background-QC2VFK67.js");
+    const { announceBackgroundUi, shouldEnsureBackgroundUi } = await import("./ui-background-Z6ZBCDBG.js");
     if (shouldEnsureBackgroundUi({ dryRun: parsed.dryRun })) await announceBackgroundUi();
   }
   if (parsed.command === "codex-app") {
@@ -19452,7 +18511,7 @@ Options:
       return 0;
     }
     if (parsed.codexUsageUnlock) {
-      console.error(pc11.yellow("--codex-usage-unlock is no longer needed and is ignored. On macOS, Native + Relay (--with-native) now keeps Relay models usable automatically when your ChatGPT plan runs out."));
+      console.error(pc10.yellow("--codex-usage-unlock is no longer needed and is ignored. On macOS, Windows and Linux, Native + Relay (--with-native) keeps Relay models usable automatically when your ChatGPT plan runs out."));
     }
     return runCodexAppCommand(parsed.claudeArgs, { vertex: parsed.vertex, launchProvider: parsed.launchProvider, launchModel: parsed.launchModel, codexLaunchMode: parsed.codexLaunchMode, assumeYes: parsed.assumeYes, pool: parsed.pool });
   }
@@ -19482,21 +18541,6 @@ Options:
       vertex: parsed.vertex,
       codexLaunchMode: parsed.codexLaunchMode,
       pool: parsed.codexPool
-    });
-  }
-  if (parsed.command === "gemini") {
-    if (parsed.showVersion) {
-      console.log(VERSION);
-      return 0;
-    }
-    if (parsed.showHelp) {
-      console.log(geminiHelpText());
-      return 0;
-    }
-    return runGeminiCommand(parsed.claudeArgs, parsed.trace, {
-      launchProvider: parsed.launchProvider,
-      launchModel: parsed.launchModel,
-      pool: parsed.pool
     });
   }
   if (parsed.command === "agy") {
@@ -19561,7 +18605,6 @@ var TOOL_LAUNCH_COMMANDS = /* @__PURE__ */ new Set([
   "claude-app",
   "codex",
   "codex-app",
-  "gemini",
   "agy",
   "antigravity",
   "antigravity-ide"
@@ -19575,7 +18618,7 @@ function shouldRefreshModelsDev(parsed) {
 function isCliEntryPoint() {
   if (!process.argv[1]) return false;
   try {
-    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+    return realpathSync2(fileURLToPath(import.meta.url)) === realpathSync2(process.argv[1]);
   } catch {
     return false;
   }
@@ -19588,7 +18631,7 @@ if (isCliEntryPoint()) {
       gracefulExit(0);
       return;
     }
-    console.error(pc11.red("\nUnexpected error:"), err);
+    console.error(pc10.red("\nUnexpected error:"), err);
     gracefulExit(1);
   });
 }

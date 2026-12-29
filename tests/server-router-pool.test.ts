@@ -126,6 +126,39 @@ function messages(handle: ServerHandle, body: Record<string, unknown>): Promise<
 }
 
 describe('Claude Desktop pool routing through the generic server', () => {
+  it.each([true, false])('keeps a literal claude-pool provider separate from the pool (pool first %s)', async poolFirst => {
+    const upstream = await startPaidUpstream();
+    handles.push(upstream);
+    const synthetic = { ...poolModel, contextWindow: 1_000_000 };
+    const literal: ServerModelInfo = {
+      ...synthetic, name: 'Literal', sourceBackend: 'other', providerId: 'other', providerLabel: 'Other',
+      modelFormat: 'anthropic', apiKey: 'fake', baseUrl: upstream.baseUrl,
+    };
+    const gateway = { maskGatewayIds: true, longContextDisplay: 'single-1m' as const };
+    const models = poolFirst ? [synthetic, literal] : [literal, synthetic];
+    const handle = await startServer({
+      host: '127.0.0.1', port: 0, apiKey: 'fake', serverPassword: null, gateway,
+      catalog: createGatewayModelCatalog(models, gateway),
+      backends: { zen: { baseUrl: upstream.baseUrl }, go: { baseUrl: upstream.baseUrl } },
+      pool: { runtime: runtime([poolRoute()]), displayName: 'Relay Free Pool' },
+    });
+    handles.push(handle);
+    const { data } = await (await fetch(handle.url + '/anthropic/v1/models')).json() as {
+      data: { id: string; display_name: string }[];
+    };
+    const providerEntry = data[models.indexOf(literal)]!;
+    const poolEntry = data[models.indexOf(synthetic)]!;
+    expect(providerEntry.display_name).toContain('Literal');
+    expect(poolEntry.display_name).toBe('Relay Free Pool');
+    expect(poolEntry.id).toBe('claude-pool[1m]');
+    for (const model of [providerEntry.id, 'other/claude-pool', poolEntry.id, 'claude-pool']) {
+      const response = await messages(handle, { model, max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain(model.startsWith('claude-pool') ? 'POOL_OK' : '"id":"paid"');
+    }
+    expect(upstream.requests.map(req => req.body.model)).toEqual(['claude-pool', 'claude-pool']);
+  });
+
   it('advertises the pool as Relay Free Pool instead of the provider-suffixed gateway name', async () => {
     const upstream = await startPaidUpstream();
     handles.push(upstream);

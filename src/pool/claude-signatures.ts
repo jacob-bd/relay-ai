@@ -54,12 +54,16 @@ export async function* trackClaudePoolSignatures(
     const anthropic = (part.providerMetadata as { anthropic?: { signature?: string } } | undefined)?.anthropic?.signature;
     const signature = anthropic ?? grabRoundTripSignature(part);
     if (part.type === 'tool-input-start') {
-      if (signature && part.id) starts.set(part.id, signature);
+      const id = part.id ?? part.toolCallId;
+      if (signature && id) starts.set(id, signature);
       yield { ...event, providerMetadata: undefined };
     } else if (part.type === 'tool-call' && owner) {
       const sig = signature ?? starts.get(part.toolCallId ?? '');
       starts.delete(part.toolCallId ?? '');
-      yield { ...event, toolCallId: sig ? claudePoolSignatures.tool(owner, sig) : part.toolCallId, providerMetadata: undefined };
+      yield {
+        ...event, providerMetadata: undefined,
+        ...(sig ? { getToolUseId: () => claudePoolSignatures.tool(owner, sig) } : {}),
+      };
     } else if (part.type === 'reasoning-end' && owner && signature) {
       claudePoolSignatures.thinking(owner, signature);
       // The shared formatter understands Google/OpenAI round-trip signatures.

@@ -9,7 +9,6 @@ export type RelayLaunchTarget =
   | 'claude-app'
   | 'codex'
   | 'codex-app'
-  | 'gemini'
   | 'server'
   | 'antigravity';
 
@@ -25,7 +24,7 @@ export interface TargetCompatibilityResult {
   reason?: string;
 }
 
-function blacklistAgentForTarget(target: RelayLaunchTarget): CompatibilityAgent {
+export function blacklistAgentForTarget(target: RelayLaunchTarget): CompatibilityAgent {
   if (target === 'claude-app') return 'codex-app';
   return target;
 }

@@ -1,6 +1,6 @@
 // src/core/catalog.ts — credential-free model catalog for embedded consumers.
 
-import { loadPreferences } from '../config.js';
+import { readCorePreferences } from '../config.js';
 import { getReasoningCapabilities } from '../provider-factory.js';
 import { resolveModelReasoningMetadata } from '../registry/models-dev.js';
 import { loadRegistry } from '../registry/io.js';
@@ -118,7 +118,7 @@ function toDescriptor(provider: RegistryProvider, model: CachedModel, favorites:
 export function listRelayModels(registryPath?: string): RelayModelDescriptor[] {
   const registry = loadCoreRegistry(registryPath);
   const favorites = new Set(
-    (loadPreferences().favoriteModels ?? []).map(f => favoriteKey(f.providerId, f.modelId)),
+    (readCorePreferences().favoriteModels ?? []).map(f => favoriteKey(f.providerId, f.modelId)),
   );
 
   const descriptors: RelayModelDescriptor[] = [];

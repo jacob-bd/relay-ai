@@ -54,6 +54,8 @@ import { runVertexModelAccessFlow, runVertexModelAddFlow, runVertexModelRemoveFl
 import { isVertexAnthropicProvider } from './registry/vertex-anthropic.js';
 import { hasCustomVertexModels } from './vertex-env.js';
 import { refreshAllProviderModels, refreshProviderModels, refreshProviderModelsBatch } from './registry/refresh-models.js';
+import { resolveModelSource } from './registry/model-source.js';
+import { sameProviderTarget } from './registry/validate.js';
 import { getRelayAccountUsage, readRelayAccountUsage } from './core/usage.js';
 import { formatAccountUsage } from './usage/format.js';
 import { resolveRefreshCredential } from './registry/refresh-credentials.js';
@@ -1312,7 +1314,7 @@ async function runProviderDetail(id: string): Promise<'back' | 'removed' | 'fail
   }
 
   if (action === 'change-key') {
-    return (await runProviderApiKeyChange(provider, registry)) === 0 ? 'back' : 'failed';
+    return (await runProviderApiKeyChange(provider)) === 0 ? 'back' : 'failed';
   }
 
   if (action === 'change-auth' && template) {
@@ -1457,10 +1459,7 @@ async function runModelContextMenu(providerId: string, model: LocalProviderModel
   }
 }
 
-async function runProviderApiKeyChange(
-  provider: RegistryProvider,
-  registry: ReturnType<typeof loadRegistry>,
-): Promise<number> {
+async function runProviderApiKeyChange(provider: RegistryProvider): Promise<number> {
   const entered = await p.password({
     message: `Enter the new API key for ${provider.name}`,
     mask: '•',
@@ -1491,11 +1490,18 @@ async function runProviderApiKeyChange(
     }
   }
 
+  const registry = loadRegistry();
+  const current = registry.providers.find(p => p.id === provider.id);
+  if (!current || !sameProviderTarget(current, provider)) {
+    p.log.error('Provider was removed or changed. Try again.');
+    return 1;
+  }
   const spinner = p.spinner();
   spinner.start(`Testing ${provider.name} and refreshing models...`);
   const result = await refreshProviderModels(provider.id, key, registry);
   spinner.stop('');
-  if (!result.ok) {
+  // A rejected key can leave discovery "successful" by falling back to cached models.
+  if (!result.ok || (result.skipped && resolveModelSource(provider) !== 'manual-only')) {
     p.log.error(`${provider.name}: ${result.reason ?? 'The new key was rejected.'}`);
     return 1;
   }

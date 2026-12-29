@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isStepCount, streamText, tool } from 'ai';
+import { generateText, isStepCount, streamText, tool } from 'ai';
 import { z } from 'zod';
 
 const ACCESS_CANARY = 'sk-canary-openai-oauth-zzz';
@@ -233,6 +233,63 @@ function sdkValidToolFrames() {
   ];
 }
 
+function weatherTools() {
+  const execute = vi.fn(async ({ city }: { city?: string }) => city ?? 'unknown');
+  const onInputAvailable = vi.fn();
+  return { execute, onInputAvailable, tools: { getWeather: tool({ inputSchema: z.object({ city: z.string().optional() }), execute, onInputAvailable }) } };
+}
+
+function brokenBatch(kind: string) {
+  const frames = sdkValidToolFrames();
+  const first = frames.slice(0, -1);
+  const last = frames.at(-1);
+  const second = { type: 'function_call', id: 'fc_2', name: 'getWeather', call_id: 'call_2', arguments: '' };
+  const added = { type: 'response.output_item.added', output_index: 1, item: second };
+  const delta = { type: 'response.function_call_arguments.delta', output_index: 1, item_id: 'fc_2', delta: '{"city":' };
+  const done = { type: 'response.output_item.done', output_index: 1, item: {
+    ...second, status: 'completed', arguments: kind === 'blank' ? '' : '{"city":',
+  } };
+  const ready = { ...second, arguments: '{"city":"NYC"}' };
+  if (kind === 'merged-id') return [...first,
+    { ...added, item: { ...second, call_id: undefined } },
+    { ...done, item: { ...ready, call_id: undefined } },
+    { type: 'response.completed', response: { usage: usageBlock(), output: [{ ...ready, call_id: 'call_weather' }] } }];
+  if (kind === 'split-id') return [frames[0],
+    { ...done, item: { ...ready, call_id: undefined } },
+    { ...done, item: { ...ready, id: undefined } },
+    { type: 'response.completed', response: { usage: usageBlock(), output: [ready] } }];
+  if (kind === 'anonymous-done') return [...first,
+    { ...done, output_index: 0, item: { ...ready, id: undefined, call_id: undefined } }, last];
+  if (kind === 'arguments-changed') return [...first, { type: 'response.function_call_arguments.done',
+    output_index: 0, item_id: 'fc_1', arguments: '{"city":"LA"}' }, last];
+  if (kind === 'failed-status') return [...first, added, { ...done, item: { ...ready, status: 'failed' } }, last];
+  if (kind === 'truncated-item') return [...first, added, { ...done, item: { ...ready, status: 'incomplete' } },
+    { type: 'response.incomplete', response: { usage: usageBlock(), incomplete_details: { reason: 'max_output_tokens' } } }];
+  if (kind === 'deferred-incomplete') return [frames[0],
+    { ...done, item: { ...ready, call_id: undefined, status: 'incomplete' } },
+    { type: 'response.completed', response: { usage: usageBlock(), output: [ready] } }];
+  if (kind === 'conflicting-id' || kind === 'conflicting-arguments' || kind === 'late-incomplete') {
+    const item: Record<string, unknown> = { ...frames[3]!.item };
+    if (kind === 'conflicting-id') item.call_id = 'different';
+    if (kind === 'conflicting-arguments') item.arguments = '{"city":"LA"}';
+    if (kind === 'late-incomplete') item.status = 'incomplete';
+    return [...first, { type: 'response.completed', response: { usage: usageBlock(), output: [item] } }];
+  }
+  if (kind === 'no-reason') return [...first, { type: 'response.incomplete', response: { usage: usageBlock() } }];
+  if (kind === 'renamed') return [...first, { ...added, item: { ...second, name: 'other' } },
+    { ...done, item: { ...done.item, arguments: '{}' } }, last];
+  if (kind === 'incomplete' || kind === 'null') return [...first, added, { ...done, item: { ...done.item,
+    status: kind === 'incomplete' ? 'incomplete' : 'completed', arguments: kind === 'null' ? 'null' : '{}' } }, last];
+  if (kind === 'added-only') return [...first, added, last];
+  if (kind === 'unfinished') return [...first, added, delta, last];
+  if (kind === 'partial') return [frames[0], added, delta, last];
+  if (kind === 'error') return [...first, { type: 'error', error: { message: 'provider refused' } }];
+  if (kind === 'truncated' || kind === 'unknown') return [...first, {
+    type: 'response.incomplete', response: { usage: usageBlock(), incomplete_details: { reason: kind === 'unknown' ? 'unexpected_limit' : 'max_output_tokens' } },
+  }];
+  return [...first, added, done, last];
+}
+
 describe('createRelayModel openai-oauth Luna via streamText', () => {
   let home: string;
   let prevHome: string | undefined;
@@ -295,7 +352,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
 
   async function runLuna(
     frames: unknown[],
-    extra: Parameters<typeof streamText>[0] = {} as never,
+    extra: Pick<Parameters<typeof streamText>[0], 'tools' | 'providerOptions' | 'stopWhen'> & { prompt?: string } = {},
     coreOptions: Omit<Parameters<typeof createRelayModel>[1] & object, 'onDebug'> = {},
   ) {
     const debugLines: string[] = [];
@@ -303,6 +360,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
       ...coreOptions,
       onDebug: msg => { debugLines.push(msg); },
     });
+    if (typeof model === 'string') throw new Error('Expected a Core model');
     expect(model.provider).toContain('openai');
     const errors: unknown[] = [];
     const result = streamText({
@@ -365,7 +423,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
     const { text, socket } = await runLuna(productionLikeTextFrames('xhigh-ok'), {
       prompt: 'hey',
       providerOptions: { openai: { reasoningEffort: 'xhigh' } },
-    } as Parameters<typeof streamText>[0]);
+    });
     const sent = JSON.parse(socket.send.mock.calls[0]![0] as string);
     expect(sent.reasoning).toMatchObject({ effort: 'xhigh', context: 'all_turns' });
     expect(text).toBe('xhigh-ok');
@@ -376,7 +434,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
   it('turns a Core reasoning level of xhigh into the Responses-Lite request shape', async () => {
     const { text, socket } = await runLuna(
       productionLikeTextFrames('core-xhigh-ok'),
-      { prompt: 'hey' } as Parameters<typeof streamText>[0],
+      { prompt: 'hey' },
       { reasoning: 'xhigh' },
     );
     const sent = JSON.parse(socket.send.mock.calls[0]![0] as string);
@@ -390,7 +448,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
     async level => {
       const { socket } = await runLuna(
         productionLikeTextFrames('ok'),
-        { prompt: 'hey' } as Parameters<typeof streamText>[0],
+        { prompt: 'hey' },
         { reasoning: level },
       );
       const sent = JSON.parse(socket.send.mock.calls[0]![0] as string);
@@ -409,7 +467,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
   it('lets a per-call providerOptions override win over the Core reasoning level', async () => {
     const { socket } = await runLuna(
       productionLikeTextFrames('ok'),
-      { prompt: 'hey', providerOptions: { openai: { reasoningEffort: 'low' } } } as Parameters<typeof streamText>[0],
+      { prompt: 'hey', providerOptions: { openai: { reasoningEffort: 'low' } } },
       { reasoning: 'xhigh' },
     );
     const sent = JSON.parse(socket.send.mock.calls[0]![0] as string);
@@ -461,6 +519,99 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
     expect(text).toBe('buffered-final');
   });
 
+  it.each(['usage', 'echo', 'shift', 'shift-closed', 'repeat', 'suffix'])(
+    'keeps an anonymous answer after progress exactly once (%s)', async mode => {
+      const progress = { type: 'message', id: 'first', text: 'progress' };
+      const answer = { type: 'message', id: 'late', text: mode === 'repeat' ? 'progress' : 'answer' };
+      const shifted = mode.startsWith('shift');
+      const output = mode === 'usage' ? [] : shifted ? [answer] : [progress, answer];
+      const frames: unknown[] = [sdkValidTextFrames('')[0],
+        { type: 'response.output_item.done', output_index: 0, item: progress },
+        { type: 'response.output_text.delta', output_index: shifted ? 1 : undefined,
+          delta: mode === 'suffix' ? 'ans' : answer.text }];
+      if (mode === 'shift-closed') frames.push({ type: 'response.output_item.done', output_index: 1,
+        item: { type: 'message', text: answer.text } });
+      frames.push({ type: 'response.completed', response: { output, usage: usageBlock() } });
+      const { errors, text, result } = await runLuna(frames);
+      expect(errors).toEqual([]);
+      expect.soft(text).toBe(progress.text + answer.text);
+      expect((await result.steps).flatMap(step => step.content).filter(part => part.type === 'text')
+        .map(part => part.text)).toEqual([progress.text, answer.text]);
+    });
+
+  it.each(['buffered', 'progress', 'no-id', 'empty', 'partial', 'repeated', 'done'])(
+    'preserves each assistant message once with %s frames', async mode => {
+      const first = mode === 'repeated' ? 'answer' : 'progress';
+      const message = (id: string, text: string) => ({ type: 'message', id, content: [{ type: 'output_text', text }] });
+      const items = [message('progress', first), message('final', 'answer')];
+      const frames: unknown[] = [sdkValidTextFrames('')[0]];
+      if (mode === 'done') {
+        frames.push({ type: 'response.output_item.done', output_index: 0, item: items[0] });
+        items.shift();
+      } else if (mode !== 'buffered') {
+        frames.push({ type: 'response.output_text.delta', output_index: 0, item_id: mode === 'no-id' ? undefined : 'progress',
+          delta: mode === 'empty' ? '' : mode === 'partial' ? 'pro' : first });
+      }
+      frames.push({ type: 'response.completed', response: { usage: usageBlock(), output: items } });
+      const { text, errors, result } = await runLuna(frames);
+      expect.soft(errors).toEqual([]);
+      expect.soft(text).toBe(first + 'answer');
+      expect((await result.steps).flatMap(step => step.content).filter(part => part.type === 'text')
+        .map(part => part.text)).toEqual([first, 'answer']);
+    });
+
+  it('recovers a final answer after a completed progress message for generateText', async () => {
+    const model = await createRelayModel('openai-oauth::gpt-5.6-luna');
+    const reply = generateText({ model, prompt: 'test', maxRetries: 0 });
+    void reply.catch(() => {});
+    await vi.waitFor(() => expect(fakeSockets).toHaveLength(1));
+    const socket = lastSocket();
+    socket.emit('open');
+    for (const frame of [...sdkValidTextFrames('progress').slice(0, -1), completedOnlyTextFrames('answer').at(-1)]) {
+      socket.emit('message', Buffer.from(JSON.stringify(frame)));
+    }
+    expect((await reply).text).toBe('progressanswer');
+  });
+
+  it.each(['anonymous', 'empty-done', 'partial-done'])('reconciles a final snapshot after %s', async stage => {
+    const id = stage === 'anonymous' ? undefined : 'item';
+    const message = { type: 'message', id };
+    const { text, errors } = await runLuna([
+      sdkValidTextFrames('')[0],
+      { type: 'response.output_item.added', output_index: 0, item: message },
+      { type: 'response.output_text.delta', item_id: id, delta: stage === 'anonymous' ? 'answer' : 'a' },
+      { type: 'response.output_item.done', output_index: 0, item: { ...message, text: stage === 'partial-done' ? 'ans' : undefined } },
+      { type: 'response.completed', response: { usage: usageBlock(), output: [{ ...message, text: 'answer' }] } },
+    ]);
+    expect(errors).toEqual([]);
+    expect(text).toBe('answer');
+  });
+
+  it.each(['text', 'tool'])('collects an authenticated WebSocket %s turn for external generateText', async kind => {
+    const model = await createRelayModel('openai-oauth::gpt-5.6-luna', { reasoning: 'high', sessionId: 'one' });
+    const result = generateText({
+      model, prompt: 'weather?', maxRetries: 0,
+      tools: { getWeather: tool({ inputSchema: z.object({ city: z.string() }) }) },
+    });
+    // A JSON-only consumer can reject as soon as it sees an SSE frame.
+    void result.catch(() => {});
+    await vi.waitFor(() => expect(fakeSockets).toHaveLength(1));
+    const socket = lastSocket();
+    socket.emit('open');
+    for (const frame of kind === 'tool' ? productionLikeToolFrames() : productionLikeTextFrames('hello')) {
+      socket.emit('message', Buffer.from(JSON.stringify(frame)));
+    }
+    const reply = await result;
+    expect(JSON.parse(socket.send.mock.calls[0]![0])).toMatchObject({ stream: true, reasoning: { effort: 'high' } });
+    expect(reply.usage).toMatchObject({ inputTokens: 24, outputTokens: 6 });
+    if (kind === 'text') {
+      expect(reply.text).toBe('hello');
+      expect(reply.response.id).toBe('resp_prod');
+    } else {
+      expect(reply.toolCalls).toMatchObject([{ toolName: 'getWeather', toolCallId: 'call_weather', input: { city: 'NYC' } }]);
+    }
+  });
+
   it('maps a Responses-Lite function call into an AI SDK tool call', async () => {
     const { result } = await runLuna(productionLikeToolFrames(), {
       prompt: 'weather?',
@@ -471,7 +622,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
           inputSchema: z.object({ city: z.string() }),
         }),
       },
-    } as Parameters<typeof streamText>[0]);
+    });
     const toolCalls = (await result.steps).flatMap(step => step.toolCalls);
     expect(toolCalls).toHaveLength(1);
     expect(toolCalls[0]).toMatchObject({
@@ -491,7 +642,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
           inputSchema: z.object({ city: z.string() }),
         }),
       },
-    } as Parameters<typeof streamText>[0]);
+    });
     expect(toolCalls).toHaveLength(1);
     expect(toolCalls[0]).toMatchObject({
       toolName: 'getWeather',
@@ -500,7 +651,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
     });
     // No fabricated empty-argument call, and no duplicate from the recovery path.
     const raw = (await result.steps).flatMap(step => step.content)
-      .filter((part): part is { type: 'tool-call'; input: unknown } => part.type === 'tool-call');
+      .filter(part => part.type === 'tool-call');
     expect(raw).toHaveLength(1);
     expect(JSON.stringify(raw[0]!.input)).not.toBe('""');
   });
@@ -515,7 +666,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
           inputSchema: z.object({ city: z.string() }),
         }),
       },
-    } as Parameters<typeof streamText>[0]);
+    });
     expect(toolCalls).toHaveLength(1);
     expect(toolCalls[0]).toMatchObject({
       toolName: 'getWeather',
@@ -532,7 +683,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
         alpha: tool({ description: 'A', inputSchema: z.object({ n: z.number() }) }),
         beta: tool({ description: 'B', inputSchema: z.object({ n: z.number() }) }),
       },
-    } as Parameters<typeof streamText>[0]);
+    });
     expect(toolCalls.map(call => [
       (call as { toolName: string }).toolName,
       (call as { toolCallId: string }).toolCallId,
@@ -577,7 +728,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
         alpha: tool({ description: 'A', inputSchema: z.object({ n: z.number() }) }),
         beta: tool({ description: 'B', inputSchema: z.object({ n: z.number() }) }),
       },
-    } as Parameters<typeof streamText>[0]);
+    });
     const toolCalls = (await result.steps).flatMap(step => step.toolCalls);
     expect(toolCalls.map(call => [call.toolName, call.toolCallId, call.input])).toEqual([
       ['alpha', 'call_a', { n: 1 }],
@@ -589,10 +740,77 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
     const { errors, snapshot } = await runLuna([
       { type: 'error', error: { message: 'upstream refused' } },
     ]);
+    expect(errors.length).toBeGreaterThan(0);
     expect(errors.join(' ') + snapshot).toMatch(/upstream refused|error/i);
     expect(snapshot).not.toContain(ACCESS_CANARY);
     expect(lastSocket().close).toHaveBeenCalled();
   });
+
+  for (const api of ['streamText', 'generateText']) {
+    it.each(['late-id', 'late-item', 'blank', 'partial', 'arguments-done', 'sparse', 'status-on-added', 'same-input',
+      'shifted-id', 'shifted-item'])(
+      api + ' executes one recovered weather call with %s', async mode => {
+        const { execute, onInputAvailable, tools } = weatherTools();
+        const call = { type: 'function_call', name: 'getWeather', call_id: 'call_weather' };
+        const item = mode === 'late-id' || mode === 'shifted-id' ? { ...call, call_id: undefined } : call;
+        const index = mode.startsWith('shifted') ? 1 : 0;
+        const args = '{"city":"NYC"}';
+        const frames: unknown[] = [productionLikeToolFrames()[0],
+          { type: 'response.output_item.added', output_index: index,
+            item: mode === 'status-on-added' ? { ...item, status: 'in_progress' } : item }];
+        if (mode === 'arguments-done') frames.push({ type: 'response.function_call_arguments.done',
+          item_id: 'real-id', output_index: 0, arguments: args });
+        else if (mode !== 'blank') frames.push({ type: 'response.function_call_arguments.delta',
+          delta: mode === 'partial' ? '{"city":' : args });
+        frames.push({ type: 'response.output_item.done', output_index: index,
+          item: { ...item, arguments: mode === 'blank' ? '' : undefined } });
+        frames.push({ type: 'response.completed', response: { usage: usageBlock(),
+          output: mode === 'arguments-done' ? [] : [{ ...call, id: 'real-id', arguments: mode === 'same-input' ? '{ "city": "NYC" }' : args,
+            call_id: mode === 'late-item' || mode === 'shifted-item' || mode === 'sparse' ? undefined : call.call_id,
+            name: mode === 'sparse' ? undefined : call.name }] } });
+        if (api === 'streamText') {
+          const { errors, toolCalls } = await runLuna(frames, { tools, stopWhen: isStepCount(1) });
+          expect.soft(errors).toEqual([]);
+          expect.soft(toolCalls).toMatchObject([{ toolCallId: call.call_id, input: { city: 'NYC' } }]);
+        } else {
+          const model = await createRelayModel('openai-oauth::gpt-5.6-luna');
+          const reply = generateText({ model, tools, prompt: 'weather?', maxRetries: 0, stopWhen: isStepCount(1) });
+          void reply.catch(() => {});
+          await vi.waitFor(() => expect(fakeSockets).toHaveLength(1));
+          const socket = lastSocket();
+          socket.emit('open');
+          for (const frame of frames) socket.emit('message', Buffer.from(JSON.stringify(frame)));
+          expect((await reply).toolCalls).toMatchObject([{ toolCallId: call.call_id, input: { city: 'NYC' } }]);
+        }
+        expect(onInputAvailable).toHaveBeenCalledOnce();
+        expect(execute.mock.calls.map(([input]) => input)).toEqual([{ city: 'NYC' }]);
+      });
+
+    it.each(['incomplete', 'no-reason', 'null', 'renamed', 'added-only', 'unfinished', 'partial', 'malformed', 'blank', 'unknown', 'error', 'truncated',
+      'conflicting-id', 'conflicting-arguments', 'late-incomplete', 'merged-id', 'split-id', 'anonymous-done',
+      'arguments-changed', 'failed-status', 'deferred-incomplete', 'truncated-item'])(
+      api + ' never executes any member of a broken WS batch (%s)', async kind => {
+        const { tools, execute, onInputAvailable } = weatherTools();
+        const frames = brokenBatch(kind);
+        if (api === 'streamText') {
+          const { errors, result } = await runLuna(frames, { tools, stopWhen: isStepCount(1) });
+          if (kind === 'truncated' || kind === 'truncated-item') expect(await result.finishReason).toBe('length');
+          else expect.soft(errors.length).toBeGreaterThan(0);
+        } else {
+          const model = await createRelayModel('openai-oauth::gpt-5.6-luna');
+          const reply = generateText({ model, tools, prompt: 'weather?', maxRetries: 0, stopWhen: isStepCount(1) });
+          void reply.catch(() => {});
+          await vi.waitFor(() => expect(fakeSockets).toHaveLength(1));
+          const socket = lastSocket();
+          socket.emit('open');
+          for (const frame of frames) socket.emit('message', Buffer.from(JSON.stringify(frame)));
+          if (kind === 'truncated' || kind === 'truncated-item') expect((await reply).finishReason).toBe('length');
+          else await expect.soft(reply).rejects.toThrow();
+        }
+        expect.soft(onInputAvailable).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+      });
+  }
 
   it('forwards AbortSignal by closing the socket', async () => {
     const abort = new AbortController();
@@ -600,7 +818,7 @@ describe('createRelayModel openai-oauth Luna via streamText', () => {
     const pending = streamText({ model, prompt: 'hey', maxRetries: 0, abortSignal: abort.signal }).text;
     await vi.waitFor(() => expect(fakeSockets.length).toBe(1));
     abort.abort();
-    await pending.catch(() => undefined);
+    await Promise.resolve(pending).catch(() => undefined);
     expect(lastSocket().close).toHaveBeenCalled();
   });
 });
@@ -657,7 +875,7 @@ describe('createRelayModel openai-oauth Sol HTTP control', () => {
   });
 
   it('uses the ordinary HTTP Responses path and still emits text', async () => {
-    const fetchMock = vi.fn(async () => {
+    const fetchMock = vi.fn(async (_input: unknown) => {
       const sse = [
         `data: ${JSON.stringify({ type: 'response.created', response: { id: 'resp_sol', created_at: 1, model: 'gpt-5.6-sol' } })}`,
         `data: ${JSON.stringify({ type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'msg_sol' } })}`,
@@ -675,6 +893,107 @@ describe('createRelayModel openai-oauth Sol HTTP control', () => {
     const url = String(fetchMock.mock.calls[0]![0]);
     expect(url).toContain('/responses');
     expect(url).not.toContain('wss://');
+    expect(fakeSockets).toHaveLength(0);
+  });
+
+  for (const api of ['streamText', 'generateText']) {
+    it.each(['incomplete', 'no-reason', 'null', 'renamed', 'added-only', 'unfinished', 'partial', 'malformed', 'blank', 'unknown', 'truncated', 'valid'])(
+      api + ' requires complete OAuth HTTP tools before execution (%s)', async kind => {
+        const frames = kind === 'valid' ? sdkValidToolFrames() : brokenBatch(kind);
+        globalThis.fetch = vi.fn(async () => new Response(frames.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join(''),
+          { headers: { 'content-type': 'text/event-stream' } }));
+        const model = await createRelayModel('openai-oauth::gpt-5.6-sol');
+        const { tools, execute, onInputAvailable } = weatherTools();
+        const options = { model, tools, prompt: 'weather?', maxRetries: 0, stopWhen: isStepCount(1) };
+        const errors: unknown[] = [];
+        const result = api === 'generateText' ? generateText(options).then(r => r.finishReason)
+          : streamText({ ...options, onError: e => { errors.push(e.error); } }).finishReason;
+        const finish = await Promise.resolve(result).catch(e => { errors.push(e); });
+        if (kind === 'valid') {
+          expect(errors).toEqual([]);
+          expect(execute).toHaveBeenCalledOnce();
+          expect(execute.mock.calls[0][0]).toEqual({ city: 'NYC' });
+        } else {
+          if (kind === 'truncated') expect(finish).toBe('length');
+          else expect.soft(errors.length).toBeGreaterThan(0);
+          expect.soft(onInputAvailable).not.toHaveBeenCalled();
+          expect(execute).not.toHaveBeenCalled();
+        }
+      });
+  }
+
+  it('settles streamText and aborts the request if an HTTP error follows a call without EOF', async () => {
+    const caller = new AbortController();
+    let attempt: AbortSignal | null | undefined;
+    let canceled = false;
+    const errors: unknown[] = [];
+    const { tools, execute, onInputAvailable } = weatherTools();
+    globalThis.fetch = vi.fn(async (_input, init?: RequestInit) => {
+      attempt = init?.signal;
+      return new Response(new ReadableStream({
+        start(out) {
+          const events = [...sdkValidToolFrames().slice(0, -1),
+            { type: 'error', code: 'failed', message: 'upstream error', param: null, sequence_number: 5 }];
+          out.enqueue(new TextEncoder().encode(events.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join('')));
+          attempt?.addEventListener('abort', () => out.error(attempt!.reason), { once: true });
+        },
+        cancel() { canceled = true; },
+      }), { headers: { 'content-type': 'text/event-stream' } });
+    });
+    const model = await createRelayModel('openai-oauth::gpt-5.6-sol');
+    const timer = setTimeout(() => caller.abort(), 750);
+    try {
+      const request = streamText({ model, prompt: 'test', tools, abortSignal: caller.signal, maxRetries: 0,
+        onError: e => { errors.push(e.error); } });
+      await Promise.resolve(request.finishReason).catch(() => {});
+      expect(errors.length).toBeGreaterThan(0);
+      expect.soft(caller.signal.aborted).toBe(false);
+      expect(attempt?.aborted || canceled).toBe(true);
+      expect(execute).not.toHaveBeenCalled();
+      expect(onInputAvailable).not.toHaveBeenCalled();
+    } finally { clearTimeout(timer); }
+  });
+
+  it.each(['complete', 'truncated', 'error', 'abort'])('handles OAuth HTTP stream outcome %s in external generateText', async mode => {
+    const controller = new AbortController();
+    let requestSignal: AbortSignal | null | undefined;
+    const mock = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      requestSignal = init?.signal;
+      if (!JSON.parse(String(init?.body)).stream) {
+        return Response.json({ detail: 'Stream must be set to true' }, { status: 400 });
+      }
+      const events: unknown[] = sdkValidTextFrames('answer');
+      if (mode !== 'complete') events.pop();
+      if (mode === 'error') events.push({ type: 'error', code: 'failed', message: 'upstream error', param: null, sequence_number: 3 });
+      const body = new ReadableStream<Uint8Array>({
+        start(out) {
+          out.enqueue(new TextEncoder().encode(events.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join('')));
+          if (mode === 'error' || mode === 'abort') {
+            requestSignal?.addEventListener('abort', () => out.error(requestSignal!.reason), { once: true });
+            if (mode === 'abort') queueMicrotask(() => controller.abort());
+          } else out.close();
+        },
+      });
+      return new Response(body, { headers: { 'content-type': 'text/event-stream', 'x-test': 'received' } });
+    });
+    globalThis.fetch = mock;
+    const model = await createRelayModel('openai-oauth::gpt-5.6-sol');
+    const result = generateText({ model, prompt: 'hey', maxRetries: 0, abortSignal: controller.signal });
+    if (mode === 'complete') {
+      const reply = await result;
+      expect(reply.text).toBe('answer');
+      expect(reply.response.id).toBe('resp_ok');
+      expect(reply.response.headers?.['x-test']).toBe('received');
+      expect(reply.usage.inputTokens).toBe(24);
+    } else if (mode === 'abort') {
+      await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    } else {
+      await expect(result).rejects.toThrow();
+      expect(requestSignal?.aborted).toBe(true);
+      expect(controller.signal.aborted).toBe(false);
+    }
+    expect(mock).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(mock.mock.calls[0]![1]!.body)).stream).toBe(true);
     expect(fakeSockets).toHaveLength(0);
   });
 });

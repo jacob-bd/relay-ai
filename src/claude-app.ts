@@ -1,4 +1,5 @@
 import { warnDisabledPoolMembers } from './pool/disabled.js';
+import { fetchPoolCatalog } from './pool/verify.js';
 import pc from 'picocolors';
 import * as p from '@clack/prompts';
 import { fetchProviderCatalog, providersForPicker } from './provider-catalog.js';
@@ -12,14 +13,13 @@ import {
 import { startServer, type ServerHandle } from './server/router.js';
 import { createGatewayModelCatalog, type GatewayModelOptions } from './server/models.js';
 import { BACKENDS, MAX_MODEL_CATALOG } from './constants.js';
-import { applyDeploymentMode3p, writeRelayAiConfig } from './claude-desktop/app-config.js';
 import {
   buildClaudeAppServerCatalog,
   expandClaudeAppEffortVariants,
   resolveClaudeAppCatalog,
 } from './claude-desktop/model-catalog.js';
 import {getProxyDebugLogPath, localIsoTimestamp } from './trace-log.js';
-import { recoverSession, hasStaleSession, writeSessionLock, setupExitCleanup, cleanupSession, backupMetaJson, isConcurrentLiveSession, waitForShutdown } from './claude-desktop/app-session.js';
+import { recoverSessionForUser, hasStaleSession, startSession, setupExitCleanup, cleanupSession, isConcurrentLiveSession, waitForShutdown } from './claude-desktop/app-session.js';
 import { launchOrRestartClaudeApp, claudeAppSupported, isClaudeAppRunning, quitClaudeAppGracefully } from './claude-desktop/app-launch.js';
 import type { LocalProvider, LocalProviderModel } from './types.js';
 import type { CloudCodeBackend } from './cloud-code-backend.js';
@@ -102,7 +102,7 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
   }
 
   if (args.includes('--restore')) {
-    const result = recoverSession();
+    const result = recoverSessionForUser();
     console.log(result.message);
     return result.blocked || result.liveSession ? 1 : 0;
   }
@@ -131,8 +131,12 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
   }
 
   if (hasStaleSession()) {
+    const result = recoverSessionForUser();
+    if (!result.recovered) {
+      p.log.error(result.message);
+      return 1;
+    }
     p.log.warn('Recovered from an interrupted claude-app session.');
-    recoverSession();
   }
 
   const catalogSpinner = p.spinner();
@@ -165,15 +169,13 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
 
   // Relay Free Pool joins every Claude Desktop launch when the opt-in pool is
   // enabled and at least one member has fresh, servable Claude evidence. The
-  // pool shares the Claude Code eligibility gates, but it is fed the default
-  // registry catalog that verification used (not the Claude-Desktop-filtered
-  // catalog), so endpoint receipts match.
+  // pool uses the same unfiltered SDK catalog as verification.
   const explicitPool = boot?.pool === true
     || (boot?.launchProvider === 'relay-free-pool' && boot?.launchModel === 'relay-free-pool');
   let autoPool: ClaudeAutoPool | undefined;
   if (prefs.freePool?.enabled === true || explicitPool) {
     try {
-      const poolProviders = await fetchProviderCatalog();
+      const poolProviders = await fetchPoolCatalog();
       autoPool = prepareClaudeAutoPool(prefs, poolProviders, Date.now(), { force: explicitPool });
       if (autoPool) await warnDisabledPoolMembers(poolProviders, autoPool.pool);
     } catch (err) {
@@ -285,8 +287,8 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
   let cloudCodeBackend: CloudCodeBackend | null = null;
 
   let proxyHandle: ServerHandle | null = null;
-  let sessionActive = false;
-  let uuid = '';
+  let uuid: string | undefined;
+  const lifetime = new AbortController();
 
   try {
     const builtCatalog = await buildClaudeAppServerCatalog(
@@ -302,8 +304,6 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     }
     cloudCodeBackend = builtCatalog.backend;
 
-    backupMetaJson();
-
     proxyHandle = await startServer({
       host: '127.0.0.1',
       port: 0, // random port
@@ -318,23 +318,11 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
       debugLogPath,
     });
 
-    uuid = writeRelayAiConfig(proxyHandle.port);
-
-    // Claude Desktop ignores the gateway config while its own
-    // `deploymentMode` is pinned to "1p" — the app then boots first-party and
-    // never contacts the proxy, so none of the catalog models show up and
-    // nothing reports an error. Force 3P for the session; cleanup restores it.
-    const deploymentModeChange = applyDeploymentMode3p();
-
-    writeSessionLock({
-      pid: process.pid,
-      startedAt: localIsoTimestamp(),
-      uuid,
-      proxyPort: proxyHandle.port,
-      ...(deploymentModeChange ? { previousDeploymentMode: deploymentModeChange.previous } : {}),
-    });
-    sessionActive = true;
-    setupExitCleanup(uuid);
+    // A shutdown can arrive while the restart confirmation or quit wait is pending.
+    const shutdown = waitForShutdown(lifetime.signal);
+    const session = startSession(proxyHandle.port, localIsoTimestamp());
+    uuid = session.uuid;
+    setupExitCleanup(uuid, lifetime.signal);
 
     if (!startOnPool && activeProvider && selectedModel) {
       const prevRecent = prefs.recentModelsByProvider?.[activeProvider.id] ?? [];
@@ -347,12 +335,13 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     }
 
     console.log(`\n${pc.green('✔')} Proxy started on port ${proxyHandle.port}`);
-    if (deploymentModeChange?.previous === '1p') {
+    if (session.previousDeploymentMode === '1p') {
       p.log.info('Claude Desktop was pinned to first-party mode; switched it to third-party for this session.');
     }
 
     try {
-      await launchOrRestartClaudeApp();
+      const interrupted = await Promise.race([launchOrRestartClaudeApp(undefined, lifetime.signal), shutdown]);
+      if (interrupted) return 0;
     } catch (err) {
       p.log.warn(String(err instanceof Error ? err.message : err));
     }
@@ -374,16 +363,15 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     console.log(`${pc.cyan('Press Ctrl+C to stop and restore config.')}`);
     printUiUrlLast();
 
-    await waitForShutdown();
+    const signal = await shutdown;
     console.log('');
     
     // We do cleanup before prompting so that Claude gets restored ASAP
     // and if the user hits Ctrl+C again during the prompt, it's already restored.
     cleanupSession(uuid);
-    sessionActive = false;
-    if (cloudCodeBackend) cloudCodeBackend.handle.close();
+    uuid = undefined;
 
-    if (isClaudeAppRunning()) {
+    if (signal === 'sigint' && isClaudeAppRunning()) {
       const shouldClose = await p.confirm({ message: 'Claude Desktop is still running. Close it?' });
       if (shouldClose && !p.isCancel(shouldClose)) {
         quitClaudeAppGracefully();
@@ -392,12 +380,17 @@ export async function runClaudeAppCommand(args: string[], boot?: { launchProvide
     return 0;
 
   } catch (err) {
-    if (proxyHandle) await proxyHandle.close();
-    if (sessionActive && uuid) {
-      cleanupSession(uuid);
-    }
-    if (cloudCodeBackend) cloudCodeBackend.handle.close();
     p.log.error(String(err instanceof Error ? err.message : err));
     return 1;
+  } finally {
+    lifetime.abort();
+    if (uuid) cleanupSession(uuid);
+    // Stop accepting requests before releasing the backend they depend on.
+    try {
+      await proxyHandle?.close();
+    } catch (error) {
+      p.log.warn(`Failed to close the Claude Desktop proxy: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    cloudCodeBackend?.handle.close();
   }
 }

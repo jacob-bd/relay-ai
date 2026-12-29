@@ -65,6 +65,20 @@ describe('translateTools', () => {
 });
 
 describe('annotateToolNames', () => {
+  it('matches the preceding name across reused raw ids while retaining out-of-order results', () => {
+    const messages = [
+      { role: 'user' as const, content: [{ type: 'tool_result', tool_use_id: 'future', content: 'out of order' }] },
+      { role: 'assistant' as const, content: [{ type: 'tool_use', id: 'same__ts__U0lH', name: 'Read', input: {} }] },
+      { role: 'user' as const, content: [{ type: 'tool_result', tool_use_id: 'same', content: 'a' }] },
+      { role: 'assistant' as const, content: [{ type: 'tool_use', id: 'same', name: 'Write', input: {} }] },
+      { role: 'user' as const, content: [{ type: 'tool_result', tool_use_id: 'same', content: 'b' }] },
+      { role: 'assistant' as const, content: [{ type: 'tool_use', id: 'future', name: 'Search', input: {} }] },
+    ];
+    annotateToolNames(messages);
+    expect(messages[0].content).toMatchObject([{ _name: 'Search' }]);
+    expect(messages[2].content).toMatchObject([{ _name: 'Read' }]);
+    expect(messages[4].content).toMatchObject([{ _name: 'Write' }]);
+  });
   it('resolves tool_result names from prior tool_use ids', () => {
     const messages = [
       { role: 'assistant' as const, content: [{ type: 'tool_use', id: 'call_1', name: 'Read', input: {} }] },
@@ -653,6 +667,22 @@ describe('generateAnthropicResponse', () => {
     vi.resetModules();
   });
 
+  it.each(['length', 'content-filter'])('does not publish a cut-off Claude tool after %s in collected replies', async finishReason => {
+    vi.resetModules();
+    vi.doMock('ai', async importOriginal => ({
+      ...await importOriginal<object>(),
+      generateText: vi.fn(async () => ({
+        finishReason, text: 'partial', usage: {},
+        toolCalls: [{ toolCallId: 'a', toolName: 'Read', input: '{"cut":', invalid: true }],
+      })),
+    }));
+    try {
+      const { generateAnthropicResponse } = await import('../src/sdk-adapter.js');
+      const body = await generateAnthropicResponse({} as never, { messages: [] }, 'm');
+      expect(body.content).toEqual([{ type: 'text', text: 'partial' }]);
+    } finally { vi.doUnmock('ai'); vi.resetModules(); }
+  });
+
   it('normalizes completed Claude Agent calls without changing unrelated tools', async () => {
     vi.resetModules();
     vi.doMock('ai', () => ({
@@ -710,6 +740,118 @@ async function collect(
 }
 
 describe('writeAnthropicStream', () => {
+  const agent = { type: 'tool-call', toolName: 'Agent', toolCallId: 'a', input: { prompt: 'inspect' } };
+  it('preserves text but withholds tools if a pool iterator throws', async () => {
+    async function* broken() {
+      yield agent;
+      yield { type: 'text-delta', text: 'received' };
+      throw new Error('pool member failed');
+    }
+    let wire = '';
+    await expect(writeAnthropicStream(broken(), 'm', chunk => { wire += chunk; })).rejects.toThrow('pool member failed');
+    expect(wire).toContain('received');
+    expect(wire).not.toMatch(/tool_use|message_stop/);
+  });
+  it('does not finish interrupted thinking with a fabricated signature during recovery', async () => {
+    const { events, raw } = await collect([
+      { type: 'reasoning-delta', text: 'unfinished thought' }, agent,
+      { type: 'reasoning-delta', text: 'pending' },
+      { type: 'text-delta', text: 'received' }, { type: 'error', error: 'reset' },
+    ]);
+    expect(raw).toContain('received');
+    expect(raw).not.toMatch(/tool_use|signature_delta|message_stop|pending/);
+    expect(events.at(-1)?.event).toBe('error');
+  });
+
+  it('never retries a broken writer when reporting a failed batch', async () => {
+    const sink = vi.fn(() => { throw new Error('client gone'); });
+    async function* broken() {
+      yield agent;
+      yield { type: 'text-delta', text: 'received' };
+      yield { type: 'error', error: 'reset' };
+    }
+    await expect(writeAnthropicStream(broken(), 'm', sink)).rejects.toThrow('client gone');
+    expect(sink).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { type: 'error', error: 'broken' },
+    { type: 'abort', reason: 'provider reset' },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: undefined },
+    { type: 'finish', finishReason: 'error' },
+    { type: 'text-end' },
+  ])('preserves text after a withheld tool on a failed stream (#%#)', async terminal => {
+    const registerSubagentRoute = vi.fn(() => 'unused');
+    const { events } = await collect([
+      { type: 'text-delta', text: 'before' }, agent,
+      { type: 'text-delta', text: 'after' }, { type: 'text-delta', text: ' the call' }, terminal,
+    ], 'm', { ...subagentRouting, registerSubagentRoute });
+    expect(events.flatMap(e => e.data.delta?.text ?? []).join('')).toBe('beforeafter the call');
+    expect(events.some(e => e.data.content_block?.type === 'tool_use' || e.event === 'message_stop')).toBe(false);
+    expect(registerSubagentRoute).not.toHaveBeenCalled();
+    expect(events.filter(e => e.event === 'error')).toHaveLength(1);
+    expect(events.at(-1)?.event).toBe('error');
+  });
+
+  it.each([
+    { type: 'abort' },
+    { type: 'error', error: 'connection reset' },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: undefined },
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: {} },
+    { type: 'tool-call', toolName: 'Agent', toolCallId: 'b', input: { model: 'unavailable' } },
+    { type: 'text-delta', text: 'EOF' },
+  ])('does not register or release an Agent on failed batches (#%#)', async last => {
+    const registerSubagentRoute = vi.fn(() => 'unused');
+    const parts = [agent, last];
+    if (last.type === 'tool-call') parts.push({ type: 'finish', finishReason: 'tool-calls' });
+    const { events } = await collect(parts, 'm', { ...subagentRouting, registerSubagentRoute });
+    expect(events.some(e => e.data.content_block?.type === 'tool_use')).toBe(false);
+    expect(registerSubagentRoute).not.toHaveBeenCalled();
+    if (last.type !== 'finish') expect(events.filter(e => e.event === 'error')).toHaveLength(1);
+    else expect(events.at(-1)?.event).toBe('message_stop');
+  });
+
+  it('keeps text and signed reasoning in order around verified tools', async () => {
+    const { events } = await collect([
+      { type: 'text-delta', text: 'before' }, agent,
+      { type: 'reasoning-delta', text: 'why' },
+      { type: 'reasoning-end', providerMetadata: { google: { thoughtSignature: 'proof' } } },
+      { type: 'tool-call', toolName: 'Read', toolCallId: 'b', input: {} },
+      { type: 'finish', finishReason: 'stop' },
+    ]);
+    expect(events.filter(e => e.event === 'content_block_start').map(e => e.data.content_block.type))
+      .toEqual(['text', 'tool_use', 'thinking', 'tool_use']);
+    expect(events.find(e => e.data.delta?.signature === 'proof')?.data.index).toBe(2);
+    expect(events.find(e => e.event === 'message_delta')?.data.delta.stop_reason).toBe('tool_use');
+  });
+  it.each([
+    { type: 'abort', reason: 'cancelled' },
+    { type: 'finish', finishReason: 'error' },
+    { type: 'reasoning-delta', text: 'no terminal' },
+    { type: 'tool-input-start', id: 'a', toolName: 'Read' },
+  ])('fails interrupted output exactly once after $type', async last => {
+    const { events } = await collect([{ type: 'reasoning-start' }, last]);
+    expect(events.filter(e => e.event === 'error')).toHaveLength(1);
+    expect(events.some(e => ['message_stop', 'message_delta'].includes(e.event))).toBe(false);
+    expect(events.some(e => e.data.delta?.type === 'signature_delta')).toBe(false);
+  });
+
+  it.each([
+    { type: 'tool-call', toolName: 'Read', toolCallId: 'a', input: undefined },
+    { type: 'tool-input-start', toolName: 'Read', id: 'a' },
+  ])('never emits corrupt tool input as an executable object ($type)', async part => {
+    const { events } = await collect([part, { type: 'finish', finishReason: 'tool-calls' }]);
+    expect(events.map(e => e.event)).toEqual(['error']);
+  });
+
+  it('keeps a length stop for a cut-off tool without opening a tool block', async () => {
+    const { events } = await collect([
+      { type: 'tool-input-start', id: 'a', toolName: 'Read' },
+      { type: 'finish', finishReason: 'length' },
+    ]);
+    expect(events.map(e => e.event)).toEqual(['message_start', 'message_delta', 'message_stop']);
+    expect(events[1].data.delta.stop_reason).toBe('max_tokens');
+  });
   it('emits a well-formed text turn', async () => {
     const { events } = await collect([
       { type: 'start' },
@@ -769,6 +911,27 @@ describe('writeAnthropicStream', () => {
     ]);
     const errorEvent = events.find(e => e.event === 'error')!;
     expect(errorEvent.data.error).toEqual({ type: 'api_error', message: 'Something went wrong' });
+  });
+
+  it('preserves signed tool starts when the provider repeats a start without metadata', async () => {
+    const start = { type: 'tool-input-start', id: 'repeat', toolName: 'Read' };
+    const { events } = await collect([
+      { ...start, providerMetadata: { google: { thoughtSignature: 'SIG9' } } }, start,
+      { type: 'tool-call', toolCallId: 'repeat', toolName: 'Read', input: {} },
+      { type: 'finish', finishReason: 'tool-calls' },
+    ]);
+    expect(events.find(e => e.event === 'content_block_start')?.data.content_block.id).toBe('repeat__ts__U0lHOQ');
+  });
+
+  it('rejects conflicting tool names for the same start id', async () => {
+    const { events } = await collect([
+      { type: 'tool-input-start', id: 'conflict', toolName: 'Read' },
+      { type: 'tool-input-start', id: 'conflict', toolName: 'Write' },
+      { type: 'tool-call', toolCallId: 'conflict', toolName: 'Write', input: {} },
+      { type: 'finish', finishReason: 'tool-calls' },
+    ]);
+    expect(events.at(-1)?.event).toBe('error');
+    expect(events.some(e => e.data.content_block?.type === 'tool_use')).toBe(false);
   });
 
   it('encodes thought_signature into the tool_use id and reports tool_use stop', async () => {

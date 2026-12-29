@@ -6,7 +6,7 @@ import type { RegistryProvider } from '../src/registry/types.js';
 let server: Server;
 let provider: RegistryProvider;
 let requests: Array<{ path?: string; body: any; authorization?: string; tenant?: string }>;
-let mode: 'success' | 'error' | 'truncated' | 'bad-tool' | 'bad-result';
+let mode: 'success' | 'error' | 'open-error' | 'truncated' | 'bad-tool' | 'bad-result';
 beforeEach(async () => {
   mode = 'success'; requests = [];
   server = createServer(async (req, res) => {
@@ -14,6 +14,10 @@ beforeEach(async () => {
     const body = JSON.parse(raw);
     requests.push({ path: req.url, body, authorization: req.headers.authorization, tenant: req.headers['x-tenant'] as string });
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if (mode === 'open-error') {
+      res.write('data: {"error":{"message":"Model unavailable","type":"invalid_request_error","code":"invalid_model"}}\n\n');
+      return;
+    }
     if (mode === 'error') { res.end('data: {"error":{"message":"Model unavailable","type":"invalid_request_error","code":"invalid_model"}}\n\n'); return; }
     const emit = (delta: unknown, reason: string | null = null) => res.write(`data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`);
     if (requests.length === 2) {
@@ -48,6 +52,11 @@ describe('real SDK manual model validation against a local API fixture', () => {
     await expect(validateManualModel(provider, 'bad', 'test-key')).rejects.toThrow();
     expect(requests).toHaveLength(1);
   });
+  it('stops validation immediately when an error event leaves the request open', async () => {
+    mode = 'open-error';
+    await expect(validateManualModel(provider, 'bad', 'test-key')).rejects.toThrow('Model unavailable');
+    expect(requests).toHaveLength(1);
+  }, 2000);
   it('rejects an incomplete stream even if it contains text', async () => {
     mode = 'truncated';
     await expect(validateManualModel(provider, 'bad', 'test-key')).rejects.toThrow();

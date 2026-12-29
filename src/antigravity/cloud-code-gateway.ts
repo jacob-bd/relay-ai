@@ -10,7 +10,6 @@ import { antigravityPoolPreferences, prepareAntigravityPoolRoutes } from '../poo
 import { randomUUID } from 'node:crypto';
 import { isProviderKind } from '../registry/provider-kind.js';
 import http from 'node:http';
-import { streamText } from 'ai';
 import {
   createLanguageModel,
   deepMergeProviderOptions,
@@ -20,16 +19,25 @@ import {
 } from '../provider-factory.js';
 import { silenceSdkWarnings } from '../sdk-adapter.js';
 import { formatUpstreamError, formatUpstreamErrorTrace } from '../codex/upstream-error.js';
-import { readBody } from '../http-utils.js';
+import { pipeResponseBody, readBody, responseAbortSignal } from '../http-utils.js';
+import { fetchWithOAuthRetry, routeTokenRefresh } from '../upstream-forward.js';
+import { RecentSessions } from '../session-cache.js';
 import {
   sanitizeUnsupportedInlineData,
+  geminiToolGroups,
+  geminiToolNames,
+  geminiAllowedTools,
   summarizeSdkRequestForTrace,
   translateRequest,
   UNSUPPORTED_VOICE_MESSAGE,
   type CloudCodeGenerateRequest,
   type TranslateRequestOptions,
 } from './request-adapter.js';
-import { formatCloudCodeChunk, mapFinishReason, normalizeFunctionCallArgs } from './response-adapter.js';
+import { isToolInput, streamFinishError, type FullStreamPart } from '../proxy-shared.js';
+import {
+  formatCloudCodeChunk, GeminiToolCalls, mapFinishReason, normalizeFunctionCallArgs,
+  type CloudCodeChunkOptions, type GeminiCall, type GeminiPart,
+} from './response-adapter.js';
 import { applyClaudeCodeOAuthIdentity } from '../oauth/claude-code-identity.js';
 import { ANTIGRAVITY_BASE_URLS, ANTIGRAVITY_USER_AGENT } from '../oauth/antigravity-oauth.js';
 import type { AntigravityRoute, CatalogFixture } from './types.js';
@@ -43,7 +51,7 @@ import { extractConversationId, openCodeGoHeaders } from '../opencode-session.js
 import { detectAuthTierInBody, type DetectedAuthTier } from './account-guardrail.js';
 import loadCodeAssistFixture from './fixtures/loadCodeAssist.json' with { type: 'json' };
 import catalogFixtureRaw from './fixtures/fetchAvailableModels.json' with { type: 'json' };
-import { generateTextStreamingIfRequired } from '../stream-only-model.js';
+import { generatedParts, generateTextStreamingIfRequired, openSdkStream } from '../stream-only-model.js';
 
 export interface CloudCodeGatewayHandle {
   port: number;
@@ -95,6 +103,8 @@ async function createRouteLanguageModel(route: AntigravityRoute, sessionId?: str
     providerId: route.providerId,
     authType: route.authType,
     oauthAccountId: route.oauthAccountId,
+    useResponsesLite: route.useResponsesLite,
+    preferWebSockets: route.preferWebSockets,
     providerData: route.providerData,
     ...(sessionId ? { sessionId } : {}),
   };
@@ -144,7 +154,7 @@ export async function startCloudCodeGateway(
   const selectedSlotRoutes = resolveRelayCatalogSlots(injectedCatalog, routes, templateKey, slotOptions);
   const selectedSlotIds = new Set<string>();
   const routeMap = new Map<string, AntigravityRoute>();
-  const reasoningEchoesByConversation = new Map<string, string[]>();
+  const reasoningEchoesByConversation = new RecentSessions<string[]>();
   for (const { slotId, route } of selectedSlotRoutes) {
     selectedSlotIds.add(slotId);
     routeMap.set(slotId, route);
@@ -312,11 +322,12 @@ export async function startCloudCodeGateway(
           }
           if (isCloudCodeOAuthRoute(route)) {
             handleCloudCodeForwardRequest(res, route, parsed as Record<string, unknown>, lowerUrl, log).catch(err => {
+              if (res.destroyed || res.writableEnded) return;
               log(`[gateway] cloud-code forward error: ${err instanceof Error ? err.stack || err.message : String(err)}`);
               if (!res.headersSent) {
                 respondJson(res, 500, { error: { code: 500, message: formatUpstreamError(err) } });
-              } else if (!res.writableEnded) {
-                res.end();
+              } else {
+                res.destroy();
               }
             });
             return;
@@ -324,8 +335,14 @@ export async function startCloudCodeGateway(
           const baseProviderOptions = providerOptionsCache.get(route.catalogId);
           if (trace) log(`[gateway]   provider options: ${JSON.stringify(baseProviderOptions ?? {})}`);
           const isStream = lowerUrl.includes('stream');
-          const conversationKey = conversationKeyFromRequest(parsed);
-          const conversationSessionId = antigravityConversationId(parsed, req.headers);
+          const thread = conversationKeyFromRequest(parsed);
+          const client = extractConversationId(req.headers, undefined);
+          const outer = extractConversationId(undefined, parsed);
+          const conversationSessionId = client ?? outer ?? thread;
+          // Tool loops can omit thought parts. Only replay from an identified
+          // conversation, never from another client's last anonymous request.
+          const nested = extractConversationId(undefined, parsed?.request);
+          const conversationKey = conversationSessionId || nested ? JSON.stringify([thread, client, outer, nested]) : undefined;
           const optionsFor = (target: AntigravityRoute): TranslateRequestOptions => {
             const requestHeaders = openCodeGoHeaders(
               target.providerId,
@@ -334,14 +351,16 @@ export async function startCloudCodeGateway(
               target.headers,
             );
             return {
-              ...reasoningEchoOptionsForRoute(target, parsed, reasoningEchoesByConversation),
+              ...reasoningEchoOptionsForRoute(target, conversationKey, reasoningEchoesByConversation),
               ...(requestHeaders ? { requestHeaders } : {}),
             };
           };
           const requestOptions = optionsFor(route);
           const rememberReasoning = (reasoning: string, answeredBy?: AntigravityRoute) => {
-            if (!shouldEchoReasoningForRoute(answeredBy ?? route)) return;
-            rememberReasoningEcho(reasoningEchoesByConversation, conversationKey, reasoning);
+            if (!conversationKey) return;
+            // Keep an empty entry for the others, so each reply still lines up with its own reasoning.
+            rememberReasoningEcho(reasoningEchoesByConversation, conversationKey,
+              shouldEchoReasoningForRoute(answeredBy ?? route) ? reasoning : '');
           };
 
           if (isStream) {
@@ -507,46 +526,13 @@ export async function startCloudCodeGateway(
   });
 }
 
-
-
 function reasoningDeltaText(part: Record<string, unknown>): string {
   return String(part.text ?? part.textDelta ?? part.delta ?? '');
 }
 
-function reasoningOutputText(reasoning: unknown): string {
-  if (typeof reasoning === 'string') return reasoning;
-  if (Array.isArray(reasoning)) {
-    return reasoning.map(item => {
-      if (typeof item === 'string') return item;
-      if (item && typeof item === 'object' && 'text' in item) {
-        return String((item as { text?: unknown }).text ?? '');
-      }
-      return '';
-    }).filter(Boolean).join('');
-  }
-  if (reasoning && typeof reasoning === 'object' && 'text' in reasoning) {
-    return String((reasoning as { text?: unknown }).text ?? '');
-  }
-  return '';
-}
-
-function conversationKeyFromRequest(parsed: Record<string, unknown> | undefined): string {
-  const requestId = typeof parsed?.requestId === 'string' ? parsed.requestId : '';
-  const segments = requestId.split('/');
-  if (segments.length >= 2 && segments[0] && segments[1]) {
-    return `${segments[0]}/${segments[1]}`;
-  }
-  return 'global';
-}
-
 /** Cloud Code requestId is `agent/<conversation>/<turn>`; only the stable
  * conversation prefix is suitable for OpenCode's conversation header. */
-function antigravityConversationId(
-  parsed: Record<string, unknown> | undefined,
-  headers?: Record<string, string | string[] | undefined>,
-): string | undefined {
-  const explicit = extractConversationId(headers, parsed);
-  if (explicit) return explicit;
+function conversationKeyFromRequest(parsed: Record<string, unknown> | undefined): string | undefined {
   const requestId = typeof parsed?.requestId === 'string' ? parsed.requestId : '';
   const segments = requestId.split('/');
   if (segments.length >= 2 && segments[0] && segments[1]) return `${segments[0]}/${segments[1]}`;
@@ -569,19 +555,17 @@ function shouldEchoReasoningForRoute(route: AntigravityRoute): boolean {
 
 function reasoningEchoOptionsForRoute(
   route: AntigravityRoute,
-  parsed: Record<string, unknown> | undefined,
-  cache: Map<string, string[]>,
+  conversationKey: string | undefined,
+  cache: RecentSessions<string[]>,
 ): TranslateRequestOptions {
-  if (!shouldEchoReasoningForRoute(route)) return {};
-  const existing = cache.get(conversationKeyFromRequest(parsed));
+  if (!conversationKey || !shouldEchoReasoningForRoute(route)) return {};
+  const existing = cache.get(conversationKey);
   return existing?.length ? { fallbackAssistantReasoning: existing } : {};
 }
 
-function rememberReasoningEcho(cache: Map<string, string[]>, key: string, reasoning: string): void {
-  const normalized = reasoning.trim();
-  if (!normalized) return;
+function rememberReasoningEcho(cache: RecentSessions<string[]>, key: string, reasoning: string): void {
   const existing = cache.get(key) ?? [];
-  existing.push(normalized);
+  existing.push(reasoning.trim());
   cache.set(key, existing.slice(-MAX_REASONING_ECHOES_PER_CONVERSATION));
 }
 
@@ -613,15 +597,18 @@ async function handleCloudCodeForwardRequest(
     ? `${baseUrl}/v1internal:streamGenerateContent?alt=sse`
     : `${baseUrl}/v1internal:generateContent`;
 
-  const upstream = await fetch(endpoint, {
+  const signal = responseAbortSignal(res);
+  const bodyJson = JSON.stringify(upstreamBody);
+  const { response: upstream } = await fetchWithOAuthRetry(route.apiKey, key => fetch(endpoint, {
     method: 'POST',
+    signal,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${route.apiKey}`,
+      Authorization: `Bearer ${key}`,
       'User-Agent': ANTIGRAVITY_USER_AGENT,
     },
-    body: JSON.stringify(upstreamBody),
-  });
+    body: bodyJson,
+  }), routeTokenRefresh(route, route.refreshToken), signal);
 
   if (!upstream.ok) {
     const errBody = await upstream.text();
@@ -642,11 +629,7 @@ async function handleCloudCodeForwardRequest(
       res.end();
       return;
     }
-    for await (const chunk of upstream.body as any) {
-      res.write(chunk);
-    }
-    res.end();
-    return;
+    return pipeResponseBody(res, upstream.body.getReader(), signal);
   }
 
   const body = await upstream.text();
@@ -669,23 +652,6 @@ interface RequestHandlerOptions {
   trace?: boolean;
 }
 
-function emitThinkingDelta(
-  res: http.ServerResponse,
-  route: AntigravityRoute,
-  responseId: string,
-  text: string,
-  startSse: () => void,
-): void {
-  if (!text) return;
-  startSse();
-  const chunk = formatCloudCodeChunk({
-    thought: text,
-    modelVersion: route.catalogId,
-    responseId,
-  });
-  res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-}
-
 /** Returns the length of the longest suffix of `text` that is also a prefix of `tag`. */
 function trailingPartial(text: string, tag: string): number {
   for (let len = Math.min(tag.length - 1, text.length); len > 0; len--) {
@@ -699,60 +665,48 @@ function trailingPartial(text: string, tag: string): number {
  * from streamed text deltas (e.g. NVidia-hosted Kimi K2.6) and routes them as
  * thought content. Handles `<think>`/`</think>` tags split across chunk boundaries.
  */
-function createThinkFilter(): (chunk: string) => { thought: string; text: string } {
-  let state: 'scanning' | 'inside' | 'passthrough' = 'scanning';
+function createThinkFilter() {
+  let state: 'scanning' | 'inside' | 'separator' | 'passthrough' = 'scanning';
   let partial = '';
-  return function processChunk(chunk: string): { thought: string; text: string } {
+  return (chunk: string, final = false): { thought: string; text: string } => {
     if (state === 'passthrough') return { thought: '', text: chunk };
     let src = partial + chunk;
     partial = '';
     let thought = '';
-    let text = '';
-    while (src.length > 0) {
-      if (state === 'scanning') {
-        const idx = src.indexOf('<think>');
-        if (idx === -1) {
-          const len = trailingPartial(src, '<think>');
-          text += src.slice(0, src.length - len);
-          if (len > 0) { partial = src.slice(src.length - len); } else { state = 'passthrough'; }
-          break;
+    if (state === 'scanning') {
+      if (!src) return { thought, text: '' };
+      // Only an initial tag is reasoning. Code examples later in prose are literal.
+      const head = src.trimStart();
+      if (!head.startsWith('<think>')) {
+        if (!final && '<think>'.startsWith(head)) {
+          partial = src;
+          return { thought, text: '' };
         }
-        text += src.slice(0, idx);
-        src = src.slice(idx + 7);
-        state = 'inside';
-      } else {
-        const idx = src.indexOf('</think>');
-        if (idx === -1) {
-          const len = trailingPartial(src, '</think>');
-          thought += src.slice(0, src.length - len);
-          if (len > 0) partial = src.slice(src.length - len);
-          break;
-        }
-        thought += src.slice(0, idx);
-        src = src.slice(idx + 8);
-        if (src.startsWith('\n')) src = src.slice(1);
         state = 'passthrough';
+        return { thought, text: src };
       }
+      src = head.slice(7);
+      state = 'inside';
     }
-    return { thought, text };
+    if (state === 'inside') {
+      const end = src.indexOf('</think>');
+      if (end < 0) {
+        const split = src.length - (final ? 0 : trailingPartial(src, '</think>'));
+        partial = src.slice(split);
+        return { thought: src.slice(0, split), text: '' };
+      }
+      thought = src.slice(0, end);
+      src = src.slice(end + 8);
+      state = 'separator';
+    }
+    // The optional newline after a closing tag can be in the next delta.
+    if (!final && (!src || src === '\r')) {
+      partial = src;
+      return { thought, text: '' };
+    }
+    state = 'passthrough';
+    return { thought, text: src.replace(/^\r?\n/, '') };
   };
-}
-
-function emitStreamError(
-  res: http.ServerResponse,
-  route: AntigravityRoute,
-  responseId: string,
-  message: string,
-  startSse: () => void,
-): void {
-  startSse();
-  const chunk = formatCloudCodeChunk({
-    text: `\n\n⚠ ${message}\n`,
-    modelVersion: route.catalogId,
-    responseId,
-    finishReason: 'OTHER',
-  });
-  res.write(`data: ${JSON.stringify(chunk)}\n\n`);
 }
 
 function respondJson(res: http.ServerResponse, status: number, data: unknown): void {
@@ -820,8 +774,15 @@ export function parsePseudoToolCall(
     if (obj && typeof obj === 'object') {
       const name = obj.name || (obj.type === 'function' && typeof obj.function === 'object' && obj.function?.name) || obj.function_name;
       if (typeof name === 'string' && knownToolNames.has(name)) {
-        const args = obj.parameters || obj.arguments || obj.args || (typeof obj.function === 'object' && obj.function?.parameters) || {};
-        return { name, args: typeof args === 'object' && args ? args : {} };
+        for (const source of [obj, obj.function]) {
+          if (!isToolInput(source)) continue;
+          for (const key of ['parameters', 'arguments', 'args']) {
+            if (!Object.hasOwn(source, key)) continue;
+            const args = source[key];
+            return isToolInput(args) ? { name, args } : null;
+          }
+        }
+        return { name, args: {} };
       }
     }
   } catch {}
@@ -863,10 +824,13 @@ async function handleStreamingRequest(
     providerOptions,
     sdkParams.providerOptions,
   );
+  const signal = responseAbortSignal(res);
   const langModel = await createRouteLanguageModel(route, options.sessionId);
+  if (signal.aborted) return;
 
-  const { stream } = streamText({
+  const { stream } = openSdkStream({
     model: langModel,
+    abortSignal: signal,
     instructions: sdkParams.instructions,
     messages: sdkParams.messages,
     tools: sdkParams.tools,
@@ -875,7 +839,7 @@ async function handleStreamingRequest(
     headers: sdkParams.headers,
   });
 
-  await writeCloudCodeStream(stream, res, route, { log, options, toolNames: new Set(Object.keys(sdkParams.tools ?? {})) });
+  await writeCloudCodeStream(stream, res, route, { log, options, toolNames: geminiToolNames(sdkParams), request: parsed?.request });
 }
 
 function clientMaxOutputTokens(parsed: any): number | undefined {
@@ -899,15 +863,17 @@ async function handlePoolRequest(
     respondJson(res, 502, { error: { code: 502, message: 'Free pool is not available in this gateway' } });
     return;
   }
+  const request = parsed?.request ?? {};
+  const toolsOff = request.toolConfig?.functionCallingConfig?.mode === 'NONE';
+  const requestHasTools = !toolsOff && !!geminiToolGroups(request)?.some(group => group.functionDeclarations?.length);
+  const toolNames = requestHasTools || toolsOff
+    ? new Set<string>() : undefined;
   // A client that goes away must cancel the attempt and release any recovery claim.
   const abort = new AbortController();
   const onClose = () => { if (!res.writableFinished) abort.abort(new Error('client disconnected')); };
   res.on('close', onClose);
   const started = { at: Date.now() };
   let answering: AntigravityRoute | undefined;
-  const toolNames = new Set<string>();
-  const requestHasTools = ((parsed?.request?.tools ?? []) as Array<{ functionDeclarations?: unknown[] }>)
-    .some(group => (group.functionDeclarations?.length ?? 0) > 0);
   const failed = new Set<string>();
   const skips: Array<{ member: AntigravityRoute; reason: string }> = [];
   const requestStart = Date.now();
@@ -926,7 +892,11 @@ async function handlePoolRequest(
             log('[gateway] pool member skipped: ' + member.providerId + '/' + member.modelId + ': ' + reason);
             if (round === 0) skips.push({ member, reason });
           },
-          onBuilt: (_member, built) => { for (const name of Object.keys(built.tools ?? {})) toolNames.add(name); },
+          onBuilt: (_member, built) => {
+            if (!toolNames || toolsOff) return;
+            toolNames.clear();
+            for (const name of Object.keys(built.tools ?? {})) toolNames.add(name);
+          },
           build: async member => {
             const sdkParams = applyClaudeCodeOAuthIdentity(member, translateRequest(parsed, {
               ...(options.optionsFor?.(member) ?? options.requestOptions),
@@ -996,11 +966,11 @@ async function handlePoolRequest(
           onReasoningWithToolCall: reasoning => options.onReasoningWithToolCall?.(reasoning, answering),
         };
         if (stream) {
-          const completed = await writeCloudCodeStream(events, res, row, { log, options: poolOptions, toolNames, pool: true, cancelled: () => abort.signal.aborted });
+          const completed = await writeCloudCodeStream(events, res, row, { log, options: poolOptions, toolNames, request, pool: true, cancelled: () => abort.signal.aborted });
           if (completed) noteServed();
           else if (!abort.signal.aborted) recordPoolActivity({ target: 'antigravity', event: 'gave-up', providerId: 'relay-free-pool', modelId: row.modelId, requestId });
         } else {
-          const response = await collectCloudCodeResponse(events, row, poolOptions);
+          const response = await collectCloudCodeResponse(events, row, poolOptions, geminiAllowedTools(request, toolNames));
           noteServed();
           respondJson(res, 200, { response, traceId: 'relay-trace', metadata: {} });
         }
@@ -1032,45 +1002,99 @@ async function handlePoolRequest(
   }
 }
 
-/** Collects a validated pool stream into one Cloud Code unary response. */
-async function collectCloudCodeResponse(
-  events: AsyncIterable<unknown>,
-  route: AntigravityRoute,
-  options: RequestHandlerOptions,
-): Promise<Record<string, unknown>> {
-  let text = '';
+type CloudFinish = { reason: string; usage?: FullStreamPart['totalUsage'] };
+
+function cloudFunctionCall(call: GeminiCall) {
+  return { name: call.name, args: normalizeFunctionCallArgs(call.args) };
+}
+
+function unaryCloudResponse(
+  route: AntigravityRoute, options: RequestHandlerOptions, parts: GeminiPart[], { reason, usage }: CloudFinish,
+) {
   let reasoning = '';
-  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
-  const toolBuffers = new Map<string, { name: string; json: string }>();
-  let finish = '';
-  let usage: { inputTokens?: number; outputTokens?: number } | undefined;
-  for await (const part of events) {
-    const p = part as any;
-    if (p.type === 'reasoning-delta' || p.type === 'reasoning') reasoning += reasoningDeltaText(p);
-    else if (p.type === 'text-delta') text += reasoningDeltaText(p);
-    else if (p.type === 'tool-input-start') toolBuffers.set(p.id ?? p.toolCallId, { name: p.toolName, json: '' });
-    else if (p.type === 'tool-input-delta') { const buf = toolBuffers.get(p.id ?? p.toolCallId); if (buf) buf.json += p.delta; }
-    else if (p.type === 'tool-call') {
-      const buf = toolBuffers.get(p.toolCallId ?? p.id);
-      calls.push({ name: p.toolName ?? buf?.name, args: normalizeFunctionCallArgs((p.input ?? {}) as Record<string, unknown>) });
-    } else if (p.type === 'finish') { finish = p.finishReason ?? ''; usage = p.totalUsage; }
+  let hasCall = false;
+  for (const part of parts) {
+    if ('functionCall' in part) {
+      hasCall = true;
+      part.functionCall = cloudFunctionCall(part.functionCall);
+    } else if (part.thought) reasoning += part.text;
   }
-  const parts: any[] = [];
-  if (reasoning) parts.push({ text: reasoning, thought: true });
-  if (text) parts.push({ text });
-  for (const call of calls) parts.push({ functionCall: { name: call.name, args: call.args } });
-  if (reasoning && calls.length) options.onReasoningWithToolCall?.(reasoning);
-  if (parts.length === 0) parts.push({ text: '' });
+  if (hasCall) options.onReasoningWithToolCall?.(reasoning);
+  if (!parts.length) parts.push({ text: '' });
+  const promptTokenCount = usage?.inputTokens ?? 0;
+  const candidatesTokenCount = usage?.outputTokens ?? 0;
   return {
-    candidates: [{ content: { role: 'model', parts }, finishReason: mapFinishReason(finish) }],
-    usageMetadata: {
-      promptTokenCount: usage?.inputTokens || 0,
-      candidatesTokenCount: usage?.outputTokens || 0,
-      totalTokenCount: (usage?.inputTokens || 0) + (usage?.outputTokens || 0),
-    },
+    candidates: [{ content: { role: 'model', parts }, finishReason: reason }],
+    usageMetadata: { promptTokenCount, candidatesTokenCount, totalTokenCount: promptTokenCount + candidatesTokenCount },
     modelVersion: route.catalogId,
-    responseId: `relay-${Date.now()}`,
+    responseId: 'relay-' + Date.now(),
   };
+}
+
+function appendCloudText(tools: GeminiToolCalls) {
+  const filter = createThinkFilter();
+  return (chunk: string, final = false) => {
+    const { thought, text } = filter(chunk, final);
+    tools.text(thought, true);
+    tools.text(text);
+  };
+}
+
+/** Forward prose immediately. A tool batch becomes executable only on a clean finish. */
+async function readCloudStream(
+  events: AsyncIterable<unknown>, send: (part: GeminiPart) => void,
+  allowed?: ReadonlySet<string>,
+  callbacks?: { beforeTool: () => void; onErrorPart?: () => void },
+): Promise<CloudFinish> {
+  const tools = new GeminiToolCalls(send, allowed);
+  const append = appendCloudText(tools);
+  let finish: FullStreamPart | undefined;
+  try {
+    for await (const part of events) {
+      const p = part as FullStreamPart & Record<string, unknown>;
+      if (p.type === 'error') {
+        callbacks?.onErrorPart?.();
+        throw p.error ?? new Error('Upstream stream failed');
+      }
+      if (p.type === 'abort') throw new Error(p.reason || 'Upstream stream aborted');
+      if (finish) throw new Error('Upstream sent data after the finish event');
+      if (p.type === 'reasoning-delta' || p.type === 'reasoning') tools.text(reasoningDeltaText(p), true);
+      else if (p.type === 'text-delta') append(reasoningDeltaText(p));
+      else if (p.type === 'tool-input-start') tools.start(p);
+      else if (p.type === 'tool-input-delta') tools.append(p);
+      else if (p.type === 'tool-call') {
+        append('', true);
+        callbacks?.beforeTool();
+        tools.complete(p);
+      } else if (p.type === 'finish') {
+        const failure = streamFinishError(p.finishReason, p.rawFinishReason);
+        if (failure) throw new Error(failure);
+        finish = p;
+      }
+    }
+    append('', true);
+    if (!finish) throw new Error('Upstream stream ended without a finish event');
+    const reason = mapFinishReason(finish.finishReason ?? '');
+    tools.finish(reason);
+    return { reason, usage: finish.totalUsage };
+  } catch (error) {
+    append('', true);
+    tools.flush();
+    throw error;
+  }
+}
+
+async function collectCloudCodeResponse(
+  events: AsyncIterable<unknown>, route: AntigravityRoute, options: RequestHandlerOptions,
+  allowed?: ReadonlySet<string>,
+) {
+  const parts: GeminiPart[] = [];
+  const finish = await readCloudStream(events, part => {
+    const last = parts.at(-1);
+    if (last && 'text' in last && 'text' in part && part.thought === last.thought) last.text += part.text;
+    else parts.push(part);
+  }, allowed);
+  return unaryCloudResponse(route, options, parts, finish);
 }
 
 /** Formats an SDK part stream as Cloud Code SSE. Shared by concrete routes and the free pool. */
@@ -1078,179 +1102,83 @@ async function writeCloudCodeStream(
   stream: AsyncIterable<unknown>,
   res: http.ServerResponse,
   route: AntigravityRoute,
-  ctx: { log: (msg: string) => void; options: RequestHandlerOptions; toolNames: ReadonlySet<string>; pool?: boolean; cancelled?: () => boolean },
+  ctx: { log: (msg: string) => void; options: RequestHandlerOptions; toolNames?: ReadonlySet<string>; request?: Parameters<typeof geminiAllowedTools>[0]; pool?: boolean; cancelled?: () => boolean },
 ): Promise<boolean> {
   const { log, options } = ctx;
-  let streamFailed = false;
-  const responseId = `relay-${Date.now()}`;
+  const responseId = 'relay-' + Date.now();
   const startSse = () => {
-    if (res.headersSent) return;
-    res.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
-      'grpc-status': '0',
+    if (!res.headersSent) res.writeHead(200, {
+      'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'grpc-status': '0',
     });
   };
-
-  const thinkFilter = createThinkFilter();
-
-  const toolCallBuffers = new Map<string, { name: string; json: string }>();
-  const knownToolNames = ctx.toolNames;
-  let responseReasoning = '';
-  let sawToolCall = false;
+  const emit = (part: Omit<CloudCodeChunkOptions, 'responseId' | 'modelVersion'>) => {
+    startSse();
+    const chunk = formatCloudCodeChunk({ ...part, modelVersion: route.catalogId, responseId });
+    res.write('data: ' + JSON.stringify(chunk) + '\n\n');
+  };
+  let reasoning = '';
   let textBuffer = '';
-  let bufferingJsonText = false;
-
-  const flushBufferedText = () => {
-    if (!textBuffer) return;
-    startSse();
-    const chunk = formatCloudCodeChunk({
-      text: textBuffer,
-      modelVersion: route.catalogId,
-      responseId,
-    });
-    res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+  let sentProse = false;
+  let hasCall = false;
+  const flushJson = () => {
+    if (textBuffer) emit({ text: textBuffer });
     textBuffer = '';
-    bufferingJsonText = false;
+    sentProse = true;
   };
-
-  const emitPseudoToolCall = (pseudoTool: { name: string; args: Record<string, unknown> }) => {
-    sawToolCall = true;
-    startSse();
-    const chunk = formatCloudCodeChunk({
-      functionCall: { name: pseudoTool.name, args: normalizeFunctionCallArgs(pseudoTool.args) },
-      modelVersion: route.catalogId,
-      responseId,
-    });
-    res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-    textBuffer = '';
-    bufferingJsonText = false;
+  const onCall = (call: GeminiCall, thoughtSignature?: string) => {
+    hasCall = true;
+    log('[gateway] tool-call: ' + call.name);
+    emit({ functionCall: cloudFunctionCall(call), thoughtSignature });
   };
-
+  const onText = (text: string) => {
+    if (options.trace) log('[gateway] text-delta: ' + JSON.stringify(text.slice(0, 500)));
+    // A JSON example may span deltas. Only a standalone, complete object can be a call.
+    if (!sentProse && ctx.toolNames?.size && (textBuffer || text.trimStart().startsWith('{'))) {
+      textBuffer += text;
+    } else {
+      if (text.trim()) sentProse = true;
+      emit({ text });
+    }
+  };
+  let finish: CloudFinish;
   try {
-    for await (const part of stream) {
-      const p = part as any;
-
-      if (p.type === 'reasoning-delta' || p.type === 'reasoning') {
-        const reasoning = reasoningDeltaText(p);
-        responseReasoning += reasoning;
-        emitThinkingDelta(res, route, responseId, reasoning, startSse);
-        continue;
-      }
-
-      if (p.type === 'text-delta') {
-        const { thought, text } = thinkFilter(reasoningDeltaText(p));
-        if (thought) {
-          responseReasoning += thought;
-          emitThinkingDelta(res, route, responseId, thought, startSse);
-        }
-        if (text) {
-          log(`[gateway] text-delta: ${JSON.stringify(text.slice(0, 500))}`);
-          if (!bufferingJsonText && (textBuffer + text).trimStart().startsWith('{')) {
-            bufferingJsonText = true;
-          }
-          if (bufferingJsonText) {
-            textBuffer += text;
-            // Only attempt a parse once the buffer could close an object — otherwise every
-            // delta re-parses the whole growing buffer.
-            const pseudoTool = textBuffer.trimEnd().endsWith('}')
-              ? parsePseudoToolCall(textBuffer, knownToolNames)
-              : null;
-            if (pseudoTool) {
-              log(`[gateway] parsed pseudo tool-call from text: ${pseudoTool.name}`);
-              emitPseudoToolCall(pseudoTool);
-            }
-          } else {
-            startSse();
-            const chunk = formatCloudCodeChunk({
-              text,
-              modelVersion: route.catalogId,
-              responseId,
-            });
-            res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-          }
-        }
-      } else if (p.type === 'tool-input-start') {
-        const id = p.id ?? p.toolCallId;
-        toolCallBuffers.set(id, { name: p.toolName, json: '' });
-      } else if (p.type === 'tool-input-delta') {
-        const id = p.id ?? p.toolCallId;
-        const buf = toolCallBuffers.get(id);
-        if (buf) buf.json += p.delta;
-      } else if (p.type === 'tool-call') {
-        sawToolCall = true;
-        const id = p.toolCallId ?? p.id;
-        const buf = toolCallBuffers.get(id);
-        let args: Record<string, unknown> = {};
-        try { args = buf ? JSON.parse(buf.json || '{}') : (p.input || {}); } catch { args = p.input || {}; }
-        const name = buf ? buf.name : p.toolName;
-        log(`[gateway] tool-call: ${name}`);
-        startSse();
-        const chunk = formatCloudCodeChunk({
-          functionCall: { name, args: normalizeFunctionCallArgs(args) },
-          modelVersion: route.catalogId,
-          responseId,
-        });
-        res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-      } else if (p.type === 'finish') {
-        log(`[gateway] finish: ${p.finishReason ?? 'unknown'}`);
-        if (textBuffer) {
-          const pseudoTool = parsePseudoToolCall(textBuffer, knownToolNames);
-          if (pseudoTool) {
-            log(`[gateway] parsed pseudo tool-call on finish: ${pseudoTool.name}`);
-            emitPseudoToolCall(pseudoTool);
-          } else {
-            flushBufferedText();
-          }
-        }
-        startSse();
-        const reason = mapFinishReason(p.finishReason ?? '');
-        const chunk = formatCloudCodeChunk({
-          modelVersion: route.catalogId,
-          responseId,
-          finishReason: reason,
-          usage: {
-            promptTokens: p.totalUsage?.inputTokens || 0,
-            completionTokens: p.totalUsage?.outputTokens || 0,
-          },
-        });
-        res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-      } else if (p.type === 'error') {
-        const message = formatUpstreamError(p.error);
-        log(`[gateway] stream provider error: ${message}`);
-        if (options.trace) {
-          log(`[gateway] stream provider error detail: ${formatUpstreamErrorTrace(p.error)}`);
-        }
-        // Buffered JSON-shaped text is real output — don't lose it to the error.
-        flushBufferedText();
-        emitStreamError(res, route, responseId, message, startSse);
-        break;
-      } else if (p.type === 'reasoning-start' || p.type === 'reasoning-end') {
-        log(`[gateway] ${p.type}`);
-      }
-    }
+    finish = await readCloudStream(stream, part => {
+      if ('functionCall' in part) onCall(part.functionCall, part.thoughtSignature);
+      else if (part.thought) {
+        if (textBuffer) flushJson();
+        reasoning += part.text;
+        emit({ thought: part.text });
+      } else onText(part.text);
+    }, geminiAllowedTools(ctx.request, ctx.toolNames), { beforeTool: flushJson, onErrorPart: ctx.pool ? undefined : startSse });
   } catch (error) {
-    // Pool attempts end by throwing (timeout, bad finish, provider error). Nothing sent yet: the caller
-    // answers with a status. Content already sent: close the stream with the visible error line.
-    if (!ctx.pool || !res.headersSent) throw error;
-    // The client leaving is not a failure to report, and there is nobody to write to.
-    if (!ctx.cancelled?.()) {
-      flushBufferedText();
-      emitStreamError(res, route, responseId, formatUpstreamError((error as { cause?: unknown }).cause ?? error), startSse);
-    }
-    streamFailed = true;
+    if (res.destroyed || ctx.cancelled?.()) return false;
+    // The IDE expects provider error parts in-band. Thrown setup errors,
+    // empty streams and pre-header pool failures keep their HTTP status.
+    if (!res.headersSent && (ctx.pool || !textBuffer)) throw error;
+    const cause = ctx.pool ? (error as { cause?: unknown })?.cause ?? error : error;
+    const message = formatUpstreamError(cause);
+    log('[gateway] stream provider error: ' + message);
+    if (options.trace) log('[gateway] stream provider error detail: ' + formatUpstreamErrorTrace(cause));
+    if (textBuffer) emit({ text: textBuffer });
+    emit({ text: '\n\n⚠ ' + message + '\n', finishReason: 'OTHER' });
+    res.end();
+    return false;
   }
-  if (!res.headersSent) {
-    throw new Error('Provider returned an empty stream');
-  }
-  // Reasoning from an answer that failed midway is not worth echoing back.
-  if (!streamFailed && sawToolCall && responseReasoning.trim()) {
-    options.onReasoningWithToolCall?.(responseReasoning);
-  }
-  res.end();
-  return !streamFailed;
-}
 
+  const { reason, usage } = finish;
+  if (textBuffer) {
+    const pseudo = reason === 'STOP' && ctx.toolNames && parsePseudoToolCall(textBuffer, ctx.toolNames);
+    if (pseudo) onCall(pseudo);
+    else emit({ text: textBuffer });
+  }
+  log('[gateway] finish: ' + reason);
+  emit({ finishReason: reason, usage: {
+    promptTokens: usage?.inputTokens ?? 0, completionTokens: usage?.outputTokens ?? 0,
+  } });
+  if (hasCall) options.onReasoningWithToolCall?.(reasoning);
+  res.end();
+  return true;
+}
 
 /**
  * Handle a non-streaming (unary) GenerateContent request.
@@ -1279,11 +1207,12 @@ async function handleUnaryRequest(
     providerOptions,
     sdkParams.providerOptions,
   );
+  const signal = responseAbortSignal(res);
   const langModel = await createRouteLanguageModel(route, options.sessionId);
-  const responseId = `relay-${Date.now()}`;
-
+  if (signal.aborted) return;
   const result = await generateTextStreamingIfRequired({
     model: langModel,
+    abortSignal: signal,
     instructions: sdkParams.instructions,
     messages: sdkParams.messages,
     tools: sdkParams.tools,
@@ -1292,41 +1221,21 @@ async function handleUnaryRequest(
     headers: sdkParams.headers,
   });
 
-  const parts: any[] = [];
-  const reasoning = reasoningOutputText(result.reasoning);
-  if (reasoning) {
-    parts.push({ text: reasoning, thought: true });
-  }
-  if (result.text) {
-    parts.push({ text: result.text });
-  }
-  if (result.toolCalls?.length) {
-    for (const tc of result.toolCalls) {
-      parts.push({
-        functionCall: { name: tc.toolName, args: normalizeFunctionCallArgs(tc.input as Record<string, unknown>) },
-      });
+  if (result.finishReason === 'error') throw new Error('Upstream generation failed');
+  const reason = mapFinishReason(result.finishReason ?? '');
+  const parts: GeminiPart[] = [];
+  const tools = new GeminiToolCalls(part => parts.push(part), geminiAllowedTools(parsed?.request, geminiToolNames(sdkParams)));
+  const append = appendCloudText(tools);
+  for (const part of generatedParts(result)) {
+    if (part.type === 'text') append(part.text);
+    else if (part.type === 'reasoning') tools.text(part.text, true);
+    else {
+      append('', true);
+      tools.complete(part);
     }
   }
-  if (reasoning && result.toolCalls?.length) {
-    options.onReasoningWithToolCall?.(reasoning);
-  }
-  if (parts.length === 0) {
-    parts.push({ text: '' });
-  }
-
-  const response = {
-    candidates: [{
-      content: { role: 'model', parts },
-      finishReason: mapFinishReason(result.finishReason ?? ''),
-    }],
-    usageMetadata: {
-      promptTokenCount: result.usage?.inputTokens || 0,
-      candidatesTokenCount: result.usage?.outputTokens || 0,
-      totalTokenCount: (result.usage?.inputTokens || 0) + (result.usage?.outputTokens || 0),
-    },
-    modelVersion: route.catalogId,
-    responseId,
-  };
-
+  append('', true);
+  tools.finish(reason);
+  const response = unaryCloudResponse(route, options, parts, { reason, usage: result.usage });
   respondJson(res, 200, { response, traceId: 'relay-trace', metadata: {} });
 }

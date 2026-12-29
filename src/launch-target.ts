@@ -54,26 +54,10 @@ export function isCodexMachineReadableOutput(args: string[]): boolean {
   return args.includes('--json');
 }
 
-export function isGeminiNonInteractive(args: string[]): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg === '--') return false;
-    if (arg === '-p' || arg === '--prompt' || arg === '-i' || arg === '--prompt-interactive') return true;
-    if (arg.startsWith('-')) {
-      i = skipAttachedFlagValue(args, i);
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-export function wantsCleanAgentStdout(agent: 'claude' | 'codex' | 'gemini' | 'antigravity', childArgs: string[]): boolean {
+export function wantsCleanAgentStdout(agent: 'claude' | 'codex' | 'antigravity', childArgs: string[]): boolean {
   if (agent === 'claude') return isClaudeMachineReadableOutput(childArgs);
   if (agent === 'codex') return isCodexMachineReadableOutput(childArgs);
-  if (agent === 'antigravity') return false; // agy print mode writes to stdout but we don't intercept it
-  const outFmt = readFlagValue(childArgs, '-o') || readFlagValue(childArgs, '--output-format');
-  return outFmt === 'json' || outFmt === 'stream-json';
+  return false; // agy print mode writes to stdout but we don't intercept it
 }
 
 /** Claude requires --verbose with stream-json in print mode. */
@@ -111,16 +95,16 @@ export function isCodexNonInteractive(args: string[]): boolean {
 
 export function resolveLaunchTarget(
   explicit: LaunchTarget,
-  prefs: Pick<UserPreferences, 'lastProvider' | 'lastModel' | 'lastCodexProvider' | 'lastCodexModel' | 'lastGeminiProvider' | 'lastGeminiModel' | 'lastAntigravityProvider' | 'lastAntigravityModel'>,
-  agent: 'claude' | 'codex' | 'gemini' | 'antigravity',
+  prefs: Pick<UserPreferences, 'lastProvider' | 'lastModel' | 'lastCodexProvider' | 'lastCodexModel' | 'lastAntigravityProvider' | 'lastAntigravityModel'>,
+  agent: 'claude' | 'codex' | 'antigravity',
 ): LaunchTarget | null {
   const slug = explicit.modelId ? parseModelSlug(explicit.modelId) : null;
   const providerId = explicit.providerId
     ?? slug?.providerId
-    ?? (agent === 'claude' ? prefs.lastProvider : agent === 'codex' ? prefs.lastCodexProvider : agent === 'antigravity' ? prefs.lastAntigravityProvider : prefs.lastGeminiProvider);
+    ?? (agent === 'claude' ? prefs.lastProvider : agent === 'codex' ? prefs.lastCodexProvider : prefs.lastAntigravityProvider);
   const modelId = slug?.modelId
     ?? explicit.modelId
-    ?? (agent === 'claude' ? prefs.lastModel : agent === 'codex' ? prefs.lastCodexModel : agent === 'antigravity' ? prefs.lastAntigravityModel : prefs.lastGeminiModel);
+    ?? (agent === 'claude' ? prefs.lastModel : agent === 'codex' ? prefs.lastCodexModel : prefs.lastAntigravityModel);
   if (!providerId || !modelId) return null;
   return { providerId, modelId };
 }
@@ -149,7 +133,7 @@ export function hasCompleteExplicitLaunch(explicit: LaunchTarget): boolean {
 export function planLaunchWizard(opts: {
   explicit: LaunchTarget;
   childArgs: string[];
-  agent: 'claude' | 'codex' | 'gemini' | 'antigravity';
+  agent: 'claude' | 'codex' | 'antigravity';
   prefs: UserPreferences;
 }): LaunchWizardPlan {
   const { explicit, childArgs, agent, prefs } = opts;
@@ -158,9 +142,7 @@ export function planLaunchWizard(opts: {
     ? isClaudePrintMode(childArgs)
     : agent === 'codex'
     ? isCodexNonInteractive(childArgs)
-    : agent === 'antigravity'
-    ? isAntigravityNonInteractive(childArgs)
-    : isGeminiNonInteractive(childArgs);
+    : isAntigravityNonInteractive(childArgs);
 
   if (explicitComplete) {
     const target = resolveLaunchTarget(explicit, prefs, agent);
@@ -209,11 +191,10 @@ export function launchAllowsNonTty(plan: LaunchWizardPlan, bypassWizard = false)
   return bypassWizard || !!(plan.skip && plan.target);
 }
 
-function nonInteractiveLaunchError(agent: 'claude' | 'codex' | 'gemini' | 'antigravity'): string {
+function nonInteractiveLaunchError(agent: 'claude' | 'codex' | 'antigravity'): string {
   if (agent === 'claude') return 'Print mode requires --provider and --model, or saved preferences from a prior launch.';
   if (agent === 'codex') return 'Non-interactive Codex launch requires --provider and --model, or saved preferences from a prior launch.';
-  if (agent === 'antigravity') return 'Non-interactive Antigravity launch requires --provider and --model, or saved preferences from a prior launch.';
-  return 'Non-interactive Gemini launch requires --provider and --model, or saved preferences from a prior launch.';
+  return 'Non-interactive Antigravity launch requires --provider and --model, or saved preferences from a prior launch.';
 }
 
 /** agy -p or --prompt (non-interactive print mode). */

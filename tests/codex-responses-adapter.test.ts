@@ -47,6 +47,28 @@ describe('translateResponsesRequest max_output_tokens', () => {
 });
 
 describe('translateResponsesRequest', () => {
+  it('pairs results with the preceding tool when later turns reuse a call id', () => {
+    const params = translateResponsesInput([
+      { type: 'function_call', call_id: 'same::ts::first', namespace: 'mcp__repo', name: 'read', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'same', output: 'contents' },
+      { type: 'custom_tool_call', call_id: 'same', name: 'exec', input: 'read()' },
+      { type: 'custom_tool_call_output', call_id: 'same', output: 'result' },
+      { type: 'function_call', call_id: 'same', name: 'save', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'same', output: 'ok' },
+    ], undefined, '@ai-sdk/google');
+    const names = params.messages.flatMap(m => m.role === 'tool'
+      ? m.content.flatMap(part => part.type === 'tool-result' ? [part.toolName] : []) : []);
+    expect(names).toEqual(['mcp__repo__read', 'exec', 'save']);
+  });
+
+  it('preserves the fallback for results recorded before their call', () => {
+    const params = translateResponsesInput([
+      { type: 'function_call_output', call_id: 'later', output: 'ok' },
+      { type: 'function_call', call_id: 'later', name: 'save', arguments: '{}' },
+    ], undefined, '@ai-sdk/google');
+    expect(params.messages[0]).toMatchObject({ role: 'tool', content: [{ toolName: 'save' }] });
+  });
+
   it.each(['custom_tool_call', 'tool_search_call'] as const)('preserves a signed %s on Google replay', type => {
     const params = translateResponsesInput([
       { type, call_id: 'google_replay::ts::original-signature', name: 'exec', input: 'read()', arguments: { query: 'read' } } as any,
@@ -372,6 +394,9 @@ describe('Codex MCP namespace tool round-trip (relay-ai/relay-ai#21)', () => {
     await writeResponsesStream(stream(), 'test-model', write, undefined, undefined, { toolContext: params.toolContext });
     const events = parseSseEvents(chunks.join(''));
     const completed = events.find(e => e.event === 'response.completed')!.data.response;
+    expect(events.find(e => e.event === 'response.output_item.added')!.data.item).toMatchObject({
+      type: 'function_call', namespace: 'mcp__context7', name: 'resolve_library_id', id: completed.output[0].id,
+    });
     expect(completed.output).toEqual([
       expect.objectContaining({
         type: 'function_call',
@@ -541,6 +566,13 @@ describe('Codex custom tool (apply_patch) round-trip (relay-ai/relay-ai#21)', ()
     const completed = parseSseEvents(chunks.join('')).find(e => e.event === 'response.completed')!.data.response;
     expect(completed.output[0]).toMatchObject({ type: 'custom_tool_call', name: 'exec', input: code });
     expect(completed.output[0].id).toMatch(/^ctc_/);
+    const events = parseSseEvents(chunks.join(''));
+    expect(events.find(e => e.event === 'response.output_item.added')!.data.item).toMatchObject({
+      type: 'custom_tool_call', name: 'exec', input: '', id: completed.output[0].id,
+    });
+    expect(events.filter(e => e.event === 'response.custom_tool_call_input.delta').map(e => e.data.delta).join('')).toBe(code);
+    expect(events.find(e => e.event === 'response.custom_tool_call_input.done')!.data.input).toBe(code);
+    expect(events.some(e => e.event.startsWith('response.function_call_arguments.'))).toBe(false);
     const replay = translateResponsesRequest({ model: 'm', tools, input: [
       completed.output[0],
       { type: 'custom_tool_call_output', call_id: 'call_exec', output: '/workspace' },
@@ -698,6 +730,10 @@ describe('Codex native tool_search round-trip (relay-ai/relay-ai#21, defensive/u
     ]);
     // Native Codex validates item id prefixes when history is replayed — tsc_ for tool searches.
     expect(completed.output[0].id).toMatch(/^tsc_/);
+    expect(events.find(e => e.event === 'response.output_item.added')!.data.item).toMatchObject({
+      type: 'tool_search_call', execution: 'client', id: completed.output[0].id,
+    });
+    expect(events.some(e => e.event.startsWith('response.function_call_arguments.'))).toBe(false);
   });
 
   it('ingests deferred namespaced tools surfaced by a tool_search_output history item so they become callable', () => {
@@ -812,6 +848,14 @@ describe('Codex remote compaction v2 against a stream-only upstream (ChatGPT log
     expect(completed.output).toHaveLength(1);
     expect(completed.output[0].type).toBe('compaction');
     expect(decodeCompactionContent(completed.output[0].encrypted_content)).toBe('the summary');
+  });
+
+  it('never replaces history with an empty compaction placeholder in either mode', async () => {
+    const { generateCompactionResponse, streamCompactionResponse } = await import('../src/codex-responses-adapter.js');
+    const write = vi.fn();
+    await expect(streamCompactionResponse(streamOnlyModel('  '), compactionParams, 'm', write)).rejects.toThrow(/empty summary/);
+    expect(write).not.toHaveBeenCalled();
+    await expect(generateCompactionResponse(streamOnlyModel(''), compactionParams, 'm')).rejects.toThrow(/empty summary/);
   });
 
   it('generateCompactionResponse also streams', async () => {
@@ -955,6 +999,28 @@ describe('writeResponsesStream', () => {
     }
   });
 
+  it('does not execute queued tools after forcibly stopping a repetition loop', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    try {
+      const chunks: string[] = [];
+      async function* stream() {
+        yield { type: 'tool-call', toolCallId: 'c', toolName: 'write', input: {} };
+        for (let i = 1; i <= 10; i++) {
+          vi.setSystemTime(i * 3000);
+          yield { type: 'text-delta', text: 'A'.repeat(250) };
+        }
+      }
+      await writeResponsesStream(stream(), 'm', c => chunks.push(c));
+      const events = parseSseEvents(chunks.join(''));
+      expect(chunks.join('')).toContain('generation stopped after detecting a repetition loop');
+      expect(events.some(e => e.event === 'response.function_call_arguments.done')).toBe(false);
+      expect(events.some(e => e.event === 'response.output_item.done' && e.data.item.type === 'function_call')).toBe(false);
+      expect(events.at(-1)?.data.response.output.some((item: any) => item.type === 'function_call')).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('does not flag naturally short, non-repeating output as a loop', async () => {
     const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
     const chunks: string[] = [];
@@ -998,9 +1064,7 @@ describe('writeResponsesStream', () => {
 
     expect(summaries[0]?.dsmlToolCallsRecovered).toBe(1);
 
-    // The client still saw the raw markup stream live (we can't know it's a tool call
-    // until the closing tag arrives) - but the final completed response, which is what
-    // Codex actually acts on, must carry a real function_call, not the garbled text.
+    // A markup-only answer has one real function call and no provisional text item.
     const events = parseSseEvents(chunks.join(''));
     const completed = events.find(e => e.event === 'response.completed')!.data.response;
     expect(completed.output).toEqual([
@@ -1011,6 +1075,91 @@ describe('writeResponsesStream', () => {
       }),
     ]);
     expect(completed.output.some((item: { type: string }) => item.type === 'message')).toBe(false);
+    expect(events.filter(e => e.event === 'response.output_item.added')).toHaveLength(1);
+    expect(events.find(e => e.event === 'response.output_item.done')?.data.output_index).toBe(0);
+  });
+
+  it.each(['ok', 'none', 'capped', 'quoted', 'unfinished'] as const)('handles a divided DSML marker with the active tool list (%s)', async mode => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    const params = translateResponsesRequest({
+      model: 'm', input: 'hi', tools: [{ type: 'function', name: 'read' }],
+      tool_choice: mode === 'none' ? 'none' : 'auto',
+    }, '@ai-sdk/anthropic', undefined, { maxTools: mode === 'capped' ? 0 : 20 });
+    const markup = '< | DSML | tool_calls>< | DSML | invoke name="read"></ | DSML | invoke>'
+      + (mode === 'unfinished' ? '' : '</ | DSML | tool_calls>');
+    const text = mode === 'quoted' ? '```xml\n' + markup + '\n```' : markup;
+    async function* stream() {
+      yield { type: 'text-start' };
+      for (const delta of text) yield { type: 'text-delta', text: delta };
+      yield { type: 'finish', finishReason: 'stop' };
+    }
+    await writeResponsesStream(stream(), 'm', c => chunks.push(c), undefined, undefined, { toolContext: params.toolContext });
+    const events = parseSseEvents(chunks.join(''));
+    const output = events.at(-1)!.data.response.output;
+    const deltas = events.filter(e => e.event === 'response.output_text.delta').map(e => e.data.delta).join('');
+    if (mode === 'ok') {
+      expect(output).toMatchObject([{ type: 'function_call', name: 'read' }]);
+      expect(deltas).toBe('');
+    } else {
+      expect(output).toMatchObject([{ type: 'message', content: [{ text }] }]);
+      expect(deltas).toBe(text);
+    }
+  });
+
+  it.each(['plan\n', '  plan\n', '\n'.repeat(65)])('keeps DSML prose and indices consistent across a split after %j', async prose => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() {
+      yield { type: 'text-delta', text: prose };
+      yield { type: 'text-delta', text: '<｜DSML｜tool_calls><｜DSML｜invoke name="read"></｜DSML｜invoke></｜DSML｜tool_calls>' };
+      yield { type: 'finish', finishReason: 'stop' };
+    }
+    await writeResponsesStream(stream(), 'm', c => chunks.push(c));
+    const events = parseSseEvents(chunks.join(''));
+    const output = events.at(-1)!.data.response.output;
+    const text = events.filter(e => e.event === 'response.output_text.delta').map(e => e.data.delta).join('');
+    expect(text).toBe(prose.trimEnd());
+    expect(output.find((item: any) => item.type === 'message')?.content[0].text ?? '').toBe(text);
+    expect(output.at(-1)).toMatchObject({ type: 'function_call', name: 'read' });
+    for (const { data } of events.filter(e => e.event === 'response.output_item.added')) {
+      expect(output[data.output_index]?.id).toBe(data.item.id);
+    }
+  });
+
+  it('streams ordinary less-than signs and prose before the terminal event', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() {
+      for (const text of ['Start ', '<', 'div> and 1 < 2']) yield { type: 'text-delta', text };
+      const deltas = parseSseEvents(chunks.join('')).filter(e => e.event === 'response.output_text.delta');
+      expect(deltas.map(e => e.data.delta).join('')).toBe('Start <div> and 1 < 2');
+      yield { type: 'finish', finishReason: 'stop' };
+    }
+    await writeResponsesStream(stream(), 'm', c => chunks.push(c));
+  });
+
+  it('routes recovered DSML through the same namespace and custom tool mapping as structured calls', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() {
+      yield { type: 'text-delta', text: 'plan\n<｜DSML｜tool_calls>'
+        + '<｜DSML｜invoke name="mcp__server__read"></｜DSML｜invoke>'
+        + '<｜DSML｜invoke name="exec"><｜DSML｜parameter name="input" string="true">code</｜DSML｜parameter></｜DSML｜invoke>'
+        + '</｜DSML｜tool_calls>' };
+      yield { type: 'finish', finishReason: 'stop' };
+    }
+    await writeResponsesStream(stream(), 'm', chunk => chunks.push(chunk), undefined, undefined, { toolContext: {
+      namespaceByFlatName: new Map([['mcp__server__read', { namespace: 'mcp__server', name: 'read' }]]),
+      customToolNames: new Set(['exec']),
+    } });
+    const events = parseSseEvents(chunks.join(''));
+    expect(events.filter(e => e.event === 'response.output_text.delta').map(e => e.data.delta).join('')).toBe('plan');
+    expect(events.at(-1)?.data.response.output).toMatchObject([
+      { type: 'message', content: [{ text: 'plan' }] },
+      { type: 'function_call', id: expect.stringMatching(/^fc_/), namespace: 'mcp__server', name: 'read' },
+      { type: 'custom_tool_call', id: expect.stringMatching(/^ctc_/), input: 'code' },
+    ]);
   });
 
   it('keeps streaming Responses item id and call_id native-safe when provider signatures exist', async () => {
@@ -1038,6 +1187,35 @@ describe('writeResponsesStream', () => {
     expect(toolCall.id).not.toBe(toolCall.call_id);
     expect(toolCall.call_id).toBe('call_1');
     expect(toolCall.call_id.length).toBeLessThanOrEqual(64);
+  });
+
+  it('retains a signature first supplied by a repeated tool start', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const { splitToolUseId } = await import('../src/proxy-shared.js');
+    const start = { type: 'tool-input-start', id: 'sig-repeat', toolName: 'Read' };
+    async function* stream() {
+      yield start;
+      yield { ...start, providerMetadata: { google: { thoughtSignature: 'REPEAT' } } };
+      yield { type: 'tool-call', toolCallId: start.id, toolName: start.toolName, input: {} };
+      yield { type: 'finish', finishReason: 'tool-calls' };
+    }
+    await writeResponsesStream(stream(), 'm', () => {});
+    expect(splitToolUseId(start.id).thoughtSignature).toBe('REPEAT');
+  });
+
+  it('keeps late provider signatures only for confirmed calls', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const { splitToolUseId } = await import('../src/proxy-shared.js');
+    const metadata = { google: { thoughtSignature: 'LATE' } };
+    async function* stream(id: string, complete: boolean) {
+      yield { type: 'tool-input-start', id, toolName: 'Read', providerMetadata: complete ? undefined : metadata };
+      yield { type: 'tool-call', toolCallId: id, toolName: 'Read', input: {}, providerMetadata: metadata };
+      yield { type: 'finish', finishReason: complete ? 'tool-calls' : 'error' };
+    }
+    await writeResponsesStream(stream('sig-incomplete', false), 'm', () => {});
+    await writeResponsesStream(stream('sig-complete', true), 'm', () => {});
+    expect(splitToolUseId('sig-incomplete').thoughtSignature).toBeUndefined();
+    expect(splitToolUseId('sig-complete').thoughtSignature).toBe('LATE');
   });
 
   it('emits each parallel function call instead of overwriting the first one', async () => {
@@ -1205,6 +1383,114 @@ describe('streamResponsesResponse idle timeout', () => {
 });
 
 describe('Responses incomplete finishes', () => {
+  async function toolEvents(parts: import('../src/proxy-shared.js').FullStreamPart[]) {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() { yield* parts; yield { type: 'finish', finishReason: 'tool-calls' }; }
+    await writeResponsesStream(stream(), 'm', chunk => chunks.push(chunk));
+    return parseSseEvents(chunks.join(''));
+  }
+
+  it.each(['', '  ', undefined])('never executes a streamed tool when its id is blank (#%#)', async id => {
+    const events = await toolEvents([
+      { type: 'tool-input-start', id, toolName: 'Write' },
+      { type: 'tool-input-delta', id, delta: '{}' },
+      { type: 'tool-input-end', id },
+      { type: 'tool-call', toolCallId: id, toolName: 'Write', input: {} },
+    ]);
+    expect(events.filter(e => e.event === 'response.output_item.done')).toHaveLength(0);
+    expect(events.at(-1)?.event).toBe('response.failed');
+  });
+
+  it('deduplicates input starts and prefers the completed call to partial and late argument deltas', async () => {
+    const start = { type: 'tool-input-start', id: 'a', toolName: 'Read' };
+    const events = await toolEvents([
+      start, start,
+      { type: 'tool-input-delta', id: 'a', delta: '{"path":' },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'Read', input: { path: 'a' } },
+      { type: 'tool-input-delta', id: 'a', delta: 'late' },
+    ]);
+    expect(events.filter(e => e.event === 'response.output_item.added')).toHaveLength(1);
+    expect(events.filter(e => e.event === 'response.output_item.done')).toHaveLength(1);
+    expect(events.at(-1)!.data.response.output).toMatchObject([{ arguments: '{"path":"a"}' }]);
+  });
+
+  it('never mixes an unknown explicit id into the current tool', async () => {
+    const events = await toolEvents([
+      { type: 'tool-input-start', id: 'a', toolName: 'Read' },
+      { type: 'tool-input-delta', id: 'other', delta: '{"wrong":true}' },
+      { type: 'tool-input-delta', id: 'a', delta: '{"path":"a"}' },
+      { type: 'tool-input-end', id: 'a' },
+      { type: 'tool-input-delta', id: 'a', delta: 'late' },
+    ]);
+    expect(events.at(-1)!.data.response.output).toMatchObject([{ arguments: '{"path":"a"}' }]);
+  });
+
+  it.each([
+    { type: 'tool-input-delta', id: 'b', delta: '{"cmd":' },
+    { type: 'tool-input-delta', id: 'b', delta: '[]' },
+    { type: 'tool-call', toolCallId: 'b', toolName: 'Bash', input: undefined },
+  ])('validates the entire tool batch before completing even the first call (#%#)', async bad => {
+    const events = await toolEvents([
+      { type: 'tool-call', toolCallId: 'a', toolName: 'Write', input: { file: 'a' } },
+      { type: 'tool-input-start', id: 'b', toolName: 'Bash' },
+      bad,
+    ]);
+    expect(events.at(-1)?.event).toBe('response.failed');
+    expect(events.some(e => e.event.endsWith('.done'))).toBe(false);
+  });
+
+  it('orders terminal items by the indices actually streamed', async () => {
+    const events = await toolEvents([
+      { type: 'text-delta', text: 'Checking...' },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'Read', input: {} },
+      { type: 'reasoning-delta', text: 'think' }, { type: 'reasoning-end' },
+    ]);
+    const output = events.at(-1)!.data.response.output;
+    for (const { data } of events.filter(e => e.event === 'response.output_item.done')) {
+      expect(output[data.output_index]).toEqual(data.item);
+    }
+  });
+
+  it('does not invent a name for a malformed tool', async () => {
+    const events = await toolEvents([{ type: 'tool-call', toolCallId: 'a', input: {} }]);
+    expect(events.at(-1)?.event).toBe('response.failed');
+    expect(events.some(e => e.event === 'response.output_item.done')).toBe(false);
+  });
+
+  it.each(['error', 'unterminated'])('fails an %s turn without releasing a tool', async ending => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() {
+      yield { type: 'tool-input-start', id: 'call', toolName: 'write' };
+      yield { type: 'tool-input-delta', id: 'call', delta: '{"name":' };
+      if (ending === 'error') yield { type: 'finish', finishReason: 'error' };
+    }
+    await writeResponsesStream(stream(), 'm', chunk => chunks.push(chunk));
+    const events = parseSseEvents(chunks.join(''));
+    expect(events.filter(e => e.event === 'response.failed')).toHaveLength(1);
+    expect(events.some(e => /\.done$|response\.completed/.test(e.event))).toBe(false);
+  });
+
+  it('keeps earlier text in the terminal response after another text-start', async () => {
+    const { writeResponsesStream } = await import('../src/codex-responses-adapter.js');
+    const chunks: string[] = [];
+    async function* stream() {
+      for (const text of ['first ', 'second']) {
+        yield { type: 'text-start', id: text };
+        yield { type: 'text-delta', id: text, text };
+        yield { type: 'text-end', id: text };
+      }
+      yield { type: 'finish', finishReason: 'stop' };
+    }
+    const done = vi.fn();
+    await writeResponsesStream(stream(), 'm', chunk => chunks.push(chunk), done);
+    const events = parseSseEvents(chunks.join(''));
+    expect(events.find(e => e.event === 'response.output_text.done')!.data.text).toBe('first second');
+    expect(events.at(-1)!.data.response.output[0].content[0].text).toBe('first second');
+    expect(done.mock.calls[0][0].textChars).toBe(12);
+  });
+
   it.each(['function', 'custom'] as const)('does not execute a truncated %s tool call', async kind => {
     const { writeResponsesStream, translateResponsesRequest } = await import('../src/codex-responses-adapter.js');
     const params = translateResponsesRequest({
@@ -1269,6 +1555,37 @@ describe('Responses incomplete finishes', () => {
 });
 
 describe('generateResponsesResponse', () => {
+  it.each([
+    { toolCallId: 'signed-1' }, { toolCallId: '  ' }, { toolCallId: undefined },
+    { toolCallId: 'bad', input: undefined },
+  ])('validates the entire collected batch before retaining signatures (%j)', async extra => {
+    vi.resetModules();
+    const toolCalls = [
+      { toolCallId: 'signed-1', toolName: 'Read', input: {}, providerMetadata: { google: { thoughtSignature: 'DO_NOT_CACHE' } } },
+      { toolName: 'Write', input: {}, ...extra },
+    ];
+    vi.doMock('ai', () => ({
+      generateText: async () => ({ toolCalls, finishReason: 'tool-calls' }),
+      streamText: vi.fn(), tool: (spec: unknown) => spec, jsonSchema: (schema: unknown) => schema,
+    }));
+    try {
+      const { generateResponsesResponse } = await import('../src/codex-responses-adapter.js');
+      const { splitToolUseId } = await import('../src/proxy-shared.js');
+      await expect(generateResponsesResponse({} as never, { messages: [] }, 'm')).rejects.toThrow(/invalid tool/i);
+      expect(splitToolUseId('signed-1').thoughtSignature).toBeUndefined();
+    } finally { vi.doUnmock('ai'); vi.resetModules(); }
+  });
+  it('passes a call to a tool outside the request to Codex, which rejects it itself', async () => {
+    const { generateResponsesResponse } = await import('../src/codex-responses-adapter.js');
+    const model = new MockLanguageModelV4({ doGenerate: {
+      content: [{ type: 'tool-call', toolCallId: 'call', toolName: 'unavailable', input: '{}' }],
+      finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+      usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+      warnings: [],
+    } });
+    expect((await generateResponsesResponse(model, { messages: [{ role: 'user', content: 'hi' }] }, 'test')).output)
+      .toMatchObject([{ type: 'function_call', name: 'unavailable', arguments: '{}' }]);
+  });
   it('preserves a unary token-limit finish', async () => {
     vi.resetModules();
     vi.doMock('ai', () => ({
@@ -1499,6 +1816,72 @@ describe('collectSummaryText (#94/#95)', () => {
     const { collectSummaryText } = await import('../src/codex-responses-adapter.js');
     const text = await collectSummaryText(model([{ type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'the summary' }, { type: 'text-end', id: 't' }, done]), params);
     expect(text).toBe('the summary');
+  });
+
+  it('rejects a summary that failed or broke off', async () => {
+    const { generateCompactionResponse } = await import('../src/codex-responses-adapter.js');
+    for (const finishReason of ['error', 'other'] as const) {
+      const partial = model([
+        { type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: 'partial summary' }, { type: 'text-end', id: 't' },
+        { ...done, finishReason: { unified: finishReason, raw: undefined } } as LanguageModelV4StreamPart,
+      ]);
+      await expect(generateCompactionResponse(partial, params, 'm')).rejects.toThrow(/summary/);
+    }
+  });
+
+  it.each([['other', ''], ['other', 'eos'], ['length', 'length']] as const)('keeps a summary that finished as %s (%j)', async (unified, raw) => {
+    const { collectSummaryText } = await import('../src/codex-responses-adapter.js');
+    await expect(collectSummaryText(model([
+      { type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'the summary' },
+      { type: 'text-end', id: 't' }, { ...done, finishReason: { unified, raw } } as LanguageModelV4StreamPart,
+    ]), params)).resolves.toBe('the summary');
+  });
+
+  it('observes a caller signal carried by the request even with a separate live signal', async () => {
+    const { collectSummaryText } = await import('../src/codex-responses-adapter.js');
+    const ac = new AbortController();
+    ac.abort(new Error('gone'));
+    const m = model([{ type: 'stream-start', warnings: [] }, done]);
+    await expect(collectSummaryText(m, { messages: [], abortSignal: ac.signal }, new AbortController().signal)).rejects.toThrow('gone');
+    expect(m.doStreamCalls).toHaveLength(0);
+  });
+
+  it('counts incoming reasoning as activity without including it in a summary', async () => {
+    const { collectSummaryText } = await import('../src/codex-responses-adapter.js');
+    vi.useFakeTimers();
+    try {
+      const upstream = new MockLanguageModelV4({ doStream: { stream: simulateReadableStream({
+        chunks: [
+          { type: 'stream-start', warnings: [] }, { type: 'reasoning-start', id: 'r' },
+          { type: 'reasoning-delta', id: 'r', delta: 'private' },
+          { type: 'reasoning-delta', id: 'r', delta: 'still working' }, { type: 'reasoning-end', id: 'r' },
+          { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'summary' },
+          { type: 'text-end', id: 't' }, done,
+        ] as LanguageModelV4StreamPart[],
+        initialDelayInMs: 0, chunkDelayInMs: 35_000,
+      }) } });
+      const reply = collectSummaryText(upstream, params).catch(error => error);
+      await vi.advanceTimersByTimeAsync(360_000);
+      expect(await reply).toBe('summary');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('bounds the wait for a stalled v2 compaction request', async () => {
+    const { generateCompactionResponse } = await import('../src/codex-responses-adapter.js');
+    vi.useFakeTimers();
+    try {
+      const stalled = new MockLanguageModelV4({
+        doStream: async ({ abortSignal }) => new Promise((_, reject) => {
+          abortSignal!.addEventListener('abort', () => reject(abortSignal!.reason), { once: true });
+        }),
+      });
+      const reply = generateCompactionResponse(stalled, params, 'm').catch(error => error);
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect(await reply).toMatchObject({ message: 'summary: no data from provider for 120s' });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
   });
 
   it('throws on an empty summary', async () => {

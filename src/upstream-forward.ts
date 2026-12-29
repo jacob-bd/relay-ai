@@ -1,18 +1,25 @@
-import { once } from 'node:events';
 import type { ServerResponse } from 'node:http';
+import { pipeResponseBody, responseAbortSignal } from './http-utils.js';
+import { isEventStream } from './stream-activity.js';
 import { sanitizeCredential } from './server/auth.js';
 import { sseChunk } from './proxy-shared.js';
 import { CLAUDE_CODE_USER_AGENT } from './oauth/claude-identity.js';
+
+// Direct Chat Completions routes can require a provider-specific bearer on each attempt.
+type ForwardAuth = 'api' | 'oauth' | { bearer: (key: string) => string };
 
 export function anthropicUpstreamHeaders(
   apiKey: string,
   stream = false,
   inboundBeta?: string,
-  authType?: 'api' | 'oauth',
+  authType?: ForwardAuth,
   claudeCodeSessionId?: string,
   extraHeaders?: Record<string, string>,
 ): Record<string, string> {
   const key = sanitizeCredential(apiKey) ?? apiKey.trim();
+  if (typeof authType === 'object') {
+    return { ...extraHeaders, 'Content-Type': 'application/json', Authorization: 'Bearer ' + authType.bearer(key) };
+  }
   const isOAuth = authType === 'oauth';
   const headers: Record<string, string> = {
     ...extraHeaders,
@@ -37,21 +44,45 @@ export class UpstreamUnreachableError extends Error {
   }
 }
 
-export async function fetchWithOAuthRetry<TResponse extends { status: number }>(
+type TokenRefresh = (rejectedToken: string) => Promise<string | null>;
+
+/** Publish a rotation before sending the retry. Its headers may be slow or never arrive. */
+export function routeTokenRefresh(
+  route: { apiKey?: string },
+  refresh?: TokenRefresh,
+  publish?: (key: string) => void,
+): TokenRefresh | undefined {
+  if (!refresh) return undefined;
+  return async rejected => {
+    if (route.apiKey && route.apiKey !== rejected) return route.apiKey;
+    const next = await refresh(rejected);
+    if (route.apiKey && route.apiKey !== rejected) return route.apiKey;
+    if (next && next !== rejected) {
+      route.apiKey = next;
+      publish?.(next);
+    }
+    return next;
+  };
+}
+
+export async function fetchWithOAuthRetry<TResponse extends { status: number; body?: ReadableStream | null }>(
   apiKey: string,
   request: (apiKey: string) => Promise<TResponse>,
-  refreshToken?: () => Promise<string | null>,
+  refreshToken?: TokenRefresh,
+  signal?: AbortSignal,
 ): Promise<{ response: TResponse; apiKey: string; refreshed: boolean }> {
+  signal?.throwIfAborted();
   let response = await request(apiKey);
   if (response.status !== 401 || !refreshToken) {
     return { response, apiKey, refreshed: false };
   }
 
-  const refreshed = await refreshToken().catch(() => null);
-  if (!refreshed || refreshed === apiKey) {
-    return { response, apiKey, refreshed: false };
-  }
-
+  const refreshed = signal?.aborted ? null : await refreshToken(apiKey).catch(() => null);
+  // Keep the original error readable unless we are discarding it.
+  const retry = refreshed && refreshed !== apiKey;
+  if (retry || signal?.aborted) void response.body?.cancel().catch(() => {});
+  signal?.throwIfAborted();
+  if (!retry) return { response, apiKey, refreshed: false };
   response = await request(refreshed);
   return { response, apiKey: refreshed, refreshed: true };
 }
@@ -59,27 +90,25 @@ export async function fetchWithOAuthRetry<TResponse extends { status: number }>(
 /** Adapt the passthrough OAuth retry to SDK fetch, retaining a rotated token across calls. */
 export function createOAuthRetryFetch(
   initialToken: string,
-  refreshToken: () => Promise<string | null>,
+  refreshToken: TokenRefresh,
   onTokenRefreshed?: (token: string) => void,
   fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+  wireToken: (token: string) => string = token => token,
 ): typeof globalThis.fetch {
-  let token = initialToken;
+  const state = { apiKey: initialToken };
+  const refresh = routeTokenRefresh(state, refreshToken, onTokenRefreshed);
   return async (input, init) => {
     const request = new Request(input, init);
-    const result = await fetchWithOAuthRetry(token, nextToken => {
+    const result = await fetchWithOAuthRetry(state.apiKey, nextToken => {
       const headers = new Headers(request.headers);
-      headers.set('Authorization', `Bearer ${nextToken}`);
+      headers.set('Authorization', `Bearer ${wireToken(nextToken)}`);
       return fetchImpl(request.clone(), { headers });
-    }, async () => request.signal.aborted ? null : refreshToken());
-    if (result.refreshed) {
-      token = result.apiKey;
-      onTokenRefreshed?.(token);
-    }
+    }, refresh, request.signal);
     return result.response;
   };
 }
 
-/** Relay an Anthropic /v1/messages response (JSON or SSE) to the client. */
+/** Relay a Messages or direct Chat response (JSON or SSE) to the client. */
 export async function relayAnthropicMessages(
   res: ServerResponse,
   messagesUrl: string,
@@ -87,25 +116,28 @@ export async function relayAnthropicMessages(
   apiKey: string,
   clientWantsStream: boolean,
   inboundBeta?: string,
-  authType?: 'api' | 'oauth',
+  authType?: ForwardAuth,
   log?: (message: string) => void,
   claudeCodeSessionId?: string,
   extraHeaders?: Record<string, string>,
-  refreshToken?: () => Promise<string | null>,
+  refreshToken?: TokenRefresh,
   onTokenRefreshed?: (token: string) => void,
-  retryEmptyStream = false,
+  streamPolicy?: 'retry-empty' | 'chat',
 ): Promise<void> {
+  const signal = responseAbortSignal(res);
   const doFetch = (key: string) => fetch(messagesUrl, {
     method: 'POST',
+    signal,
     headers: anthropicUpstreamHeaders(key, clientWantsStream, inboundBeta, authType, claudeCodeSessionId, extraHeaders),
     body: JSON.stringify(body),
   });
 
   let upstreamRes: Response;
   try {
-    const retryResult = await fetchWithOAuthRetry(apiKey, doFetch, refreshToken);
+    const retryResult = await fetchWithOAuthRetry(apiKey, doFetch, refreshToken, signal);
     upstreamRes = retryResult.response;
-    if (retryResult.refreshed) onTokenRefreshed?.(retryResult.apiKey);
+    apiKey = retryResult.apiKey;
+    if (retryResult.refreshed) onTokenRefreshed?.(apiKey);
   } catch (err) {
     throw new UpstreamUnreachableError(err);
   }
@@ -123,16 +155,16 @@ export async function relayAnthropicMessages(
     // streaming request with 200 and an empty body (OpenCode Go's union-alpha does
     // this for roughly 4 in 10 requests), and that is only visible once the stream ends.
     const reader = upstreamRes.body.getReader();
-    const first = await reader.read().catch(() => ({ done: true, value: undefined } as const));
-    if (first.done) {
+    // Only clean EOF qualifies. A reset may mean the provider already started work.
+    const first = await reader.read();
+    if (first.done && streamPolicy === 'retry-empty') {
       reader.releaseLock();
-      if (retryEmptyStream) {
-        log?.('anthropic upstream returned an empty stream; retrying without streaming');
-        await replayWithoutStreaming(
-          res, messagesUrl, body, apiKey, inboundBeta, authType, claudeCodeSessionId, extraHeaders, log,
-        );
-        return;
-      }
+      signal.throwIfAborted();
+      log?.('anthropic upstream returned an empty stream; retrying without streaming');
+      await replayWithoutStreaming(
+        res, messagesUrl, body, apiKey, inboundBeta, authType, claudeCodeSessionId, extraHeaders, signal, log,
+      );
+      return;
     }
 
     res.writeHead(200, {
@@ -140,22 +172,7 @@ export async function relayAnthropicMessages(
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
     });
-    if (first.done) {
-      res.end();
-      return;
-    }
-    res.write(Buffer.from(first.value!));
-    try {
-      while (true) {
-        const next = await reader.read();
-        if (next.done) break;
-        if (!res.write(Buffer.from(next.value))) await once(res, 'drain');
-      }
-      res.end();
-    } catch {
-      res.destroy();
-    }
-    return;
+    return pipeResponseBody(res, reader, signal, first, streamPolicy === 'chat' && isEventStream(upstreamRes));
   }
 
   if (!upstreamRes.body) {
@@ -190,15 +207,17 @@ async function replayWithoutStreaming(
   body: Record<string, unknown>,
   apiKey: string,
   inboundBeta: string | undefined,
-  authType: 'api' | 'oauth' | undefined,
+  authType: ForwardAuth | undefined,
   claudeCodeSessionId: string | undefined,
   extraHeaders: Record<string, string> | undefined,
+  signal: AbortSignal,
   log?: (message: string) => void,
 ): Promise<void> {
   let retryRes: Response;
   try {
     retryRes = await fetch(messagesUrl, {
       method: 'POST',
+      signal,
       headers: anthropicUpstreamHeaders(apiKey, false, inboundBeta, authType, claudeCodeSessionId, extraHeaders),
       body: JSON.stringify({ ...body, stream: false }),
     });

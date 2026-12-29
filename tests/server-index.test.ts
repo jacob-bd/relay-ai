@@ -296,6 +296,16 @@ describe('runServerCommand', { timeout: 20_000 }, () => {
 });
 
 describe('formatModelCatalogLines', () => {
+  it('uses the discovery ids even when the same Claude model spans separately printed groups', async () => {
+    const { formatModelCatalogLines } = await import('../src/server/index.js');
+    const rows = ['anthropic', 'other'].map(providerId => ({
+      ...models[0]!, sourceBackend: 'zen', modelFormat: 'anthropic' as const,
+      providerLabel: providerId, providerId, contextWindow: 1_000_000,
+    }));
+    const lines = formatModelCatalogLines(rows, { longContextDisplay: 'single-1m' });
+    expect(lines.some(line => line.includes('anthropic-other__claude-test[1m]'))).toBe(true);
+  });
+
   it('formats models as compact one-line rows and hides exact duplicate rows', async () => {
     const { formatModelCatalogLines } = await import('../src/server/index.js');
     const catalogModels: ServerModelInfo[] = [

@@ -2,6 +2,7 @@ import type { CachedModel, ManualModel, RegistryProvider } from './types.js';
 import { VERTEX_ANTHROPIC_NPM } from '../constants.js';
 import { isVertexAnthropicProvider, vertexAnthropicCachedModels } from './vertex-anthropic.js';
 import { isLocalEndpointUrl, isOllamaCloudModelId } from '../free-models.js';
+import { stripGoogleModelPrefix } from './google-model-id.js';
 import { providerKind } from './provider-kind.js';
 import { shouldHideModel } from '../model-compatibility.js';
 
@@ -43,14 +44,24 @@ function applyContextWindowOverrides(provider: RegistryProvider, models: CachedM
   });
 }
 
-/** The user's own free declaration; set here so every reader of provider models sees it. */
+// These SDKs select their own generation endpoint in provider-factory. A
+// loopback catalog URL alone does not make a request to them local.
+const SDK_OWNED_ENDPOINTS = new Set(['@ai-sdk/openai', '@ai-sdk/xai', '@ai-sdk/google', VERTEX_ANTHROPIC_NPM]);
+
+/** Re-derive both overrides from the registry, never the discovery cache. */
 function applyFreeMarks(provider: RegistryProvider, models: CachedModel[]): CachedModel[] {
   const ids = new Set(provider.freeModelIds ?? []);
+  const ollama = provider.templateId === 'ollama' || providerKind(provider.id) === 'ollama';
+  const localProvider = isLocalEndpointUrl(provider.api.url);
   return models.map(model => {
-    const local = isLocalEndpointUrl(model.apiUrl ?? provider.api.url)
-      && !(providerKind(provider.id) === 'ollama' && isOllamaCloudModelId(model.id));
-    if (!local && !ids.has(model.id)) return model;
-    return { ...model, ...(ids.has(model.id) ? { userMarkedFree: true } : {}), ...(local ? { localEndpoint: true } : {}) };
+    const local = (model.apiUrl == null ? localProvider : isLocalEndpointUrl(model.apiUrl))
+      && model.modelFormat !== 'cloud-code'
+      && !SDK_OWNED_ENDPOINTS.has(model.npm ?? provider.api.npm ?? '')
+      && !(ollama && (isOllamaCloudModelId(model.id) || isOllamaCloudModelId(model.upstreamModelId ?? '')));
+    const marked = ids.has(model.id);
+    if (!local && !marked && !model.localEndpoint && !model.userMarkedFree) return model;
+    const { localEndpoint, userMarkedFree, ...cached } = model;
+    return { ...cached, ...(marked ? { userMarkedFree: true } : {}), ...(local ? { localEndpoint: true } : {}) };
   });
 }
 
@@ -71,6 +82,19 @@ export function getProviderModels(provider: RegistryProvider): CachedModel[] {
     }
   }
   return applyFreeMarks(provider, applyContextWindowOverrides(provider, [...models.values()]));
+}
+
+/** Older Google caches retain models/ in the registry while launchers show
+ * the bare id. Resolve both names to the stored row, preferring literal ids. */
+export function providerModelsById(provider: RegistryProvider): Map<string, CachedModel> {
+  const models = getProviderModels(provider);
+  const byId = new Map(models.map(model => [model.id, model]));
+  for (const model of models) {
+    if ((model.npm ?? provider.api.npm) !== '@ai-sdk/google' || model.modelFormat === 'cloud-code') continue;
+    const id = stripGoogleModelPrefix(model.id);
+    if (id && !byId.has(id)) byId.set(id, model);
+  }
+  return byId;
 }
 
 /** Keep the raw discovery cache; agent browsing/counts exclude non-chat and blocked models. */

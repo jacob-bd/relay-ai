@@ -1,8 +1,10 @@
 
-import type { FreePoolPreferences, LocalProviderModel, PoolCapabilityReceipt } from '../types.js';
+import type { FreePoolPreferences, LocalProvider, LocalProviderModel, PoolCapabilityReceipt } from '../types.js';
+import { meetsContextFloor } from '../target-compatibility.js';
 import type { PoolTarget } from './eligibility.js';
 import { FREE_POOL_MODEL_ID } from './codex-runtime.js';
-import { receiptInForce } from './capabilities.js';
+import { currentPoolReceipt, poolMemberModel, poolModelRevision, receiptInForce } from './capabilities.js';
+import { poolRoutingProblem } from './verify.js';
 import { catalogEntryFromModel, type CodexCatalogModel } from '../codex/catalog.js';
 
 const ALIASES: Record<PoolTarget, string> = {
@@ -12,13 +14,30 @@ const ALIASES: Record<PoolTarget, string> = {
   core: 'relay-free-pool',
 };
 
+/** Match the launch catalog against each member's current endpoint. Health
+ * stays request-local and the runtime retains the complete saved pool. */
+export function currentCatalogReceipts(
+  pool: FreePoolPreferences, providers: readonly LocalProvider[], target: PoolTarget, now = Date.now(),
+): PoolCapabilityReceipt[] {
+  const receipts: PoolCapabilityReceipt[] = [];
+  for (const member of pool.members) {
+    const provider = providers.find(item => item.id === member.providerId);
+    const model = poolMemberModel(provider, member.modelId);
+    if (!provider || !model?.npm || poolRoutingProblem(provider, model)) continue;
+    const revision = poolModelRevision(provider, model);
+    const receipt = currentPoolReceipt(pool.receipts, member, revision, now, model);
+    if (receipt && (target !== 'antigravity' || meetsContextFloor(target, receipt.contextWindow))) receipts.push(receipt);
+  }
+  return receipts;
+}
+
 /** Same servability predicate the runtime uses, minus provider-specific checks. */
-function servable(receipt: PoolCapabilityReceipt | undefined, target: PoolTarget, now: number): receipt is PoolCapabilityReceipt {
-  return Boolean(receipt
-    && receiptInForce(receipt, now)
+function servable(receipt: PoolCapabilityReceipt, target: PoolTarget, now: number): boolean {
+  return receiptInForce(receipt, now)
     && receipt.targets.includes(target)
+    && (target !== 'claude' || receipt.tools)
     && receipt.billingSafe
-    && Number.isSafeInteger(receipt.contextWindow) && receipt.contextWindow > 0);
+    && Number.isSafeInteger(receipt.contextWindow) && receipt.contextWindow > 0;
 }
 
 /**
@@ -37,8 +56,8 @@ export function poolCatalogEntry(
 ) {
   const verified = pool.members
     .map(member => receipts.find(receipt => receipt.member.providerId === member.providerId
-      && receipt.member.modelId === member.modelId))
-    .filter(receipt => servable(receipt, target, now)) as PoolCapabilityReceipt[];
+      && receipt.member.modelId === member.modelId && servable(receipt, target, now)))
+    .filter((receipt): receipt is PoolCapabilityReceipt => receipt !== undefined);
   if (!verified.length) return undefined;
   const window = Math.max(...verified.map(receipt => receipt.contextWindow));
   const reserve = Math.max(4096, Math.ceil(window * 0.1));

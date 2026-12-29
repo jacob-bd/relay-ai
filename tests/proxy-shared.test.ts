@@ -18,6 +18,28 @@ describe('serializeToolResultContent', () => {
 });
 
 describe('parseDsmlToolCalls', () => {
+  const call = '<｜DSML｜invoke name="read"></｜DSML｜invoke>';
+  const block = `<｜DSML｜tool_calls>${call}</｜DSML｜tool_calls>`;
+  it.each([
+    '```xml\n' + block + '\n```\nExplanation',
+    '```xml\n' + block,
+    `<｜DSML｜tool_calls><｜DSML｜invoke name="write">${'<｜DSML｜parameter name="path">X</｜DSML｜parameter>'.repeat(2)}</｜DSML｜invoke></｜DSML｜tool_calls>`,
+    `Example\n${block}\nThis would read a file.`,
+    `> ${block}`,
+    `- > ${block}`,
+    `Example\n\n    ${block}`,
+    `\t${block}`,
+    block.replace('name="read"', 'name="write" name="read"'),
+    block.replace(call, '<｜DSML｜invoke name="write"' + call),
+    block.replace('</｜DSML｜invoke>', '<｜DSML｜parameter name="a" name="b">x</｜DSML｜parameter></｜DSML｜invoke>'),
+    block.replace('</｜DSML｜invoke>', '<｜DSML｜parameter name="a"<｜DSML｜parameter name="b">x</｜DSML｜parameter></｜DSML｜invoke>'),
+    `${block}\n${block}`,
+    `<｜DSML｜tool_calls>${call}<｜DSML｜invoke name="write"></｜DSML｜tool_calls>`,
+    '<｜DSML｜tool_calls><｜DSML｜invoke name="write"><｜DSML｜parameter name="path">incomplete</｜DSML｜invoke></｜DSML｜tool_calls>',
+  ])('keeps quoted or incomplete DSML as ordinary text (#%#)', text => {
+    expect(parseDsmlToolCalls(text)).toBeNull();
+  });
+
   it('parses a single invoke with a string parameter (clean fullwidth-pipe spec form)', () => {
     const text = '<｜DSML｜tool_calls><｜DSML｜invoke name="exec_command">'
       + '<｜DSML｜parameter name="cmd" string="true">ls -la</｜DSML｜parameter>'

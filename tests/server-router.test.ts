@@ -58,7 +58,7 @@ async function readRequestBody(req: Parameters<typeof createServer>[0] extends (
   return raw ? JSON.parse(raw) : null;
 }
 
-async function startUpstream(responseBody: any): Promise<{ baseUrl: string; requests: UpstreamRequest[]; close: () => Promise<void> }> {
+async function startUpstream(responseBody: any, rejectToken?: string): Promise<{ baseUrl: string; requests: UpstreamRequest[]; close: () => Promise<void> }> {
   const requests: UpstreamRequest[] = [];
   const server = createServer(async (req, res) => {
     requests.push({
@@ -70,6 +70,10 @@ async function startUpstream(responseBody: any): Promise<{ baseUrl: string; requ
       body: await readRequestBody(req),
     });
 
+    if (rejectToken && req.headers.authorization === 'Bearer ' + rejectToken) {
+      res.writeHead(401).end('expired');
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(responseBody));
   });
@@ -145,6 +149,30 @@ afterEach(async () => {
 });
 
 describe('server router', () => {
+  it('recovers from an early Claude OAuth rejection and reuses the rotation', async () => {
+    const env = await import('../src/env.js');
+    const normal = vi.spyOn(env, 'resolveProviderCredential').mockResolvedValue('old');
+    const force = vi.spyOn(env, 'forceRefreshProviderCredential').mockResolvedValue('new');
+    const upstream = await startUpstream({ id: 'ok' }, 'old');
+    handles.push(upstream);
+    const entry: ServerModelInfo = {
+      ...model('claude-test', 'anthropic', 'claude-code-2'), providerId: 'claude-code-2',
+      authType: 'oauth', apiKey: 'old', baseUrl: upstream.baseUrl,
+    };
+    const server = await startTestServer({ catalog: createGatewayModelCatalog([entry]) });
+    try {
+      for (let i = 0; i < 2; i++) {
+        const response = await fetch(server.url + '/anthropic/v1/messages', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model: entry.id, messages: [{ role: 'user', content: 'hello' }] }),
+        });
+        expect(response.status, await response.text()).toBe(200);
+      }
+      expect(force).toHaveBeenCalledWith('claude-code-2', 'keyring:oauth:provider:claude-code-2', undefined, 'old');
+      expect(upstream.requests.map(r => r.authorization)).toEqual(['Bearer old', 'Bearer new', 'Bearer new']);
+    } finally { normal.mockRestore(); force.mockRestore(); }
+  });
+
   it('serves health and model list endpoints', async () => {
     const server = await startTestServer();
 
@@ -412,6 +440,29 @@ describe('server router', () => {
     expect(upstream.requests[0]?.body).toMatchObject({ model: 'kimi-k3' });
   });
 
+  it('routes overlapping Claude App 1M entries to the advertised endpoint and account', async () => {
+    const upstreams = [await startUpstream({ ok: true }), await startUpstream({ ok: true })];
+    handles.push(...upstreams);
+    const models = ['custom-acme', 'anthropic'].map((providerId, i) => ({
+      ...model(i === 0 ? 'claude-test[1m]' : 'claude-test', 'anthropic', 'zen'),
+      providerId, baseUrl: upstreams[i]!.baseUrl, apiKey: 'fake-' + providerId, contextWindow: 1_000_000,
+    }));
+    const gateway = { maskGatewayIds: true, longContextDisplay: 'single-1m' as const };
+    const server = await startTestServer({ catalog: createGatewayModelCatalog(models, gateway), gateway });
+    const { data } = await (await fetch(server.url + '/anthropic/v1/models')).json() as { data: { id: string }[] };
+    for (const { id } of data) {
+      const response = await fetch(server.url + '/anthropic/v1/messages', {
+        method: 'POST', body: JSON.stringify({ model: id, messages: [{ role: 'user', content: 'hi' }], max_tokens: 16 }),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+    }
+    for (const [i, upstream] of upstreams.entries()) {
+      expect(upstream.requests).toHaveLength(1);
+      expect(upstream.requests[0]).toMatchObject({ authorization: 'Bearer ' + models[i]!.apiKey, body: { model: 'claude-test' } });
+    }
+  });
+
   it('routes a Claude App single-entry 1M discovery id to the bare upstream model', async () => {
     const upstream = await startUpstream({
       id: 'msg-upstream',
@@ -466,6 +517,30 @@ describe('server router', () => {
 
     expect(response.status).toBe(200);
     expect(upstream.requests[0]?.body).toMatchObject({ model: 'provider-long-model' });
+  });
+
+  it('bounds conversation models without evicting the catalog or a recently reused session', async () => {
+    const entries = Array.from({ length: 65 }, (_, i) => ({
+      ...model(`test-${i}`, 'openai', 'go'), npm: '@ai-sdk/openai-compatible', apiKey: 'test-key',
+    }));
+    const server = await startTestServer({ catalog: createGatewayModelCatalog(entries) });
+    async function send(id: string, session?: string) {
+      const res = await fetch(`${server.url}/anthropic/v1/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(session && { 'x-claude-code-session-id': session }) },
+        body: JSON.stringify({ model: id, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(res.status, await res.text()).toBe(200);
+    }
+    for (const entry of entries) await send(entry.id);
+    for (let i = 0; i < 64; i++) await send('test-0', `s${i}`);
+    await send('test-0', 's0');
+    await send('test-0', 's64');
+    await send('test-0', 's0');
+    await send('test-0');
+    expect(createLanguageModel).toHaveBeenCalledTimes(65 + 65);
+    await send('test-0', 's1');
+    expect(createLanguageModel).toHaveBeenCalledTimes(65 + 66);
   });
 
   it('caches SDK language models per provider-qualified route, not just raw model id', async () => {

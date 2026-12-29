@@ -318,7 +318,7 @@ export function anthropicToCloudCode(
   if (systemInstruction) request.systemInstruction = systemInstruction;
   if (ccTools) {
     request.tools = ccTools;
-    request.toolConfig = { functionCallingConfig: { mode: 'VALIDATED' } };
+    request.toolConfig = { functionCallingConfig: { mode: (body.tool_choice as JsonRecord | undefined)?.type === 'none' ? 'NONE' : 'VALIDATED' } };
   }
 
   return {

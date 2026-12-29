@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDedupedModelRows,
+  buildServerSubagentModelRouting,
   createGatewayModelCatalog,
   createModelCatalog,
+  formatGatewayAnthropicModels,
   formatOpenAIModels,
+  gatewayModelIdentity,
   openAiExposedId,
   openAiIdCollisions,
   type ServerModelInfo,
@@ -102,6 +105,25 @@ describe('openAiIdCollisions / openAiExposedId', () => {
 });
 
 describe('formatOpenAIModels with collisions', () => {
+  it('keeps an exact provider/model id distinct from a generated scoped id', () => {
+    const literal = { ...collidingModels[2]!, id: 'xai/grok-4.5' };
+    const shared = collidingModels.slice(0, 2);
+    for (const models of [[literal, ...shared], [...shared, literal]]) {
+      const listed = formatOpenAIModels(models).data;
+      const rows = buildDedupedModelRows(models);
+      expect(new Set(listed.map(item => item.id)).size).toBe(models.length);
+      for (const catalog of [createModelCatalog(models), createGatewayModelCatalog(models)]) {
+        expect(catalog.get(literal.id)).toBe(literal);
+        for (const [i, model] of models.entries()) {
+          const id = listed[i]!.id;
+          expect(catalog.get(id)).toBe(model);
+          expect(rows.find(row => row.name === model.name)?.openaiId).toBe(id);
+          expect(gatewayModelIdentity(model, models).compatibilityIds).toContain(id);
+        }
+      }
+    }
+  });
+
   it('emits unique ids for every model, scoping only the collisions', () => {
     const result = formatOpenAIModels(collidingModels);
     const ids = result.data.map(m => m.id);
@@ -111,6 +133,105 @@ describe('formatOpenAIModels with collisions', () => {
 });
 
 describe('catalog lookup with collisions', () => {
+  it.each([true, false])('resolves a literal 1M discovery id when a client strips its suffix (masked %s)', maskGatewayIds => {
+    const tagged = { ...collidingModels[0]!, id: 'claude-test[1m]', providerId: 'anthropic', contextWindow: 1_000_000 };
+    const plain = { ...collidingModels[1]!, id: 'claude-test', providerId: 'other' };
+    for (const models of [[plain, tagged], [tagged, plain], [tagged]]) {
+      const options = { maskGatewayIds };
+      const catalog = createGatewayModelCatalog(models, options);
+      const listed = formatGatewayAnthropicModels(models, options).data[models.indexOf(tagged)]!.id;
+      expect(listed).toMatch(/\[1m\]$/);
+      expect(catalog.get(listed)).toBe(tagged);
+      expect(catalog.get(listed.slice(0, -4))).toBe(tagged);
+      if (models.includes(plain)) expect(catalog.get(plain.id)).toBe(plain);
+    }
+  });
+
+  describe.each([true, false])('1M aliases (masked %s)', maskGatewayIds => {
+    const options = { maskGatewayIds, longContextDisplay: 'single-1m' as const };
+    const one = { ...collidingModels[0]!, contextWindow: 1_000_000 };
+    const two = { ...collidingModels[1]!, contextWindow: 1_000_000 };
+
+    it.each([
+      ['claude-test', 'custom-acme', 'claude-test[1m]'],
+      ['claude-test[1m]', 'custom-acme', 'claude-test'],
+      ['claude-test', 'other', 'claude-test'],
+      ['claude-test', 'custom-acme', 'claude-test'],
+    ])('routes listed and parent ids to their own accounts for %s and %s/%s', (nativeId, providerId, id) => {
+      const native = { ...one, providerId: 'anthropic', id: nativeId };
+      const partner = { ...two, providerId, id };
+      for (const models of [[native, partner], [partner, native]]) {
+        const catalog = createGatewayModelCatalog(models, options);
+        const listing = formatGatewayAnthropicModels(models, options).data;
+        const rows = buildDedupedModelRows(models, options);
+        for (const [i, model] of models.entries()) {
+          const routing = buildServerSubagentModelRouting(models, model, options);
+          const listed = listing[i]!.id;
+          expect(catalog.get(listed)).toBe(model);
+          expect(catalog.get(listed.replace(/\[1m\]$/, ''))).toBe(model);
+          expect(routing.parentModelId).toBe(listed);
+          expect(routing.models[i]!.id).toBe(listed);
+          expect(gatewayModelIdentity(model, models, options).publicId).toBe(listed);
+          expect(rows.find(row => row.name === model.name)?.anthropicId).toBe(listed);
+          for (const key of routing.models[i]!.compatibilityIds) expect(catalog.get(key)).toBe(model);
+        }
+      }
+    });
+
+    it('reserves a third account’s literal id even when it resembles a generated alias', () => {
+      const first = { ...one, providerId: 'anthropic', id: 'claude-test' };
+      const second = { ...two, providerId: 'other', id: first.id };
+      const shadow = { ...two, providerId: 'partner', id: 'anthropic-other__claude-test' };
+      const models = [first, second, shadow];
+      const catalog = createGatewayModelCatalog(models, options);
+      expect(catalog.get(shadow.id)).toBe(shadow);
+      const listing = formatGatewayAnthropicModels(models, options).data;
+      for (const [i, model] of models.entries()) {
+        expect(catalog.get(listing[i]!.id)).toBe(model);
+        expect(catalog.get(listing[i]!.id.replace(/\[1m\]$/, ''))).toBe(model);
+      }
+    });
+
+    it.each([128_000, 1_000_000])('does not replace the first account at %i tokens', contextWindow => {
+      const first = { ...one, contextWindow };
+      const models = [first, two];
+      const catalog = createGatewayModelCatalog(models, options);
+      const routing = buildServerSubagentModelRouting(models, first, options);
+      expect(catalog.get(first.id)).toBe(first);
+      expect(routing.models[1]!.compatibilityIds).not.toContain(first.id);
+      for (const [i, model] of models.entries()) {
+        for (const id of routing.models[i]!.compatibilityIds) expect(catalog.get(id)).toBe(model);
+      }
+      expect(gatewayModelIdentity({ ...two }, models, options).compatibilityIds).toContain(two.id);
+    });
+
+    it('prefers an exact bare id to a derived alias in either registration order', () => {
+      const tagged = { ...two, id: two.id + '[1m]' };
+      for (const models of [[one, tagged], [tagged, one]]) {
+        const catalog = createGatewayModelCatalog(models, options);
+        expect(catalog.get(one.id)).toBe(one);
+        expect(catalog.get(tagged.id)).toBe(tagged);
+        expect(gatewayModelIdentity(tagged, models, options).compatibilityIds).not.toContain(one.id);
+      }
+      const models = [tagged, { ...one, id: tagged.id }];
+      expect(createGatewayModelCatalog(models, options).get(one.id)).toBe(tagged);
+    });
+
+    it('keeps unscoped Claude ids on the first account and numbered aliases distinct', () => {
+      const first = { ...one, providerId: 'anthropic', id: 'claude-test' };
+      const second = { ...first, providerId: 'anthropic-2' };
+      const models = [first, second];
+      const catalog = createGatewayModelCatalog(models, options);
+      expect(catalog.get(first.id)).toBe(first);
+      expect(catalog.get(first.id + '[1m]')).toBe(first);
+      expect(catalog.get(gatewayModelIdentity(second, models, options).publicId)).toBe(second);
+      expect(catalog.get('anthropic-2/claude-test')).toBe(second);
+      const shared = createGatewayModelCatalog([first, { ...first, providerId: 'other' }], options);
+      expect(shared.get(first.id)).toBe(first);
+      expect(shared.get(first.id + '[1m]')).toBe(first);
+    });
+  });
+
   it('createGatewayModelCatalog resolves each provider-scoped id to the correct model', () => {
     const catalog = createGatewayModelCatalog(collidingModels);
     expect(catalog.get('xai/grok-4.5')).toMatchObject({ providerId: 'xai' });

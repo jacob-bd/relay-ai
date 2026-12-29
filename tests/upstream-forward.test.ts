@@ -1,6 +1,8 @@
 // tests/upstream-forward.test.ts
-import { describe, it, expect, vi } from 'vitest';
-import { anthropicUpstreamHeaders, fetchWithOAuthRetry } from '../src/upstream-forward.js';
+import { EventEmitter } from 'node:events';
+import { setImmediate as tick } from 'node:timers/promises';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { anthropicUpstreamHeaders, createOAuthRetryFetch, fetchWithOAuthRetry, relayAnthropicMessages } from '../src/upstream-forward.js';
 import { createClinePassOAuthFetch } from '../src/cline-pass.js';
 
 describe('anthropicUpstreamHeaders', () => {
@@ -51,6 +53,52 @@ describe('anthropicUpstreamHeaders', () => {
 });
 
 describe('fetchWithOAuthRetry', () => {
+  it.each([createOAuthRetryFetch, createClinePassOAuthFetch])('retries late 401s with the new token even while retry headers are pending (#%#)', async create => {
+    const prefix = create === createClinePassOAuthFetch ? 'workos:' : '';
+    const refresh = vi.fn().mockResolvedValueOnce('new').mockResolvedValueOnce('extra');
+    const publish = vi.fn();
+    const auth: string[] = [];
+    const first = Promise.withResolvers<Response>();
+    const retry = Promise.withResolvers<Response>();
+    const pending = Promise.withResolvers<void>();
+    const request = create(prefix + 'old', refresh, publish, async (_, init) => {
+      auth.push(new Headers(init?.headers).get('authorization')!);
+      if (auth.length === 1) return first.promise;
+      if (auth.length === 2) return new Response('expired', { status: 401 });
+      if (auth.length === 3) { pending.resolve(); return retry.promise; }
+      return new Response('ok');
+    });
+    const a = request('http://localhost/');
+    const b = request('http://localhost/');
+    await pending.promise;
+    first.resolve(new Response('expired', { status: 401 }));
+    const response = await a;
+    retry.reject(new Error('socket closed before headers'));
+    await expect(b).rejects.toThrow('socket closed');
+    await request('http://localhost/');
+    expect(response.status).toBe(200);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(publish.mock.calls).toEqual([['new']]);
+    expect(auth).toEqual(['old', 'old', 'new', 'new', 'new'].map(t => 'Bearer ' + prefix + t));
+  });
+
+  it.each([createOAuthRetryFetch, createClinePassOAuthFetch])('does not retry if the client leaves during refresh (#%#)', async create => {
+    const abort = new AbortController();
+    const cancel = vi.fn();
+    const send = vi.fn(async () => new Response(new ReadableStream({ cancel }), { status: 401 }));
+    const request = create('old', async () => { abort.abort(); return 'new'; }, undefined, send);
+    await expect(request('http://localhost/', { signal: abort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(send).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('preserves the original 401 response if refresh fails', async () => {
+    const request = vi.fn(async () => new Response('expired', { status: 401 }));
+    const result = await fetchWithOAuthRetry('old', request, async () => null);
+    expect(await result.response.text()).toBe('expired');
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it('refreshes once on 401 and retries with the refreshed token', async () => {
     const refreshToken = vi.fn(async () => 'new-token');
     const request = vi.fn()
@@ -116,17 +164,18 @@ describe('createClinePassOAuthFetch', () => {
 });
 
 describe('relayAnthropicMessages empty-stream recovery', () => {
+  afterEach(() => vi.unstubAllGlobals());
   function fakeRes() {
     const chunks: string[] = [];
-    return {
+    return Object.assign(new EventEmitter(), {
       chunks,
       status: 0,
       headers: {} as Record<string, string>,
       writeHead(status: number, headers: Record<string, string>) { this.status = status; this.headers = headers; },
-      write(chunk: unknown) { chunks.push(String(chunk)); return true; },
+      write(chunk: string | Uint8Array): boolean { chunks.push(Buffer.from(chunk).toString()); return true; },
       end(chunk?: unknown) { if (chunk !== undefined) chunks.push(String(chunk)); },
       destroy() { /* no-op */ },
-    };
+    });
   }
 
   const message = {
@@ -148,6 +197,83 @@ describe('relayAnthropicMessages empty-stream recovery', () => {
     });
   }
 
+  function forward(res: ReturnType<typeof fakeRes>, refresh?: () => Promise<string>) {
+    return relayAnthropicMessages(res as never, 'http://localhost/messages', { stream: true }, 'old', true,
+      undefined, 'oauth', undefined, undefined, undefined, refresh, undefined, 'retry-empty');
+  }
+
+  it.each([['data: [DONE]\n\n'], ['data: [DO', 'NE]\r', '\n\r\n']] as string[][])(
+    'ends a completed Chat stream even if drain stalls, including a marker on the very first write (%s)', async (...parts) => {
+      const cancel = vi.fn();
+      const response = new Response(new ReadableStream({
+        start(controller) { for (const part of parts) controller.enqueue(Buffer.from(part)); }, cancel,
+      }), { headers: { 'content-type': 'text/event-stream' } });
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response));
+      const res = fakeRes();
+      const write = res.write;
+      res.write = data => { write.call(res, data); return res.chunks.length < parts.length; };
+      const end = vi.spyOn(res, 'end');
+      const pending = relayAnthropicMessages(res as never, 'http://localhost/custom', { stream: true }, 'fake', true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'chat');
+      try {
+        await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce(), { timeout: 750 });
+        expect(res.chunks.join('')).toBe(parts.join(''));
+        expect(end).not.toHaveBeenCalled();
+        res.emit('drain');
+        await pending;
+        expect(end).toHaveBeenCalledOnce();
+      } finally {
+        res.emit('close');
+        await pending;
+      }
+    });
+
+  it('uses the refreshed token for empty-stream recovery and releases the 401 body', async () => {
+    const cancel = vi.fn();
+    const send = vi.fn()
+      .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 401 }))
+      .mockResolvedValueOnce(new Response(''))
+      .mockResolvedValueOnce(Response.json(message));
+    vi.stubGlobal('fetch', send);
+    await forward(fakeRes(), async () => 'new');
+    expect(send.mock.calls.map(([, init]) => init.headers.Authorization)).toEqual(['Bearer old', 'Bearer new', 'Bearer new']);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('never replays a generation after an interrupted first read', async () => {
+    const send = vi.fn(async () => new Response(new ReadableStream({
+      start(controller) { controller.error(new Error('connection reset')); },
+    })));
+    vi.stubGlobal('fetch', send);
+    const res = fakeRes();
+    await expect(forward(res)).rejects.toThrow('connection reset');
+    expect(send).toHaveBeenCalledOnce();
+    expect(res.status).toBe(0);
+  });
+
+  it.each([1, 2])('honors backpressure on write %i and exits if the client closes before drain', async blockAt => {
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream({
+      pull(c) { c.enqueue(Buffer.from('part')); }, cancel,
+    }));
+    const send = vi.fn().mockResolvedValue(response);
+    vi.stubGlobal('fetch', send);
+    const res = fakeRes();
+    let writes = 0;
+    res.write = () => ++writes < blockAt;
+    const pending = forward(res);
+    await tick();
+    const waiting = res.listenerCount('drain');
+    res.emit('close');
+    await tick();
+    const stuck = res.listenerCount('drain');
+    if (stuck) res.emit('error', new Error('test cleanup'));
+    await pending;
+    expect({ waiting, writes, stuck }).toEqual({ waiting: 1, writes: blockAt, stuck: 0 });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][1].signal.aborted).toBe(true);
+  });
+
   it('retries without streaming when the gateway returns an empty stream', async () => {
     const bodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
@@ -164,7 +290,7 @@ describe('relayAnthropicMessages empty-stream recovery', () => {
     await relayAnthropicMessages(
       res as never, 'https://opencode.ai/zen/go/v1/messages',
       { model: 'union-alpha', stream: true }, 'key', true,
-      undefined, 'api', undefined, undefined, undefined, undefined, undefined, true,
+      undefined, 'api', undefined, undefined, undefined, undefined, undefined, 'retry-empty',
     );
     vi.unstubAllGlobals();
 
@@ -193,7 +319,7 @@ describe('relayAnthropicMessages empty-stream recovery', () => {
     await relayAnthropicMessages(
       res as never, 'https://opencode.ai/zen/go/v1/messages',
       { model: 'union-alpha', stream: true }, 'key', true,
-      undefined, 'api', undefined, undefined, undefined, undefined, undefined, true,
+      undefined, 'api', undefined, undefined, undefined, undefined, undefined, 'retry-empty',
     );
     vi.unstubAllGlobals();
 

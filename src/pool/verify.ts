@@ -1,15 +1,18 @@
-import { randomUUID } from 'node:crypto';
-import { poolProviderHeaders } from './session-id.js';
+import { createPoolProbeModel } from './provider-model.js';
 import { redactDiagnostic } from './diagnostic.js';
-import { createLanguageModel, effortProviderOptions } from '../provider-factory.js';
-import { resolveLocalProviderApiKey } from '../provider-catalog.js';
-import { providerRefreshToken } from '../provider-runtime.js';
+import { effortProviderOptions } from '../provider-factory.js';
+import { fetchProviderCatalog, resolveLocalProviderApiKey } from '../provider-catalog.js';
 import { poolFreeStatus } from '../free-models.js';
 import { contextFloorForTarget, meetsContextFloor } from '../target-compatibility.js';
 import type { FavoriteModel, LocalProvider, LocalProviderModel } from '../types.js';
 import { verifyPoolMember, type EnrollResult } from './enroll.js';
 import { poolFailure } from './errors.js';
 import { probePoolModel, probePoolEffort, type PoolProbeResult } from './probe.js';
+
+/** All pool verification uses SDK routes, matching Core's pool catalog. */
+export function fetchPoolCatalog(): Promise<LocalProvider[]> {
+  return fetchProviderCatalog({ agent: 'codex' });
+}
 
 /** Membership may be saved before its context size has been measured. */
 export function poolMembershipProblem(provider: LocalProvider, model: LocalProviderModel): string | undefined {
@@ -49,7 +52,7 @@ export async function verifyConfiguredPoolMember(
   member: FavoriteModel,
   providers: readonly LocalProvider[],
   signal: AbortSignal,
-  options: { evidence?: PoolProbeResult; reasoning?: boolean } = {},
+  options: { evidence?: PoolProbeResult; reasoning?: boolean; current?: () => boolean } = {},
 ): Promise<EnrollResult> {
   const provider = providers.find(item => item.id === member.providerId);
   const model = provider?.models.find(item => item.id === member.modelId);
@@ -59,16 +62,9 @@ export async function verifyConfiguredPoolMember(
   if (routingProblem) return { member, status: 'skipped', reason: routingProblem };
   try {
     return await verifyPoolMember(member, providers, signal, {
+      current: options.current,
       resolveKey: resolveLocalProviderApiKey,
-      createModel: (provider, model, apiKey) => createLanguageModel({
-        npm: model.npm!, modelId: model.upstreamModelId, apiKey, baseURL: model.apiBaseUrl,
-        providerId: provider.id, authType: provider.authType, oauthAccountId: provider.oauthAccountId,
-        providerData: provider.providerData,
-        // Some gateways (OpenCode Go) reject requests that carry no session id header.
-        sessionId: `relay-pool-verify-${randomUUID()}`,
-        headers: poolProviderHeaders(provider, model, `relay-pool-verify-${randomUUID()}`),
-        refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef),
-      }),
+      createModel: createPoolProbeModel,
       probe: options.evidence ? async () => options.evidence! : probePoolModel,
       probeEffort: options.reasoning ? (languageModel, level) => probePoolEffort(languageModel,
         effortProviderOptions(model.npm!, level, model.upstreamModelId, {

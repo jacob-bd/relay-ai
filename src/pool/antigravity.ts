@@ -14,13 +14,15 @@
 
 import type { AntigravityRoute } from '../antigravity/types.js';
 import { effortLabel, favoriteEffortLevels } from '../antigravity/catalog.js';
+import { isClinePassOAuth } from '../cline-pass.js';
+import { providerRefreshToken } from '../provider-runtime.js';
 import { EFFORT_RANK } from '../registry/models-dev.js';
 import { getReasoningCapabilities, type ReasoningMetadata } from '../provider-factory.js';
 import { buildAntigravityRoutes, type AntigravityEffortMode } from '../antigravity/catalog.js';
 import { meetsContextFloor } from '../target-compatibility.js';
 import { poolFreeStatus } from '../free-models.js';
 import type { FreePoolPreferences, LocalProvider, PoolCapabilityReceipt } from '../types.js';
-import { currentPoolReceipt, poolEndpointRevision } from './capabilities.js';
+import { currentPoolReceipt, poolModelRevision } from './capabilities.js';
 
 /**
  * The pool may spend at most one picker model plus this many effort rows. A long
@@ -235,19 +237,20 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
     if (freeStatus !== 'verified_free') continue;
     // Enrollment only mints a receipt for a known provider-declared window.
     // Never substitute a presumed floor for an unknown one.
-    if (!Number.isSafeInteger(model.contextWindow) || !meetsContextFloor('antigravity', model.contextWindow)) continue;
-    const revision = poolEndpointRevision({
-      providerId: provider.id, authRef: provider.authRef, npm: model.npm,
-      baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
-    });
-    const receipt = currentPoolReceipt(opts.receipts, member, revision, now);
+    if (!Number.isSafeInteger(model.contextWindow)) continue;
+    const revision = poolModelRevision(provider, model);
+    const receipt = currentPoolReceipt(opts.receipts, member, revision, now, model);
     if (!receipt || !receipt.billingSafe || !receipt.targets.includes('antigravity')) continue;
+    if (!meetsContextFloor('antigravity', receipt.contextWindow)) continue;
     const concrete = buildAntigravityRoutes([{
       providerId: provider.id,
       providerName: provider.name,
       model,
       apiKey,
       authType: provider.authType,
+      ...(isClinePassOAuth(provider.id, provider.authType)
+        ? { refreshToken: providerRefreshToken(provider.id, provider.authType, provider.authRef) }
+        : {}),
       oauthAccountId: provider.oauthAccountId,
       providerData: provider.providerData,
       headers: provider.headers,
@@ -258,14 +261,14 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
     if (base) {
       autoRoutes.push({
         ...base, reasoningEffort: undefined, reasoningMetadata: undefined,
-        contextWindow: model.contextWindow, poolEvidence: { revision, receipt },
+        contextWindow: receipt.contextWindow, poolEvidence: { revision, receipt },
       });
     }
     const byLevel = new Map<string, AntigravityRoute>();
     for (const route of concrete) {
       if (!route.reasoningEffort || !receipt.effortLevels.includes(route.reasoningEffort)) continue;
       if (!byLevel.has(route.reasoningEffort)) {
-        byLevel.set(route.reasoningEffort, { ...route, contextWindow: model.contextWindow, poolEvidence: { revision, receipt } });
+        byLevel.set(route.reasoningEffort, { ...route, contextWindow: receipt.contextWindow, poolEvidence: { revision, receipt } });
       }
     }
     if (byLevel.size > 0) routesByMember.set(provider.id + ':' + model.id, byLevel);
@@ -281,6 +284,7 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
       modelId: 'free-pool-auto',
       displayName: 'Relay Free Pool',
       apiKey: '',
+      refreshToken: undefined,
       reasoningEffort: undefined,
       reasoningMetadata: undefined,
       contextWindow: Math.min(...autoRoutes.map(member => member.contextWindow!).filter(
@@ -308,6 +312,7 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
       modelId: 'free-pool-' + level,
       displayName: 'Relay Free Pool ' + effortLabel(level),
       apiKey: '',
+      refreshToken: undefined,
       reasoningEffort: level,
       contextWindow: Math.min(...members.map(member => member.contextWindow!).filter(
         window => Number.isSafeInteger(window) && window > 0)),

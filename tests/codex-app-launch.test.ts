@@ -16,6 +16,7 @@ import {
   waitForOriginalCodexPids,
   windowsEmbeddedCodexCachePath,
   windowsEmbeddedCodexCandidates,
+  windowsMainExecutableCandidates,
 } from '../src/codex/app-launch.js';
 
 describe('Linux ChatGPT desktop launcher', () => {
@@ -126,6 +127,21 @@ describe('ChatGPT desktop restart safety', () => {
 });
 
 describe('Windows ChatGPT desktop launcher', () => {
+  it('uses the selected standalone executable even when a Store copy exists', () => {
+    const exe = String.raw`C:\Users\Tony\AppData\Local\Programs\ChatGPT\ChatGPT.exe`;
+    expect(windowsMainExecutableCandidates(exe, ['C:\\Store'])).toEqual([exe]);
+  });
+
+  it('resolves the Store shortcut to the desktop program, including pre-rename installs', () => {
+    const shortcut = String.raw`shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App`;
+    const root = String.raw`C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0`;
+    expect(windowsMainExecutableCandidates(shortcut, [root])).toEqual([
+      `${root}\\app\\ChatGPT.exe`, `${root}\\app\\Codex.exe`,
+    ]);
+    expect(windowsMainExecutableCandidates(shortcut, [])).toEqual([]);
+    expect(windowsMainExecutableCandidates('shell:AppsFolder\\Other!App', [root])).toEqual([]);
+  });
+
   it('derives the embedded runtime from Microsoft Store and unpackaged installs', () => {
     const packageRoot = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.810.7004.0_x64__publisher';
     const candidates = windowsEmbeddedCodexCandidates(

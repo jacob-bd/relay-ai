@@ -2,7 +2,7 @@
 import { execFileSync, execSync, spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, win32 as winPath } from 'node:path';
+import { join, posix, win32 as winPath } from 'node:path';
 import * as p from '@clack/prompts';
 import { linuxLaunchEnv } from '../linux-display.js';
 
@@ -12,10 +12,7 @@ const CODEX_BUNDLE_ID = 'com.openai.codex';
 // as a running process. Check both names — some users may still be on the
 // pre-merge "Codex" build until they update.
 const DARWIN_APP_NAMES = ['ChatGPT', 'Codex'];
-// Confirmed on macOS only (see DARWIN_APP_NAMES above); the Windows renamed
-// exe/process name is not yet verified against a real install. Mirrors the
-// confirmed macOS rename (Codex -> ChatGPT, same install-folder convention)
-// as a best-effort guess until confirmed on a real Windows install.
+// The Windows Store package kept the OpenAI.Codex name after the rename.
 const WIN_APP_NAMES = ['ChatGPT', 'Codex'];
 
 export function codexAppSupported(platform: NodeJS.Platform = process.platform): void {
@@ -45,8 +42,8 @@ export function linuxCodexAppCandidates(home = homedir()): string[] {
     '/usr/lib/chatgpt/ChatGPT',
     '/opt/chatgpt/ChatGPT',
     '/usr/local/lib/chatgpt/ChatGPT',
-    join(home, '.local', 'bin', 'chatgpt'),
-    join(home, '.local', 'share', 'chatgpt', 'ChatGPT'),
+    posix.join(home, '.local', 'bin', 'chatgpt'),
+    posix.join(home, '.local', 'share', 'chatgpt', 'ChatGPT'),
   ];
 }
 
@@ -55,8 +52,8 @@ export function linuxEmbeddedCodexCandidates(appPath: string): string[] {
     try { return realpathSync(appPath); } catch { return appPath; }
   })();
   return [...new Set([
-    join(dirname(resolvedPath), 'resources', 'codex'),
-    join(dirname(appPath), 'resources', 'codex'),
+    posix.join(posix.dirname(resolvedPath), 'resources', 'codex'),
+    posix.join(posix.dirname(appPath), 'resources', 'codex'),
   ])];
 }
 
@@ -120,6 +117,18 @@ function winCodexPackageInstallLocations(): string[] {
   } catch {
     return [];
   }
+}
+
+/** A Start menu shortcut cannot inherit the private pipes needed for a mixed launch. */
+export function windowsMainExecutableCandidates(
+  appPath: string,
+  packageInstallLocations?: readonly string[],
+): string[] {
+  if (!appPath.startsWith('shell:AppsFolder\\')) return [appPath];
+  if (!appPath.startsWith('shell:AppsFolder\\OpenAI.Codex_')) return [];
+  return (packageInstallLocations ?? winCodexPackageInstallLocations()).flatMap(root =>
+    WIN_APP_NAMES.map(name => winPath.join(root, 'app', `${name}.exe`)),
+  );
 }
 
 function winCodexExeCandidates(): string[] {
@@ -246,7 +255,7 @@ function pgrepExact(names: readonly string[]): number[] {
 }
 
 export function darwinMainExecutableCandidates(appPath: string): string[] {
-  return DARWIN_APP_NAMES.map(name => join(appPath, 'Contents', 'MacOS', name));
+  return DARWIN_APP_NAMES.map(name => posix.join(appPath, 'Contents', 'MacOS', name));
 }
 
 export function darwinMainPidsFromProcessList(

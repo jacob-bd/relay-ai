@@ -24,7 +24,21 @@ import { getAppHome, getConfigPath, getLegacyAppHome, getLegacyConfPath } from '
 let tempHome: string;
 let previousHome: string | undefined;
 
+const keyring = vi.hoisted(() => ({ available: true, password: null as string | null }));
+vi.mock('@napi-rs/keyring', () => ({
+  Entry: class {
+    getPassword() { return keyring.password; }
+    setPassword(value: string) {
+      if (!keyring.available) throw new Error('keyring unavailable');
+      keyring.password = value;
+    }
+    deletePassword() { keyring.password = null; }
+  },
+}));
+
 beforeEach(() => {
+  keyring.available = true;
+  keyring.password = null;
   tempHome = mkdtempSync(join(tmpdir(), 'relay-ai-test-'));
   previousHome = process.env['HOME'];
   process.env['HOME'] = tempHome;
@@ -201,9 +215,34 @@ describe('dotfolder config', () => {
   it('saves and clears a server password', async () => {
     await setSavedServerPassword('my-lan-password');
     expect(await getSavedServerPassword()).toBe('my-lan-password');
+    expect(existsSync(getConfigPath())).toBe(false);
 
     await clearSavedServerPassword();
     expect(await getSavedServerPassword()).toBeNull();
+  });
+
+  it('does not migrate an obsolete fallback over a newly saved server password', async () => {
+    setServerFreeModelsOnly(true);
+    keyring.available = false;
+    await setSavedServerPassword('old');
+    expect(await getSavedServerPassword()).toBe('old');
+    keyring.available = true;
+    await setSavedServerPassword('new');
+    expect(keyring.password).toBe('new');
+    expect(await getSavedServerPassword()).toBe('new');
+    expect(await getSavedServerPassword()).toBe('new');
+    expect(keyring.password).toBe('new');
+    expect(getServerFreeModelsOnly()).toBe(true);
+    expect(JSON.parse(readFileSync(getConfigPath(), 'utf8')).server).not.toHaveProperty('savedPassword');
+  });
+
+  it('still migrates the fallback when the store recovers without a replacement', async () => {
+    keyring.available = false;
+    await setSavedServerPassword('fallback');
+    keyring.available = true;
+    expect(await getSavedServerPassword()).toBe('fallback');
+    expect(keyring.password).toBe('fallback');
+    expect(JSON.parse(readFileSync(getConfigPath(), 'utf8')).server).toBeUndefined();
   });
 
   it('saves server free-models-only preference', () => {

@@ -1,7 +1,11 @@
 import { parseFreePool } from './pool/membership.js';
 import type { UserPreferences, FavoriteModel } from './types.js';
-import { dirname, join } from 'node:path';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import {
+  accessSync, constants, existsSync, lstatSync, mkdirSync,
+  readFileSync, readlinkSync, realpathSync, renameSync, statSync,
+} from 'node:fs';
+import { writePrivateFileAtomically } from './atomic-file.js';
 import { getAppHome, getConfigPath, getLegacyAppHome, getLegacyConfPath } from './paths.js';
 import { CODEX_SUBAGENT_MODEL_CAP, MAX_MODEL_CATALOG } from './constants.js';
 
@@ -21,14 +25,19 @@ function ensureAppHomeMigrated(): void {
   const legacyConfig = join(getLegacyAppHome(), 'config.json');
   if (!existsSync(legacyConfig)) return;
 
-  mkdirSync(getAppHome(), { recursive: true, mode: 0o700 });
-  copyFileSync(legacyConfig, configPath);
-
+  const data = readFileSync(legacyConfig);
   const legacyVertex = join(getLegacyAppHome(), 'vertex-models.json');
   const vertexPath = join(getAppHome(), 'vertex-models.json');
-  if (existsSync(legacyVertex) && !existsSync(vertexPath)) {
-    copyFileSync(legacyVertex, vertexPath);
+  if (existsSync(legacyVertex)) {
+    if (!lstatSync(vertexPath, { throwIfNoEntry: false })) {
+      mkdirSync(getAppHome(), { recursive: true, mode: 0o700 });
+      writePrivateFileAtomically(vertexPath, readFileSync(legacyVertex));
+    } else if (!statSync(vertexPath).isFile()) {
+      throw new Error('Vertex catalog must be a regular file');
+    }
   }
+  // The presence of config.json tells both the CLI and Core migration is complete.
+  writeConfigFile(data);
 }
 
 function ensureConfigMigrated(): void {
@@ -43,8 +52,7 @@ function ensureConfigMigrated(): void {
   const legacy = readJsonFile(legacyPath);
   if (!legacy) return;
 
-  mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
-  writeFileSync(configPath, `${JSON.stringify(legacy, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  writeConfig(legacy);
 
   try {
     renameSync(legacyPath, `${legacyPath}.migrated`);
@@ -58,12 +66,23 @@ function readConfig(): UserPreferences {
   return migrateAntigravityFavorites(readJsonFile(getConfigPath()) ?? {});
 }
 
+/** Follow CLI profile precedence without copying or renaming files. Core validates the pool silently. */
+export function readCorePreferences(): { favoriteModels?: FavoriteModel[]; freePool?: unknown } {
+  const path = [getConfigPath(), join(getLegacyAppHome(), 'config.json'), getLegacyConfPath()].find(existsSync);
+  if (!path) return {};
+  const { favoriteModels, freePool } = migrateAntigravityFavorites(readJsonFile(path) ?? {}, { persist: false });
+  return { favoriteModels, freePool };
+}
+
 /**
  * Antigravity used to keep its own favorites list (capped by its native picker
  * slots). It now uses the general favorites, so fold the old list in once —
  * duplicates skipped, capped at MAX_MODEL_CATALOG — and drop the old keys.
  */
-export function migrateAntigravityFavorites(config: UserPreferences): UserPreferences {
+export function migrateAntigravityFavorites(
+  config: UserPreferences,
+  { persist = true }: { persist?: boolean } = {},
+): UserPreferences {
   const legacy = config as UserPreferences & {
     antigravityCliFavoriteModels?: FavoriteModel[];
     antigravityCliFavoritesHintShown?: boolean;
@@ -77,14 +96,42 @@ export function migrateAntigravityFavorites(config: UserPreferences): UserPrefer
   }
   const { antigravityCliFavoriteModels: _models, antigravityCliFavoritesHintShown: _hint, ...rest } = legacy;
   const next: UserPreferences = merged.length > 0 ? { ...rest, favoriteModels: merged } : rest;
-  writeConfig(next);
+  if (persist) writeConfig(next);
   return next;
 }
 
 function writeConfig(config: UserPreferences): void {
-  const configPath = getConfigPath();
-  mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
-  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  writeConfigFile(Buffer.from(`${JSON.stringify(config, null, 2)}\n`));
+}
+
+function writeConfigFile(data: Buffer): void {
+  let path = getConfigPath();
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+
+  // A direct preferences write followed leaf links (even to a missing file)
+  // and respected a read-only file. A plain rename would bypass both.
+  const seen = new Set<string>();
+  let file = lstatSync(path, { throwIfNoEntry: false });
+  // Resolving one link at a time bypasses the OS limit, even when the leaf is missing.
+  if (file?.isSymbolicLink()) statSync(path, { throwIfNoEntry: false });
+  while (file?.isSymbolicLink()) {
+    if (seen.has(path)) throw new Error('Circular preferences symlink');
+    seen.add(path);
+    const link = readlinkSync(path);
+    // basename/join would turn a directory-only path like "file/" or
+    // "file/." into a writable file that the original link cannot read.
+    if (link.endsWith(sep) || link.endsWith('/') || ['.', '..'].includes(basename(link))) {
+      throw new Error('Preferences must be a regular file');
+    }
+    const target = isAbsolute(link) ? link : `${dirname(path)}${sep}${link}`;
+    path = join(realpathSync.native(dirname(target)), basename(target));
+    file = lstatSync(path, { throwIfNoEntry: false });
+  }
+  if (file) {
+    if (!file.isFile()) throw new Error('Preferences must be a regular file');
+    accessSync(getConfigPath(), constants.W_OK);
+  }
+  writePrivateFileAtomically(path, data);
 }
 
 /** The pool is an opt-in cache. A corrupt value must not prevent unrelated preferences loading. */
@@ -109,8 +156,6 @@ export function loadPreferences(): UserPreferences {
     lastProvider,
     lastCodexProvider: config.lastCodexProvider,
     lastCodexModel: config.lastCodexModel,
-    lastGeminiProvider: config.lastGeminiProvider,
-    lastGeminiModel: config.lastGeminiModel,
     lastAntigravityProvider: config.lastAntigravityProvider,
     lastAntigravityModel: config.lastAntigravityModel,
     antigravityAuthTier: config.antigravityAuthTier,
@@ -130,15 +175,13 @@ export function loadPreferences(): UserPreferences {
   };
 }
 
-export function savePreferences(prefs: Partial<Pick<UserPreferences, 'lastBackend' | 'lastModel' | 'lastProvider' | 'lastCodexProvider' | 'lastCodexModel' | 'lastGeminiProvider' | 'lastGeminiModel' | 'lastAntigravityProvider' | 'lastAntigravityModel' | 'antigravityAuthTier' | 'antigravityAuthProject' | 'lastClaudeAppProvider' | 'lastClaudeAppModel' | 'lastClaudeTransparentMode' | 'recentModelsByProvider' | 'favoriteModels' | 'freePool' | 'codexSubagentModels' | 'appPathOverrides' | 'recentLaunchFolders'>>): void {
+export function savePreferences(prefs: Partial<Pick<UserPreferences, 'lastBackend' | 'lastModel' | 'lastProvider' | 'lastCodexProvider' | 'lastCodexModel' | 'lastAntigravityProvider' | 'lastAntigravityModel' | 'antigravityAuthTier' | 'antigravityAuthProject' | 'lastClaudeAppProvider' | 'lastClaudeAppModel' | 'lastClaudeTransparentMode' | 'recentModelsByProvider' | 'favoriteModels' | 'freePool' | 'codexSubagentModels' | 'appPathOverrides' | 'recentLaunchFolders'>>): void {
   const config = readConfig();
   if (prefs.lastBackend !== undefined) config.lastBackend = prefs.lastBackend;
   if (prefs.lastModel !== undefined) config.lastModel = prefs.lastModel;
   if (prefs.lastProvider !== undefined) config.lastProvider = prefs.lastProvider;
   if (prefs.lastCodexProvider !== undefined) config.lastCodexProvider = prefs.lastCodexProvider;
   if (prefs.lastCodexModel !== undefined) config.lastCodexModel = prefs.lastCodexModel;
-  if (prefs.lastGeminiProvider !== undefined) config.lastGeminiProvider = prefs.lastGeminiProvider;
-  if (prefs.lastGeminiModel !== undefined) config.lastGeminiModel = prefs.lastGeminiModel;
   if (prefs.lastAntigravityProvider !== undefined) config.lastAntigravityProvider = prefs.lastAntigravityProvider;
   if (prefs.lastAntigravityModel !== undefined) config.lastAntigravityModel = prefs.lastAntigravityModel;
   if (prefs.antigravityAuthTier !== undefined) config.antigravityAuthTier = prefs.antigravityAuthTier;
@@ -189,7 +232,7 @@ export function recordLaunchFolder(folder: string): string[] {
 }
 
 export function recordLaunchSelection(
-  agent: 'claude' | 'codex' | 'gemini',
+  agent: 'claude' | 'codex',
   providerId: string,
   modelId: string,
   prefs: UserPreferences,
@@ -199,9 +242,7 @@ export function recordLaunchSelection(
   savePreferences({
     ...(agent === 'claude'
       ? { lastProvider: providerId, lastModel: modelId }
-      : agent === 'codex'
-      ? { lastCodexProvider: providerId, lastCodexModel: modelId }
-      : { lastGeminiProvider: providerId, lastGeminiModel: modelId }),
+      : { lastCodexProvider: providerId, lastCodexModel: modelId }),
     recentModelsByProvider: { ...prefs.recentModelsByProvider, [providerId]: updatedRecent },
   });
 }
@@ -209,7 +250,7 @@ export function recordLaunchSelection(
 const SERVER_PASSWORD_SERVICE = 'relay-ai-server-password';
 const SERVER_PASSWORD_ACCOUNT = 'server-password';
 
-async function getServerPasswordKeyring(): Promise<any | null> {
+async function getServerPasswordKeyring() {
   try {
     const { Entry } = await import('@napi-rs/keyring');
     return new Entry(SERVER_PASSWORD_SERVICE, SERVER_PASSWORD_ACCOUNT);
@@ -218,17 +259,22 @@ async function getServerPasswordKeyring(): Promise<any | null> {
   }
 }
 
+function removePasswordFallback(config: UserPreferences): void {
+  if (!config.server || config.server.savedPassword === undefined) return;
+  delete config.server.savedPassword;
+  if (Object.keys(config.server).length === 0) delete config.server;
+  writeConfig(config);
+}
+
 export async function getSavedServerPassword(): Promise<string | null> {
+  const keyring = await getServerPasswordKeyring();
   const config = readConfig();
   if (config.server?.savedPassword) {
     const pwd = config.server.savedPassword;
-    const keyring = await getServerPasswordKeyring();
     if (keyring) {
       try {
-        await keyring.setPassword(pwd);
-        delete config.server.savedPassword;
-        if (Object.keys(config.server).length === 0) delete config.server;
-        writeConfig(config);
+        keyring.setPassword(pwd);
+        removePasswordFallback(config);
       } catch {
         // Fallback: keep in config.json if keyring fails
       }
@@ -236,10 +282,9 @@ export async function getSavedServerPassword(): Promise<string | null> {
     return pwd;
   }
 
-  const keyring = await getServerPasswordKeyring();
   if (keyring) {
     try {
-      return await keyring.getPassword();
+      return keyring.getPassword();
     } catch {
       return null;
     }
@@ -260,15 +305,18 @@ export async function resolveConfiguredServerPassword(): Promise<string | null> 
 
 export async function setSavedServerPassword(password: string): Promise<void> {
   const keyring = await getServerPasswordKeyring();
+  const config = readConfig();
+  let saved = false;
   if (keyring) {
     try {
-      await keyring.setPassword(password);
-      return;
+      keyring.setPassword(password);
+      saved = true;
     } catch {
-      // Fallback
+      // Fall back to the preferences file below.
     }
   }
-  const config = readConfig();
+  // A stale fallback would overwrite this password on the next read.
+  if (saved) return removePasswordFallback(config);
   config.server = {
     ...(config.server ?? {}),
     savedPassword: password,
@@ -280,16 +328,12 @@ export async function clearSavedServerPassword(): Promise<void> {
   const keyring = await getServerPasswordKeyring();
   if (keyring) {
     try {
-      await keyring.deletePassword();
+      keyring.deletePassword();
     } catch {
       // Ignore
     }
   }
-  const config = readConfig();
-  if (!config.server) return;
-  delete config.server.savedPassword;
-  if (Object.keys(config.server).length === 0) delete config.server;
-  writeConfig(config);
+  removePasswordFallback(readConfig());
 }
 
 export function getServerExposedProviders(): string[] | null {

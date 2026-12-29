@@ -16,6 +16,7 @@ const provider: LocalProvider = {
   models: [{
     id: 'm', name: 'm', family: '', brand: '', modelFormat: 'openai',
     upstreamModelId: 'm', npm: '@ai-sdk/openai-compatible',
+    useResponsesLite: true, preferWebSockets: false,
     apiBaseUrl: 'http://127.0.0.1:12345/v1', cost: { input: 0, output: 0 },
   }],
 };
@@ -33,6 +34,15 @@ const receipt: PoolCapabilityReceipt = {
 };
 
 describe('Claude pool route preparation', () => {
+  it.each([{ contextWindow: 64000 }, { contextWindow: 256000, contextWindowEstimated: true }])(
+    'does not prepare an ineligible member %j even when another member opens the pool', async patch => {
+      const providers = [{ ...provider, models: [{ ...provider.models[0], ...patch }] }];
+      expect(await prepareClaudePoolRoutes({
+        pool: { members: [member], effort: 'auto', receipts: [receipt] }, providers, receipts: [receipt],
+        body: { model: 'claude-pool', messages: [{ role: 'user', content: 'hello' }] },
+        signal: new AbortController().signal, health: {} as PoolHealthStore,
+      })).toEqual([]);
+    });
   it('creates the per-member model with the request conversation id', async () => {
     const routes = await prepareClaudePoolRoutes({
       pool: { members: [member], effort: 'auto', receipts: [] },
@@ -50,6 +60,7 @@ describe('Claude pool route preparation', () => {
       providerId: 'account-2',
       sessionId: 'claude-conversation-1',
       apiKey: 'fake',
+      useResponsesLite: true, preferWebSockets: false,
     }));
   });
 

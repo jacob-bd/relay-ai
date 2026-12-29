@@ -1,7 +1,22 @@
 import { createHash } from 'node:crypto';
-import type { FavoriteModel, PoolCapabilityReceipt } from '../types.js';
+import { MIN_CONTEXT_WINDOW } from '../constants.js';
+import { resolveEndpoint } from '../providers.js';
+import { isProviderKind } from '../registry/provider-kind.js';
+import type { FavoriteModel, LocalProvider, LocalProviderModel, PoolCapabilityReceipt } from '../types.js';
 
 export type { PoolCapabilityReceipt };
+
+/** A mixed Claude catalog includes A2Agent's raw Messages route. The pool
+ * uses the SDK, whose Anthropic parser rejects this gateway's text blocks.
+ * Project only the requested member, leaving ordinary Claude routes intact. */
+export function poolMemberModel(provider: LocalProvider | undefined, modelId: string): LocalProviderModel | undefined {
+  const model = provider?.models.find(item => item.id === modelId);
+  if (!provider || model?.npm !== '@ai-sdk/anthropic' || !isProviderKind(provider.id, 'a2agent')) return model;
+  const npm = '@ai-sdk/openai-compatible';
+  const endpoint = resolveEndpoint(npm, model.apiBaseUrl ?? '');
+  if (!endpoint) return undefined;
+  return { ...model, npm, modelFormat: endpoint.format, baseUrl: endpoint.baseUrl, completionsUrl: endpoint.completionsUrl };
+}
 
 /**
  * A receipt never lapses with time, so its saved `expiresAt` is this fixed "never" value instead of a date
@@ -13,12 +28,30 @@ export const NO_RECEIPT_EXPIRY = Number.MAX_SAFE_INTEGER;
 export function poolEndpointRevision(config: {
   providerId: string; authRef?: string; npm: string; baseURL?: string;
   upstreamModelId: string; headers?: Record<string, string>;
+  preferWebSockets?: boolean; useResponsesLite?: boolean;
 }): string {
   const headers = Object.entries(config.headers ?? {}).sort(([a], [b]) => a.localeCompare(b));
   return createHash('sha256').update(JSON.stringify([
     config.providerId, config.authRef, config.npm, config.baseURL, config.upstreamModelId, headers,
+    // Preserve existing revisions on every route still using ordinary HTTP.
+    ...(config.preferWebSockets || config.useResponsesLite
+      ? [!!config.preferWebSockets, !!config.useResponsesLite] : []),
   ])).digest('hex');
 }
+
+/** Test, selection, health and dispatch must all identify the same transport.
+ * Only OpenAI OAuth consumes these two capabilities in the SDK factory. */
+export function poolModelRevision(
+  provider: Pick<LocalProvider, 'id' | 'authRef' | 'authType' | 'headers'>, model: LocalProviderModel,
+): string {
+  const oauth = model.npm === '@ai-sdk/openai' && provider.authType === 'oauth';
+  return poolEndpointRevision({
+    providerId: provider.id, authRef: provider.authRef, npm: model.npm!,
+    baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
+    preferWebSockets: oauth && model.preferWebSockets, useResponsesLite: oauth && model.useResponsesLite,
+  });
+}
+
 /**
  * A receipt is the record of the Test a member passed when it was added. It stays in force until the member's
  * endpoint changes (the revision is part of the match) or the member is removed; it never lapses with time.
@@ -29,6 +62,7 @@ export function receiptInForce(receipt: Pick<PoolCapabilityReceipt, 'verifiedAt'
 }
 export function currentPoolReceipt(
   receipts: readonly PoolCapabilityReceipt[], member: FavoriteModel, revision: string, now: number,
+  model?: LocalProviderModel,
 ): PoolCapabilityReceipt | undefined {
   const matching = receipts.filter(receipt => receipt.member.providerId === member.providerId
     && receipt.member.modelId === member.modelId && receipt.endpointRevision === revision
@@ -45,6 +79,14 @@ export function currentPoolReceipt(
   if (receipt.defaultEffort !== undefined
     && (typeof receipt.defaultEffort !== 'string' || !receipt.defaultEffort.trim()
       || receipt.defaultEffort !== receipt.defaultEffort.trim())) return undefined;
+  // The endpoint revision does not include context. A reduced limit applies
+  // immediately, but a larger one needs a new Test. Never edit saved evidence.
+  if (model?.contextWindowEstimated) return undefined;
+  if (model?.contextWindow !== undefined) {
+    const window = model.contextWindow;
+    if (!Number.isSafeInteger(window) || Math.min(window, receipt.contextWindow) < MIN_CONTEXT_WINDOW) return undefined;
+    if (window < receipt.contextWindow) return { ...receipt, contextWindow: window };
+  }
   return receipt;
 }
 

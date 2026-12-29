@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
+import { startFakeAnthropicGateway } from './support/fake-anthropic-gateway.js';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -210,17 +211,22 @@ describe('startCodexProxy', () => {
     expect(res.status).toBe(401);
   });
 
-  it('falls back to first route for unknown model', async () => {
+  it('falls back to first route for unknown model', async ({ onTestFinished }) => {
+    const gateway = await startFakeAnthropicGateway({ failures: ['rate'] });
+    onTestFinished(() => gateway.close());
+    const baseURL = `http://127.0.0.1:${gateway.port}`;
     handle = await startCodexProxy([
       {
         modelId: 'claude-fable-5',
         npm: '@ai-sdk/anthropic',
+        baseURL,
         apiKey: 'sk-test',
         upstreamModelId: 'claude-fable-5',
       },
       {
         modelId: 'claude-haiku-4-5',
         npm: '@ai-sdk/anthropic',
+        baseURL,
         apiKey: 'sk-test',
         upstreamModelId: 'claude-haiku-4-5',
       },
@@ -231,8 +237,8 @@ describe('startCodexProxy', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: 'relay-ai-launch-codex-app/unknown-model', input: 'hi', stream: false }),
     });
-    // Fallback to first route — upstream rejects sk-test with 401, not a proxy-level 404
-    expect(res.status).not.toBe(404);
+    expect(res.status).toBe(429);
+    expect(gateway.requests.map(r => r.model)).toEqual(['claude-fable-5']);
   });
 
   it('resolves namespaced catalog model ids', async () => {
@@ -289,34 +295,50 @@ describe('startCodexProxy', () => {
     )?.providerId).toBe('second');
   });
 
-  it('allows POST /v1/responses without auth when requireAuth is false', async () => {
+  it('matches the entire catalog slug when a raw model starts with the provider prefix', async () => {
+    const { findCodexProxyRoute } = await import('../src/codex-proxy.js');
+    const routes = ['m', 'custom__m'].map(upstreamModelId => ({
+      modelId: 'custom__' + upstreamModelId, providerId: 'custom', npm: '@ai-sdk/openai-compatible',
+      upstreamModelId, apiKey: 'fake',
+    }));
+    for (const route of routes) {
+      expect(findCodexProxyRoute(routes, route.modelId)).toBe(route);
+      expect(findCodexProxyRoute(routes, 'relay-ai-launch-codex-app/' + route.modelId)).toBe(route);
+    }
+  });
+
+  it('prefers the exact provider-qualified model before dropping an organization prefix', async () => {
+    const { findCodexProxyRoute } = await import('../src/codex-proxy.js');
+    const routes = ['m', 'org/m'].map(upstreamModelId => ({
+      modelId: 'custom__' + upstreamModelId, providerId: 'custom', npm: '@ai-sdk/openai-compatible',
+      upstreamModelId, apiKey: 'fake',
+    }));
+    expect(findCodexProxyRoute(routes, 'custom__org/m')).toBe(routes[1]);
+    expect(findCodexProxyRoute(routes, 'relay-ai-launch-codex-app/custom__org/m')).toBe(routes[1]);
+    const plain = routes.map(route => ({ ...route, modelId: route.upstreamModelId }));
+    expect(findCodexProxyRoute(plain, 'custom__org/m')).toBe(plain[1]);
+  });
+
+  it('allows POST /v1/responses without auth when requireAuth is false', async ({ onTestFinished }) => {
+    const gateway = await startFakeAnthropicGateway({ failures: ['rate'] });
+    onTestFinished(() => gateway.close());
     handle = await startCodexProxy([{
       modelId: 'test-model',
       npm: '@ai-sdk/anthropic',
+      baseURL: `http://127.0.0.1:${gateway.port}`,
       apiKey: 'sk-test',
       upstreamModelId: 'claude-sonnet-4-6',
     }], { requireAuth: false });
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const res = await fetch(`http://127.0.0.1:${handle.port}/v1/responses`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'test-model', input: 'hi', stream: false }),
-        signal: controller.signal,
-      });
-      // Proxy accepted the request and passed it upstream.
-      // The proxy's own auth rejection always uses type:'invalid_api_key';
-      // upstream errors (including upstream 401s) use type:'api_error'.
-      const body = await res.json() as { error?: { type?: string } };
-      expect(body.error?.type).not.toBe('invalid_api_key');
-    } catch (err) {
-      // AbortError means the proxy accepted the request and is awaiting upstream.
-      expect(err instanceof Error && err.name === 'AbortError').toBe(true);
-    } finally {
-      clearTimeout(timer);
-    }
+    const res = await fetch(`http://127.0.0.1:${handle.port}/v1/responses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'test-model', input: 'hi', stream: false }),
+      signal: AbortSignal.timeout(5000),
+    });
+    expect(gateway.requests.map(r => r.model)).toEqual(['claude-sonnet-4-6']);
+    expect(res.status).toBe(429);
+    expect(await res.json()).toMatchObject({ error: { type: 'rate_limit_error' } });
   });
 
   it('serves GET /v1/models and GET /v1/models/:id', async () => {
@@ -417,6 +439,61 @@ describe('startCodexProxy', () => {
       });
       expect(unknown.status).toBe(404);
     } finally { /* proxy cleanup runs in afterEach */ }
+  });
+
+  it.each(['complete', 'reset', 'disconnect'])('delivers native SSE before EOF and handles %s once', async end => {
+    const capability = 'S'.repeat(43);
+    const auditDir = mkdtempSync(join(tmpdir(), 'relay-native-stream-'));
+    auditDirs.push(auditDir);
+    const routeAuditPath = join(auditDir, 'audit.jsonl');
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    let upstreamSignal!: AbortSignal;
+    const cancelled = vi.fn();
+    const upstream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        source = controller;
+        controller.enqueue(Buffer.from('data: first\n\n'));
+      },
+      cancel: cancelled,
+    });
+    handle = await startCodexProxy([], {
+      requireAuth: false, routeAuditPath,
+      mixedNative: {
+        nativeModelIds: new Set(['gpt-5.5']), capability,
+        nativeFetchImpl: async (_, init) => {
+          upstreamSignal = init!.signal!;
+          return new Response(upstream, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+        },
+      },
+    });
+    try {
+      const response = await fetch(`http://127.0.0.1:${handle.port}/_relay-codex/${capability}/v1/responses`, {
+        method: 'POST', signal: AbortSignal.timeout(1500),
+        body: JSON.stringify({ model: 'gpt-5.5', stream: true, input: 'hi' }),
+      });
+      const reader = response.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: first\n\n');
+      if (end === 'complete') {
+        source.close();
+        expect((await reader.read()).done).toBe(true);
+        expect(upstreamSignal.aborted).toBe(false);
+      } else if (end === 'reset') {
+        source.error(new Error('reset while reading'));
+        await expect(reader.read()).rejects.toThrow();
+      } else {
+        await reader.cancel();
+        await vi.waitFor(() => {
+          expect(upstreamSignal.aborted).toBe(true);
+          expect(cancelled).toHaveBeenCalledOnce();
+        });
+      }
+      const events = readFileSync(routeAuditPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      expect(events.map(e => [e.phase, e.outcome])).toEqual([
+        ['dispatch', undefined], ['complete', end === 'complete' ? 'ok' : 'error'],
+      ]);
+    } finally {
+      if (source.desiredSize !== null && source.desiredSize !== 0) source.close();
+    }
   });
 
   it('rejects an unknown model in mixed mode instead of silently using the first Relay route', async () => {
@@ -1733,8 +1810,11 @@ describe('Codex WS request size cap', () => {
     });
   }
 
-  it('accepts a 6 MB history frame', async () => {
-    h = await startCodexProxy([{ modelId: 'm', npm: '@ai-sdk/anthropic', apiKey: 'sk-test', upstreamModelId: 'claude-sonnet-4-6' }], { requireAuth: false });
+  it('accepts a 6 MB history frame', async ({ onTestFinished }) => {
+    const gateway = await startFakeAnthropicGateway();
+    onTestFinished(() => gateway.close());
+    const baseURL = `http://127.0.0.1:${gateway.port}`;
+    h = await startCodexProxy([{ baseURL, modelId: 'm', npm: '@ai-sdk/anthropic', apiKey: 'sk-test', upstreamModelId: 'claude-sonnet-4-6' }], { requireAuth: false });
     const client = new WebSocket(`ws://127.0.0.1:${h.port}/v1/responses`);
     await new Promise(r => client.once('open', r));
     const signal = firstSignal(client);
@@ -1744,8 +1824,11 @@ describe('Codex WS request size cap', () => {
     client.terminate();
   }, 20_000);
 
-  it('closes with 1009 when fragments exceed the cap', async () => {
-    h = await startCodexProxy([{ modelId: 'm', npm: '@ai-sdk/anthropic', apiKey: 'sk-test', upstreamModelId: 'claude-sonnet-4-6' }], { requireAuth: false });
+  it('closes with 1009 when fragments exceed the cap', async ({ onTestFinished }) => {
+    const gateway = await startFakeAnthropicGateway();
+    onTestFinished(() => gateway.close());
+    const baseURL = `http://127.0.0.1:${gateway.port}`;
+    h = await startCodexProxy([{ baseURL, modelId: 'm', npm: '@ai-sdk/anthropic', apiKey: 'sk-test', upstreamModelId: 'claude-sonnet-4-6' }], { requireAuth: false });
     const client = new WebSocket(`ws://127.0.0.1:${h.port}/v1/responses`);
     await new Promise(r => client.once('open', r));
     const signal = firstSignal(client);

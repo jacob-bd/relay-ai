@@ -7,6 +7,7 @@ import {
 import type { LocalProvider, LocalProviderModel } from '../types.js';
 import {
   resolveCodexRoute,
+  toCodexProxyRoute,
   routableModelsForProvider,
 } from './routing.js';
 
@@ -16,33 +17,6 @@ export interface CodexAppProviderCatalogRoutes {
   routes: CodexProxyRoute[];
   selectedRoute: CodexProxyRoute;
   backend: CloudCodeBackend | null;
-}
-
-function codexRouteToProxyRoute(
-  provider: LocalProvider,
-  model: LocalProviderModel,
-  apiKey: string,
-): CodexProxyRoute {
-  const route = resolveCodexRoute(provider, model, apiKey);
-  return {
-    modelId: route.modelId,
-    npm: route.npm,
-    apiKey: route.apiKey,
-    baseURL: route.baseURL,
-    upstreamModelId: route.upstreamModelId,
-    providerId: route.providerId,
-    authType: route.authType,
-    oauthAccountId: route.oauthAccountId,
-    providerData: route.providerData,
-    contextWindow: route.contextWindow,
-    supportedParameters: route.supportedParameters,
-    reasoning: route.reasoning,
-    interleavedReasoningField: route.interleavedReasoningField,
-    reasoningEffortLevels: route.reasoningEffortLevels,
-    reasoningEffortConflict: route.reasoningEffortConflict,
-    headers: route.headers,
-    refreshToken: route.refreshToken,
-  };
 }
 
 export async function buildCodexAppProviderCatalogRoutes(
@@ -63,7 +37,7 @@ export async function buildCodexAppProviderCatalogRoutes(
   const regularModels = ordered.filter(model => !needsCloudCodeBackend(model, provider.authType));
 
   for (const model of regularModels) {
-    routeByModelId.set(model.id, codexRouteToProxyRoute(provider, model, apiKey));
+    routeByModelId.set(model.id, toCodexProxyRoute(resolveCodexRoute(provider, model, apiKey)));
     catalogModelByModelId.set(model.id, model);
   }
 

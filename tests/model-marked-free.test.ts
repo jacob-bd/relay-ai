@@ -79,6 +79,36 @@ describe('local endpoints count as free', () => {
     expect(getProviderModels(make('ollama', 'http://127.0.0.1:11434/v1', 'gpt-oss:120b-cloud'))[0]!.localEndpoint).toBeUndefined();
     expect(getProviderModels(make('ollama-2', 'https://ollama.com/v1', 'llama3.2:3b'))[0]!.localEndpoint).toBeUndefined();
   });
+
+  it.each(['@ai-sdk/openai', '@ai-sdk/google', '@ai-sdk/xai', '@ai-sdk/google-vertex/anthropic', 'cloud-code'])(
+    'does not infer local generation from a discovery URL ignored by %s', npm => {
+      const provider = make('imported', 'http://127.0.0.1/v1', 'a');
+      const cached = provider.modelsCache!.models[0]!;
+      if (npm === 'cloud-code') cached.modelFormat = 'cloud-code';
+      else cached.npm = npm;
+      cached.cost = priced;
+      expect(poolFreeStatus({ model: getProviderModels(provider)[0]! })).toBe('paid');
+      provider.freeModelIds = ['a'];
+      expect(poolFreeStatus({ model: getProviderModels(provider)[0]! })).toBe('verified_free');
+    });
+
+  it.each(['localEndpoint', 'userMarkedFree'] as const)('derives %s afresh instead of trusting a cached flag', key => {
+    const provider = make('remote', 'https://example.invalid', 'a');
+    const cached = provider.modelsCache!.models[0]!;
+    cached.cost = priced;
+    cached[key] = true;
+    expect(poolFreeStatus({ model: getProviderModels(provider)[0]! })).toBe('paid');
+    expect(cached[key]).toBe(true);
+  });
+
+  it.each(['ollama-2', 'imported'])('recognizes a billed upstream behind a local %s alias', id => {
+    const provider = make(id, 'http://localhost/v1', 'assistant');
+    provider.templateId = 'ollama';
+    const cached = provider.modelsCache!.models[0]!;
+    cached.upstreamModelId = 'qwen:cloud';
+    cached.cost = priced;
+    expect(poolFreeStatus({ model: getProviderModels(provider)[0]! })).toBe('paid');
+  });
 });
 
 describe('local test log', () => {

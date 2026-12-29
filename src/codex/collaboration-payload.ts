@@ -276,10 +276,22 @@ export function createNativePayloadRelay(options: { fetchImpl?: typeof fetch }):
         tool_choice: { type: 'function', name: AGENT_PAYLOAD_RELAY_TOOL },
       });
       const response = await fetchImpl(url, { method: 'POST', headers: nativeHeaders(context.headers), body, redirect: 'manual', signal: context.signal });
-      if (!response.ok) throw new Error(`Native collaboration relay failed with HTTP ${response.status}`);
-      const text = await response.text();
-      if (Buffer.byteLength(text, 'utf8') > NATIVE_PAYLOAD_MAX_BYTES) throw new Error('Native collaboration relay response exceeded its size limit');
-      const payload = parsePayloadResponse(text);
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error(`Native collaboration relay failed with HTTP ${response.status}`);
+      }
+      const decoder = new TextDecoder();
+      let bytes = 0;
+      let text = '';
+      if (response.body) {
+        // Exiting the iterator also cancels a response that never reaches EOF.
+        for await (const chunk of response.body) {
+          bytes += chunk.byteLength;
+          if (bytes > NATIVE_PAYLOAD_MAX_BYTES) throw new Error('Native collaboration relay response exceeded its size limit');
+          text += decoder.decode(chunk, { stream: true });
+        }
+      }
+      const payload = parsePayloadResponse(text + decoder.decode());
       cacheValue(key, payload, Date.now() + 15 * 60_000);
       return payload;
     },

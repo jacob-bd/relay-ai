@@ -1,6 +1,7 @@
-import { parseFreePool } from '../pool/membership.js';
+import { memberUnchanged, parseFreePool } from '../pool/membership.js';
+import { modelTestGuard, recordCompletedTest } from '../registry/test-state.js';
 import { clearPoolActivity } from '../pool/activity.js';
-import { poolCatalogEntry } from '../pool/catalog.js';
+import { currentCatalogReceipts, poolCatalogEntry } from '../pool/catalog.js';
 import { handlePoolApi, verifyUiPoolMember, invalidateUiPoolMember, recordUiPoolTestFailure } from './pool-api.js';
 import { supportsAdditionalOAuthAccounts } from '../oauth/types.js';
 import { isSubscriptionOAuthAcknowledgement, subscriptionOAuthRiskLines } from '../oauth/risk-notice.js';
@@ -18,7 +19,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { loadPreferences, recordLaunchFolder, savePreferences, setAppPathOverride, setServerAutostart, getTrustSystemCertificates, setTrustSystemCertificates } from '../config.js';
 import { fetchProviderCatalog } from '../provider-catalog.js';
-import { providersForCodexSubagents, providersForTarget, type RelayLaunchTarget } from '../target-compatibility.js';
+import { blacklistAgentForTarget, providersForCodexSubagents, providersForTarget, type RelayLaunchTarget } from '../target-compatibility.js';
 import { normalizeFavoriteModels } from '../favorites.js';
 import { CODEX_SUBAGENT_MODEL_CAP } from '../constants.js';
 import { favoriteProviderDisplayName } from '../favorite-provider-display.js';
@@ -30,7 +31,9 @@ import {
 } from '../env.js';
 import { readBody, sendJson } from '../http-utils.js';
 import { loadRegistry } from '../registry/io.js';
-import { getAgentProviderModels, getModelDisplayNameOverride, getProviderModels, supportsManualModels } from '../registry/provider-models.js';
+import { sameProviderTarget } from '../registry/validate.js';
+import { resolveModelSource } from '../registry/model-source.js';
+import { getAgentProviderModels, getModelDisplayNameOverride, getProviderModels, providerModelsById, supportsManualModels } from '../registry/provider-models.js';
 import type { ManualModel } from '../registry/types.js';
 import {
   AA_SITE_URL, IntelligenceError, buildIntelligenceLookup, hasIntelligenceKey, isIntelligenceStale,
@@ -51,7 +54,7 @@ import {
 } from '../tls-trust.js';
 import { saveNativeOAuthCredential } from '../registry/provider-auth.js';
 import { getRelayAccountUsage, readRelayAccountUsage } from '../core/usage.js';
-import { removeProviderFromRegistry, renameProvider, setContextWindowOverride, setModelHidden, setModelDisplayNameOverride, setModelKindOverride, recordModelTestResult, setModelMarkedFree, setModelsHidden } from '../registry/crud.js';
+import { removeProviderFromRegistry, renameProvider, setContextWindowOverride, setModelHidden, setModelDisplayNameOverride, setModelKindOverride, setModelMarkedFree, setModelsHidden } from '../registry/crud.js';
 import { guessModelKindFromName, MODEL_KINDS, nameKindOutranksChatTest, type ModelKind } from '../registry/model-kind.js';
 import type { RegistryProvider } from '../registry/types.js';
 import { modelsDevModelKind } from '../registry/models-dev.js';
@@ -73,7 +76,7 @@ import { writeSecureLogLine } from '../trace-log.js';
 import { providerOptionsFromCatalog } from '../server/index.js';
 import { getServerStatus, startGatewayServer, stopGatewayServer, type ServerStartRequest } from './server-control.js';
 import { hostFromHeader } from '../server/advertise-addrs.js';
-import { classifyFreeStatus, freeStatusLabel, isFreeStatus } from '../free-models.js';
+import { freeStatusLabel } from '../free-models.js';
 import { checkForUpdates } from '../update-check.js';
 import { supportsClaudeTransparentMode } from '../http-proxy/routes.js';
 import { copilotPlanTier } from '../registry/copilot-models.js';
@@ -391,7 +394,8 @@ async function handleGetModels(
     // Only the unfiltered Providers-page call needs hidden models back (flagged), so they can be
     // un-hidden; launch pickers pass a target and never see them.
     const includeHidden = !target && !codexSubagents;
-    let catalog = (await fetchModelsWithTimeout(includeHidden ? { includeHidden: true } : undefined))
+    const agent = target ? blacklistAgentForTarget(target) : 'codex';
+    let catalog = (await fetchModelsWithTimeout(includeHidden ? { includeHidden: true } : { agent }))
       .filter(provider => provider.authType !== 'oauth' || isUiCatalogOAuthProvider(provider.id, uiMode));
     // Per-app launch pickers pass their target so unsupported/too-small models (context
     // floor, format compatibility) are filtered the same way the CLI wizards filter them.
@@ -430,11 +434,7 @@ async function handleGetModels(
       name: p.name,
       favoriteName: favoriteProviderDisplayName(p),
       hasKey: Boolean(p.apiKey),
-      freeAccess: !p.apiKey && (() => {
-        const t = (registry.providers.find(rp => rp.id === p.id)?.templateId ?? p.id);
-        const { getTemplateById } = require('../provider-templates.js');
-        return getTemplateById(t)?.anonymousFreeModels === true;
-      })(),
+      freeAccess: !p.apiKey && getTemplateById(registryById.get(p.id)?.templateId ?? p.id)?.anonymousFreeModels === true,
       authType: p.authType ?? 'api',
       ...accountField(p),
       ...canAddAccountField(p.id, p.authType, uiMode),
@@ -460,10 +460,10 @@ async function handleGetModels(
         claudeTransparentCompatible: supportsClaudeTransparentMode(m),
         ...(m.hidden ? { hidden: true } : {}),
         ...modelKindFields(registryById.get(p.id), m.id),
-        ...(m.contextWindow !== undefined && estimatedIdsByProvider.get(p.id)?.has(m.id)
-          ? { contextWindowEstimate: estimatedIdsByProvider.get(p.id)!.get(m.id) } : {}),
-        ...(registryById.get(p.id)?.contextWindowOverrides?.[m.id]
-          ? { contextWindowOverride: registryById.get(p.id)!.contextWindowOverrides![m.id]!.source } : {}),
+        ...(m.contextWindow !== undefined && estimatedIdsByProvider.get(p.id)?.has(m.registryModelId ?? m.id)
+          ? { contextWindowEstimate: estimatedIdsByProvider.get(p.id)!.get(m.registryModelId ?? m.id) } : {}),
+        ...(registryById.get(p.id)?.contextWindowOverrides?.[m.registryModelId ?? m.id]
+          ? { contextWindowOverride: registryById.get(p.id)!.contextWindowOverrides![m.registryModelId ?? m.id]!.source } : {}),
         ...(registryById.get(p.id)?.modelTestResults?.[m.id]
           ? { testResult: registryById.get(p.id)!.modelTestResults![m.id]! } : {}),
         ...(manualIdsByProvider.get(p.id)?.has(m.id)
@@ -565,7 +565,7 @@ async function handleGetModels(
     const poolTarget = target ? POOL_TARGET_FOR_LAUNCH[target] : undefined;
     if (poolTarget) {
       const pool = parseFreePool(loadPreferences().freePool);
-      const entry = poolCatalogEntry(pool, pool.receipts, poolTarget);
+      const entry = poolCatalogEntry(pool, currentCatalogReceipts(pool, catalog, poolTarget), poolTarget);
       if (entry) (providers as any[]).unshift({ id: 'relay-free-pool', name: 'Relay Free Pool',
         favoriteName: 'Relay Free Pool', hasKey: true, authType: 'none', modelCount: 1,
         models: [{ id: 'relay-free-pool', name: 'Relay Free Pool', contextWindow: entry.context_window,
@@ -712,20 +712,24 @@ async function handleMeasureContextWindow(req: IncomingMessage, res: ServerRespo
     sendJson(res, 400, { ok: false, error: 'providerId and modelId required' }); return;
   }
   const provider = loadRegistry().providers.find(p => p.id === body.providerId);
-  const cachedModel = provider?.enabled ? getProviderModels(provider).find(model => model.id === body.modelId) : undefined;
+  const cachedModel = provider?.enabled ? providerModelsById(provider).get(body.modelId) : undefined;
   if (!provider || !cachedModel) {
     sendJson(res, 400, { ok: false, error: 'Model is unavailable.' }); return;
   }
   // The probe asks for a huge output size, so it only runs where that cannot cost money: custom
   // endpoints (the user's own server) and free models (the Free Pool needs a measured size).
-  if (!customEndpointKind(provider)
-    && !isFreeStatus(classifyFreeStatus({ model: cachedModel, providerId: provider.id, templateId: provider.templateId }))) {
+  const guard = modelTestGuard({ providerId: provider.id, modelId: body.modelId }, [provider]);
+  if (!guard.measureAllowed) {
     sendJson(res, 400, { ok: false, error: 'Measuring context sizes is only available for custom endpoints and free models.' }); return;
   }
   const controller = new AbortController();
   res.on('close', () => { if (!res.writableEnded) controller.abort(); });
   try {
     const { checkContextWindow } = await import('../test-model.js');
+    if (controller.signal.aborted || !guard.canMeasure()) {
+      if (!res.destroyed) sendJson(res, 200, { ok: false, error: 'Model changed during context check.' });
+      return;
+    }
     const context = await checkContextWindow(provider.id, body.modelId, controller.signal);
     if (!res.destroyed) sendJson(res, 200, { ok: true, context });
   } catch {
@@ -1098,53 +1102,52 @@ async function handleTestModel(req: IncomingMessage, res: ServerResponse): Promi
   const cancel = () => { if (!res.writableEnded) controller.abort(); };
   res.on('close', cancel);
   try {
+    const member = { providerId: body.providerId.trim(), modelId: body.modelId.trim() };
+    const initial = parseFreePool(loadPreferences().freePool);
+    const startedAt = Date.now();
+    const guard = modelTestGuard(member);
     const { testModel } = await import('../test-model.js');
-    const result = await testModel(body.providerId.trim(), body.modelId.trim(), controller.signal);
-    if (!result.ok) {
-      invalidateUiPoolMember(body.providerId.trim(), body.modelId.trim());
-      if (result.poolFailure && !controller.signal.aborted) {
-        await recordUiPoolTestFailure(body.providerId.trim(), body.modelId.trim(), result.poolFailure);
-      }
+    const result = await testModel(member.providerId, member.modelId, controller.signal);
+    const sameTest = result.ok && result.toolsPassed ? guard.canProbe : guard.canRecord;
+    const current = () => memberUnchanged(member, initial, loadPreferences().freePool) && sameTest();
+    if ((!result.ok && result.poolFailure?.kind === 'canceled') || !current()) {
+      if (!res.destroyed) sendJson(res, 200, result);
+      return;
     }
     // A passing Test also confirms the context size, but only where the probe (which asks for a huge
     // output size) cannot cost money: custom endpoints and free models. Best effort; never fails the Test.
     let context: { measured?: number; previous?: number; updated?: boolean; saved?: boolean; keptManual?: boolean; notChat?: boolean } | undefined;
-    if (result.ok && !controller.signal.aborted) {
+    if (result.ok && !controller.signal.aborted && guard.canProbe()) {
       try {
-        const provider = loadRegistry().providers.find(p => p.id === body.providerId.trim());
-        const cachedModel = provider ? getProviderModels(provider).find(m => m.id === body.modelId.trim()) : undefined;
+        const provider = loadRegistry().providers.find(p => p.id === member.providerId);
+        const cachedModel = provider ? providerModelsById(provider).get(member.modelId) : undefined;
         if (provider && cachedModel) {
-          const probeAllowed = customEndpointKind(provider)
-            || isFreeStatus(classifyFreeStatus({ model: cachedModel, providerId: provider.id, templateId: provider.templateId }));
+          const probeAllowed = guard.measureAllowed;
           // Ollama states its sizes on a read-only lookup, so that is safe even for cloud models.
           if (probeAllowed || providerKind(provider.id) === 'ollama') {
             const { checkContextWindow } = await import('../test-model.js');
-            context = await checkContextWindow(provider.id, cachedModel.id, controller.signal, { lookupOnly: !probeAllowed });
+            context = await checkContextWindow(provider.id, member.modelId, controller.signal, { lookupOnly: !probeAllowed });
           }
         }
       } catch { /* the context check is optional */ }
     }
-    // Local log of the latest Test (skipped when the user cancelled it).
-    if (!controller.signal.aborted) {
-      try {
-        const measuredCtx = typeof context?.measured === 'number' && context.measured > 0 ? context.measured : undefined;
-        recordModelTestResult(body.providerId.trim(), body.modelId.trim(), result.ok
-          ? {
-              ok: true,
-              latencyMs: result.latencyMs,
-              toolsPassed: result.toolsPassed,
-              ...(context ? { contextConfirmed: measuredCtx !== undefined } : {}),
-              ...(measuredCtx ? { contextWindow: measuredCtx } : {}),
-            }
-          : {
-              ok: false,
-              ...(result.error ? { error: result.error } : {}),
-              ...('transient' in result && result.transient ? { transient: true } : {}),
-            });
-      } catch { /* a logging failure must never fail the Test */ }
+    if (result.ok && !current()) {
+      if (!res.destroyed) sendJson(res, 200, { ...result, context });
+      return;
     }
-    const poolResult = result.ok
-      ? await verifyUiPoolMember(body.providerId.trim(), body.modelId.trim(), controller.signal, { evidence: { text: 'passed', tools: result.toolsPassed ? 'passed' : 'failed' } })
+    // Record the log before yielding to a concurrent Test at the health lock.
+    if (!controller.signal.aborted) recordCompletedTest(member, result, context);
+    if (!result.ok && !controller.signal.aborted) {
+      invalidateUiPoolMember(member.providerId, member.modelId);
+      if (result.poolFailure) {
+        await recordUiPoolTestFailure(member.providerId, member.modelId, result.poolFailure, controller.signal);
+      }
+    }
+    const poolResult = result.ok && !controller.signal.aborted
+      ? await verifyUiPoolMember(member.providerId, member.modelId, controller.signal, {
+        initial, startedAt,
+        evidence: { text: 'passed', tools: result.toolsPassed ? 'passed' : 'failed' },
+      })
       : undefined;
     if (!res.destroyed) sendJson(res, 200, { ...result, ...(context ? { context } : {}), ...(poolResult ? { pool: poolResult } : {}) });
   } catch {
@@ -1170,10 +1173,12 @@ async function handleProviderRefresh(req: IncomingMessage, res: ServerResponse):
     const apiKey = explicitKey || await resolveProviderCredential(providerId, registryProvider.authRef);
     // Use the same refresh path as `relay-ai providers refresh-models` so counts match CLI
     const result = await refreshProviderModels(providerId, apiKey, registry);
-    if (result.ok) {
+    // A cached fallback cannot validate the key the user is about to save.
+    const unverified = explicitKey && result.skipped && resolveModelSource(registryProvider) !== 'manual-only';
+    if (result.ok && !unverified) {
       sendJson(res, 200, {
         ok: true,
-        count: result.modelCount ?? result.previousModelCount ?? 0,
+        count: result.modelCount ?? result.previousModelCount ?? getAgentProviderModels(registryProvider).length,
         ...(result.notice ? { notice: result.notice } : {}),
         ...(result.reason ? { warning: result.reason } : {}),
       });
@@ -1288,15 +1293,17 @@ async function handleEditServerUrl(req: IncomingMessage, res: ServerResponse): P
     const newUrl = body.baseUrl.trim().replace(/\/+$/, '');
     const valid = await validateCustomEndpointUrl(newUrl, { allowInsecureLocal: /^http:\/\//i.test(newUrl) });
     if (!valid.ok) { sendJson(res, 400, { ok: false, error: valid.error ?? 'Invalid URL', hint: valid.hint }); return; }
-    const { setProviderServerUrl } = await import('../registry/crud.js');
     const previous = provider.api.url ?? '';
     if (previous.replace(/\/+$/, '') === newUrl) { sendJson(res, 200, { ok: true, unchanged: true }); return; }
-    setProviderServerUrl(provider.id, newUrl);
-    // Read the model list from the new server; if it cannot be reached, go back to the old address.
     const apiKey = await resolveProviderCredential(provider.id, provider.authRef);
-    const refreshed = await refreshProviderModels(provider.id, apiKey, loadRegistry());
-    if (!refreshed.ok) {
-      setProviderServerUrl(provider.id, previous);
+    const current = loadRegistry().providers.find(p => p.id === provider.id);
+    if (!current || !sameProviderTarget(current, provider)) {
+      sendJson(res, 200, { ok: false, error: 'Provider was changed during the edit. Try again.' }); return;
+    }
+    // Probe the candidate in memory. Refresh checks the original endpoint again
+    // when it commits the new address and the discovered models together.
+    const refreshed = await refreshProviderModels(provider.id, apiKey, registry, valid.normalizedUrl ?? newUrl);
+    if (!refreshed.ok || refreshed.skipped) {
       sendJson(res, 200, { ok: false, error: refreshed.reason ?? 'Could not read models from that address.' }); return;
     }
     sendJson(res, 200, { ok: true, count: refreshed.modelCount ?? 0 });
@@ -1653,7 +1660,7 @@ function handleGetApps(res: ServerResponse): void {
 /** Maps a `relay-ai ui` app card id to the launch target `target-compatibility.ts` understands. */
 /** Launch targets that can start on the Relay Free Pool, and the pool target each one is served from. */
 const POOL_TARGET_FOR_LAUNCH: Partial<Record<RelayLaunchTarget, 'claude' | 'codex' | 'antigravity' | 'core'>> = {
-  claude: 'claude', 'claude-app': 'claude', codex: 'codex', 'codex-app': 'codex', gemini: 'core', antigravity: 'antigravity',
+  claude: 'claude', 'claude-app': 'claude', codex: 'codex', 'codex-app': 'codex', antigravity: 'antigravity',
 };
 
 const APP_ID_TO_LAUNCH_TARGET: Record<string, RelayLaunchTarget> = {
@@ -1661,7 +1668,6 @@ const APP_ID_TO_LAUNCH_TARGET: Record<string, RelayLaunchTarget> = {
   'claude-app': 'claude-app',
   codex: 'codex',
   'codex-app': 'codex-app',
-  gemini: 'gemini',
   agy: 'antigravity',
   antigravity: 'antigravity',
   'antigravity-ide': 'antigravity',

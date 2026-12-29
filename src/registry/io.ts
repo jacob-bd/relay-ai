@@ -1,17 +1,8 @@
 // src/registry/io.ts — load/save providers.json with secure permissions
 
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  writeSync,
-  closeSync,
-} from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { writePrivateFileAtomically } from '../atomic-file.js';
 import { getAppHome, getProvidersPath } from '../paths.js';
 import type { ProviderRegistry, RegistryProvider } from './types.js';
 import { REGISTRY_SCHEMA_VERSION } from './types.js';
@@ -27,7 +18,6 @@ import { isValidContextWindow, modelIdError, normalizeModelDisplayName, parseMan
 import { MODEL_KINDS, type ModelKind } from './model-kind.js';
 
 const DIR_MODE = 0o700;
-const FILE_MODE = 0o600;
 
 export function ensureSecureAppHome(): void {
   const home = getAppHome();
@@ -36,22 +26,6 @@ export function ensureSecureAppHome(): void {
     chmodSync(home, DIR_MODE);
   } catch {
     // best-effort on platforms that restrict chmod
-  }
-}
-
-function writeSecureFile(path: string, content: string): void {
-  ensureSecureAppHome();
-  mkdirSync(dirname(path), { recursive: true, mode: DIR_MODE });
-  const fd = openSync(path, 'w', FILE_MODE);
-  try {
-    writeSync(fd, content);
-  } finally {
-    closeSync(fd);
-  }
-  try {
-    chmodSync(path, FILE_MODE);
-  } catch {
-    // best-effort
   }
 }
 
@@ -215,17 +189,16 @@ export function loadRegistry(path = getProvidersPath(), { persist = true }: { pe
 
 export function saveRegistry(registry: ProviderRegistry, path = getProvidersPath()): void {
   const payload = `${JSON.stringify(registry, null, 2)}\n`;
-  const backup = `${path}.bak`;
-  if (existsSync(path)) {
-    try {
-      copyFileSync(path, backup);
-    } catch {
-      // backup is best-effort
+  ensureSecureAppHome();
+  mkdirSync(dirname(path), { recursive: true, mode: DIR_MODE });
+  try {
+    if (statSync(path, { throwIfNoEntry: false })?.isFile()) {
+      writePrivateFileAtomically(`${path}.bak`, readFileSync(path));
     }
+  } catch {
+    // backup is best-effort
   }
-  const tmp = `${path}.tmp`;
-  writeSecureFile(tmp, payload);
-  renameSync(tmp, path);
+  writePrivateFileAtomically(path, Buffer.from(payload));
 }
 
 export function emptyRegistry(): ProviderRegistry {

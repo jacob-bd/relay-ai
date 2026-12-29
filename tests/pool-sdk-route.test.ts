@@ -1,15 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { tool, jsonSchema, type LanguageModel } from 'ai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { sdkPoolRoute } from '../src/pool/sdk-route.js';
-import type { PoolRouteEvidence } from '../src/pool/eligibility.js';
+import { poolRouteFromStream, sdkPoolRoute } from '../src/pool/sdk-route.js';
+import { poolRouteIdentity, type PoolRouteEvidence } from '../src/pool/eligibility.js';
 import { runPoolAttempts, type PoolEvent, type PoolLimits } from '../src/pool/attempt.js';
 import { PoolHealthStore, poolAccountScope, poolModelScope } from '../src/pool/health.js';
 import { poolFailure, retryPoolFailure } from '../src/pool/errors.js';
+// dispatchFreePool supplies this identity before starting an attempt.
+const asAttempt = (route: ReturnType<typeof sdkPoolRoute>) => ({ ...route, id: poolRouteIdentity(route) });
 const evidence: PoolRouteEvidence = {
   member: { providerId: 'account-2', modelId: 'm' }, revision: '1', freeStatus: 'verified_free',
   catalogVerified: true, accessVerified: true, billingSafe: true, targets: ['codex'],
@@ -28,6 +30,30 @@ afterEach(() => {
 });
 
 describe('pool SDK transport', () => {
+  it.each(['changed', 'unreadable'])('releases a recovery claim without cooling or contacting the route (%s)', async reason => {
+    const store = new PoolHealthStore({ root, now });
+    const scopes = [poolModelScope('account-2', 'm')];
+    await store.record(scopes, { kind: 'rate-limit' });
+    clock += 120_000;
+    let current = true;
+    const check = vi.fn(() => {
+      if (!current && reason === 'unreadable') throw new Error('unreadable');
+      return current;
+    });
+    const start = vi.fn(async function* () {
+      yield { type: 'finish', finishReason: 'stop' } as const;
+    });
+    const route = poolRouteFromStream(evidence, start, { store, scopes }, check);
+    const stream = await route.open(new AbortController().signal);
+    current = false;
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toThrow(/changed|unreadable/);
+    expect(start).not.toHaveBeenCalled();
+    expect(check).toHaveBeenCalledOnce();
+    const next = await store.acquire({ id: evidence.revision, scopes });
+    expect(next).toMatchObject({ ok: true, mode: 'recovery' });
+    if (next.ok) await next.release();
+  });
+
   it('requires explicit output reservation before opening a model', () => {
     expect(() => sdkPoolRoute(evidence, {} as LanguageModel, { messages: [], maxOutputTokens: 0 })).toThrow('bounded output');
   });
@@ -52,8 +78,8 @@ describe('pool SDK transport', () => {
       attempts: 1, firstContentMs: 5000, idleMs: 5000, totalMs: 15000, bufferBytes: 4096, cleanupMs: 100,
     };
     const failure = await (async () => {
-      for await (const _part of runPoolAttempts([route], new AbortController().signal, limits, retryPoolFailure,
-        () => {}, (_id, error) => { failures.push(error); })) { /* drain */ }
+      for await (const _part of runPoolAttempts([asAttempt(route)], new AbortController().signal, limits, retryPoolFailure,
+        () => {}, (id, error) => { expect(id).toBe(poolRouteIdentity(evidence)); failures.push(error); })) { /* drain */ }
     })().catch(error => error);
 
     expect(failures).toEqual([syncError]);
@@ -97,7 +123,7 @@ describe('pool SDK transport', () => {
       ];
       const limits: PoolLimits = { attempts: 2, firstContentMs: 1000, idleMs: 1000, totalMs: 3000, bufferBytes: 8192, cleanupMs: 100 };
       const output: PoolEvent[] = [];
-      for await (const part of runPoolAttempts(routes, new AbortController().signal, limits, retryPoolFailure)) {
+      for await (const part of runPoolAttempts(routes.map(asAttempt), new AbortController().signal, limits, retryPoolFailure)) {
         output.push(part);
       }
       expect(output.some(part => part.type === 'text-delta' && part.text === 'OK')).toBe(true);
@@ -117,7 +143,7 @@ describe('pool SDK transport', () => {
   };
   const drain = async (route: ReturnType<typeof sdkPoolRoute>) => {
     const limits: PoolLimits = { attempts: 1, firstContentMs: 5000, idleMs: 5000, totalMs: 15000, bufferBytes: 4096, cleanupMs: 100 };
-    await (async () => { for await (const _part of runPoolAttempts([route], new AbortController().signal, limits, () => false)) { /* drain */ } })().catch(() => {});
+    await (async () => { for await (const _part of runPoolAttempts([asAttempt(route)], new AbortController().signal, limits, () => false)) { /* drain */ } })().catch(() => {});
   };
 
   it('a rate limit cools the whole provider account, so sibling models wait too', async () => {
@@ -161,7 +187,7 @@ describe('pool SDK transport', () => {
       const route = sdkPoolRoute(evidence, model, { messages: [{ role: 'user', content: 'hello' }], maxOutputTokens: 32 }, { store, scopes });
       const limits: PoolLimits = { attempts: 1, firstContentMs: 1000, idleMs: 1000, totalMs: 3000, bufferBytes: 8192, cleanupMs: 100 };
       const out: PoolEvent[] = [];
-      for await (const part of runPoolAttempts([route], new AbortController().signal, limits, retryPoolFailure)) out.push(part);
+      for await (const part of runPoolAttempts([asAttempt(route)], new AbortController().signal, limits, retryPoolFailure)) out.push(part);
       expect(out.some(part => part.type === 'text-delta' && part.text === 'OK')).toBe(true);
       // A healthy member must not stay half-open: the entry is gone and a second request may probe freely.
       expect(await store.size()).toBe(0);

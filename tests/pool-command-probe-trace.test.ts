@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runPoolCommand } from '../src/pool/command.js';
+import { verifyConfiguredPoolMember } from '../src/pool/verify.js';
+import { createLanguageModel } from '../src/provider-factory.js';
 import { savePreferences } from '../src/config.js';
 import type { LocalProvider } from '../src/types.js';
 
@@ -12,6 +14,7 @@ const fixture = vi.hoisted(() => ({
     models: [{
       id: 'free-model', name: 'Free model', family: '', brand: '', modelFormat: 'openai',
       upstreamModelId: 'free-model', npm: '@ai-sdk/openai-compatible',
+      preferWebSockets: true, useResponsesLite: false,
       apiBaseUrl: 'http://127.0.0.1:1/v1', contextWindow: 128000, reasoning: false,
       cost: { input: 0, output: 0 },
     }],
@@ -73,7 +76,20 @@ describe('pool verify diagnostics', () => {
     });
 
     expect(await runPoolCommand(['verify'])).toBe(1);
+    expect(createLanguageModel).toHaveBeenCalledWith(expect.objectContaining({
+      preferWebSockets: true, useResponsesLite: false,
+    }));
     expect(probe).toHaveBeenCalledTimes(1);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('provider schema rejected the probe'));
+  });
+  it('sends single-member probes through the model transport selected by the provider', async () => {
+    vi.mocked(createLanguageModel).mockClear();
+    const oauth = { ...provider, authType: 'oauth' as const, oauthAccountId: 'test-account',
+      models: [{ ...provider.models[0]!, npm: '@ai-sdk/openai', useResponsesLite: true }] };
+    await verifyConfiguredPoolMember({ providerId: provider.id, modelId: 'free-model' },
+      [oauth], new AbortController().signal);
+    expect(createLanguageModel).toHaveBeenCalledWith(expect.objectContaining({
+      preferWebSockets: true, useResponsesLite: true, oauthAccountId: 'test-account',
+    }));
   });
 });

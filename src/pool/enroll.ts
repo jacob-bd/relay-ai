@@ -1,7 +1,7 @@
 import type { LanguageModel } from 'ai';
 import { poolFreeStatus } from '../free-models.js';
 import type { FavoriteModel, LocalProvider, PoolCapabilityReceipt } from '../types.js';
-import { NO_RECEIPT_EXPIRY, poolEndpointRevision } from './capabilities.js';
+import { NO_RECEIPT_EXPIRY, poolModelRevision } from './capabilities.js';
 import type { PoolFailure } from './errors.js';
 import { type PoolProbeResult } from './probe.js';
 
@@ -9,11 +9,13 @@ import { type PoolProbeResult } from './probe.js';
 export const ENROLL_MAX_OUTPUT_TOKENS = 4096;
 
 export interface EnrollDeps {
+  /** Catalog and membership may change while resolving credentials or testing other levels. */
+  current?(): boolean;
   createModel(provider: LocalProvider, model: LocalProvider['models'][number], apiKey: string): Promise<LanguageModel>;
   resolveKey(provider: LocalProvider): Promise<string | null>;
   probe(model: LanguageModel, signal: AbortSignal): Promise<PoolProbeResult>;
   /** Optional: one tiny call per candidate rung. Only observed success is kept. */
-  probeEffort?(model: LanguageModel, level: string, signal: AbortSignal): Promise<boolean>;
+  probeEffort?(model: LanguageModel, level: string, signal: AbortSignal): Promise<boolean | 'canceled'>;
 }
 
 export type EnrollResult =
@@ -45,10 +47,17 @@ export async function verifyPoolMember(
     // Provider-granted free access can still incur overage without an explicit rule.
     return { member, status: 'skipped', reason: 'billing-safeguard-unverified' };
   }
+  signal.throwIfAborted();
   const apiKey = await deps.resolveKey(provider);
+  signal.throwIfAborted();
+  const changed = { member, status: 'skipped', reason: 'pool-member-changed' } as const;
+  if (deps.current?.() === false) return changed;
   if (!apiKey) return { member, status: 'skipped', reason: 'missing-credential' };
   const languageModel = await deps.createModel(provider, model, apiKey);
+  signal.throwIfAborted();
+  if (deps.current?.() === false) return changed;
   const probe = await deps.probe(languageModel, signal);
+  signal.throwIfAborted();
   if (probe.text !== 'passed' || probe.tools !== 'passed') {
     return {
       member,
@@ -65,13 +74,15 @@ export async function verifyPoolMember(
       ['low', 'medium', 'high', 'xhigh', 'max'].includes(level));
     const candidates = [...new Set(declared.length > 0 ? declared : ['high'])].slice(0, 4);
     for (const level of candidates) {
-      if (await deps.probeEffort(languageModel, level, signal)) effortLevels.push(level);
+      if (deps.current?.() === false) return changed;
+      const result = await deps.probeEffort(languageModel, level, signal);
+      // A failed rung is optional. A canceled run is not a completed test.
+      signal.throwIfAborted();
+      if (result === 'canceled') return { member, status: 'skipped', reason: 'probe-provider', poolFailure: { kind: 'canceled' } };
+      if (result) effortLevels.push(level);
     }
   }
-  const revision = poolEndpointRevision({
-    providerId: provider.id, authRef: provider.authRef, npm: model.npm,
-    baseURL: model.apiBaseUrl, upstreamModelId: model.upstreamModelId, headers: provider.headers,
-  });
+  const revision = poolModelRevision(provider, model);
   return {
     member,
     status: 'verified',

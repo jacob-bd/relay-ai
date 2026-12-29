@@ -46,6 +46,17 @@ function registry(): ProviderRegistry {
 }
 
 describe('loadRegistryProviders GitHub Copilot policy', () => {
+  it('does not resolve credentials or metadata for a disabled account', async () => {
+    const snapshot = registry();
+    snapshot.providers.push({ ...snapshot.providers[0]!, id: 'github-copilot-2', enabled: false, authRef: 'keyring:oauth:provider:github-copilot-2' });
+    vi.mocked(io.loadRegistry).mockReturnValue(snapshot);
+    await loadRegistryProviders();
+    for (const resolve of [env.resolveProviderCredential, env.resolveProviderOAuthAccountId, env.resolveProviderOAuthProviderData]) {
+      expect(resolve).toHaveBeenCalledOnce();
+      expect(vi.mocked(resolve).mock.calls[0]).toContain(snapshot.providers[0]!.authRef);
+    }
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(io.loadRegistry).mockReturnValue(registry());

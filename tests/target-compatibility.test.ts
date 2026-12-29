@@ -62,7 +62,7 @@ describe('target compatibility matrix', () => {
   });
 
   it('allows Claude OAuth for all targets', () => {
-    for (const target of ['claude', 'codex', 'codex-app', 'claude-app', 'gemini', 'server', 'antigravity'] as const) {
+    for (const target of ['claude', 'codex', 'codex-app', 'claude-app', 'server', 'antigravity'] as const) {
       expect(isTargetCompatibleModel({
         target,
         providerId: 'claude-code',
@@ -78,7 +78,7 @@ describe('target compatibility matrix', () => {
       { id: 'qwen-cloud-payg', name: 'Qwen Cloud (Pay-As-You-Go)', apiKey: 'test-key', authType: 'api', models: [{ ...openAiModel, npm: '@ai-sdk/alibaba' }] },
     ];
 
-    for (const target of ['claude', 'codex', 'codex-app', 'claude-app', 'gemini', 'server', 'antigravity'] as const) {
+    for (const target of ['claude', 'codex', 'codex-app', 'claude-app', 'server', 'antigravity'] as const) {
       expect(providersForTarget(qwenProviders, target).map(provider => provider.id), target).toEqual([
         'qwen-cloud-token-plan',
         'qwen-cloud-payg',
@@ -87,7 +87,7 @@ describe('target compatibility matrix', () => {
   });
 
   it('allows Cloud Code Assist Cloud Code for all targets except server', () => {
-    for (const target of ['claude', 'codex', 'codex-app', 'claude-app', 'gemini', 'antigravity'] as const) {
+    for (const target of ['claude', 'codex', 'codex-app', 'claude-app', 'antigravity'] as const) {
       expect(isTargetCompatibleModel({
         target,
         providerId: 'antigravity',
@@ -111,7 +111,7 @@ describe('target compatibility matrix', () => {
     ];
 
     const allThree = ['antigravity', 'claude-code', 'openai'];
-    for (const target of ['claude', 'codex', 'codex-app', 'claude-app', 'gemini'] as const) {
+    for (const target of ['claude', 'codex', 'codex-app', 'claude-app'] as const) {
       expect(providersForTarget(providers, target).map(p => p.id).sort(), target).toEqual(allThree);
     }
     expect(routableModelsForTarget(providers[2]!, 'antigravity').length).toBeGreaterThan(0);
@@ -129,7 +129,7 @@ describe('target compatibility matrix', () => {
     expect(agy.compatible).toBe(false);
     expect(agy.reason).toContain('136K+');
 
-    for (const target of ['claude', 'codex', 'codex-app', 'claude-app', 'gemini'] as const) {
+    for (const target of ['claude', 'codex', 'codex-app', 'claude-app'] as const) {
       expect(isTargetCompatibleModel({
         target,
         providerId: 'cloudflare-workers-ai',
@@ -147,7 +147,7 @@ describe('target compatibility matrix', () => {
 
   it('keeps 128K models for the other targets while agy holds its higher floor', () => {
     const model: LocalProviderModel = { ...openAiModel, contextWindow: 128000 };
-    for (const target of ['claude', 'codex', 'codex-app', 'claude-app', 'gemini', 'server'] as const) {
+    for (const target of ['claude', 'codex', 'codex-app', 'claude-app', 'server'] as const) {
       expect(isTargetCompatibleModel({ target, providerId: 'openai', model }).compatible, target)
         .toBe(true);
     }

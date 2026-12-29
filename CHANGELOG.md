@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.23.0] - 2026-12-28
+
+### Removed
+
+- **Google Gemini CLI support.** `relay-ai gemini`, its app card in Relay UI and its guide are gone, as announced earlier. Use Antigravity CLI (`relay-ai agy`) instead. Gemini models still work in every other tool, and your providers and favorites are unchanged.
+
+### Added
+
+- **Windows and Linux support for keeping Send available on Relay models.** Launch ChatGPT Desktop in Native + Relay mode to keep using Relay models when your ChatGPT plan runs out. This also works with Microsoft Store installations. Native models still follow your plan limits. Keep the Relay terminal open for the session.
+
+### Changed
+
+- **Less Relay overhead in Codex and Claude Code.** In local benchmarks, the delay Relay itself adds fell by 6–39% for Codex and 8–38% for Claude Code. The API server and Antigravity add about the same as before, within 1.3 ms. Model response time is not affected.
+- **Interrupted replies show an error.** A reply cut off by a dropped connection, a provider error or a missing finish signal no longer looks like a completed answer.
+- **Turning tools off is respected.** When a client disables tools for a request, Relay passes that on to providers that support it and drops any tool calls the model makes anyway.
+- **Antigravity treats JSON after text as text.** A JSON example that follows an explanation is shown instead of being run as a tool call.
+- **Unknown prices are not treated as free.** A model whose input or output price is missing no longer counts as free on that basis.
+- **Current AI provider libraries.** New installs already received these versions. Relay is now built and tested with them, so a dropped connection is still reported as an error and a reply is kept when a model calls a tool that was turned off.
+- **Updated model catalog.** Refreshed the bundled models.dev data for pricing, context windows and reasoning levels.
+
+### Fixed
+
+- **Stopped requests stop at the provider.** Closing or cancelling a client now ends the provider request as well. Many used to keep running in the background.
+- **Unusual tool calls reach your tool.** Blank or repeated tool IDs and unreadable arguments are repaired or handed back so the model can correct itself. At a length limit, only the cut-off call is dropped in most tools.
+- **Sign-ins are more reliable.** Expired logins refresh and retry in more places, and a refresh no longer overwrites a newer sign-in.
+- **Settings and provider edits are safer.** Simultaneous changes no longer overwrite each other, and Free Pool tests keep newer results.
+- **Claude Desktop recovery no longer gets stuck.** `relay-ai claude-app --restore` and the next launch recover after a crash and keep a copy of any file they could not verify. An unreadable settings file is left alone instead of being overwritten. Closing a session also works after Claude Desktop encrypts Relay's temporary profile.
+- **Newer Claude models work with a Claude Code sign-in again.** Sonnet 5.6 and Opus 5.6 failed in Codex and other tools with "block_binding: Extra inputs are not permitted". Relay no longer sends that setting to the sign-in or to third-party gateways.
+- **Gemini and DeepSeek tool use in Antigravity.** Gemini models such as 2.5 Flash no longer fail after their first tool call. DeepSeek no longer fails when it uses a tool without reasoning first, or in long sessions.
+- **Accounts sharing a model name stay separate.** The API server no longer sends one account's request through another.
+- **Long sessions use less memory.** Old conversation state is released.
+- **Codex phone and desktop handoff.** Removed Relay’s 48-hour minimum for idle conversations, which could block the other device. Codex now uses its own idle delay or your existing setting. No launch options are needed.
+
 ## [0.22.24] - 2026-12-27
 
 ### Fixed

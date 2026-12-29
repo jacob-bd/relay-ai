@@ -20,7 +20,7 @@ interface Upstream { server: Server; url: string; hits: Array<Record<string, unk
 const servers: Upstream[] = [];
 const handles: ServerHandle[] = [];
 
-async function upstream(): Promise<Upstream> {
+async function upstream(stall = false): Promise<Upstream> {
   const hits: Array<Record<string, unknown>> = [];
   const chunk = (delta: Record<string, unknown>, finish: string | null = null) => 'data: ' + JSON.stringify({
     id: 'f', object: 'chat.completion.chunk', created: 1, model: 'm',
@@ -33,6 +33,7 @@ async function upstream(): Promise<Upstream> {
       hits.push(JSON.parse(raw || '{}') as Record<string, unknown>);
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(chunk({ role: 'assistant', content: 'POOL_OPENAI_OK' }));
+      if (stall) return;
       res.write(chunk({}, 'stop'));
       res.end('data: [DONE]\n\n');
     });
@@ -110,7 +111,7 @@ const poolModel: ServerModelInfo = {
   contextWindow: 120_000,
 };
 
-async function startGateway() {
+async function startGateway(models: ServerModelInfo[] = [poolModel]) {
   const dummy = new ClaudePoolRuntime(
     { enabled: true, members: [], effort: 'auto', receipts: [] },
     async () => [],
@@ -120,7 +121,7 @@ async function startGateway() {
     port: 0,
     apiKey: 'server-key',
     serverPassword: null,
-    catalog: createGatewayModelCatalog([poolModel]),
+    catalog: createGatewayModelCatalog(models),
     backends: { zen: { baseUrl: 'http://127.0.0.1:1' }, go: { baseUrl: 'http://127.0.0.1:1' } },
     pool: { runtime: dummy, displayName: 'Relay Free Pool', modelId: 'relay-free-pool' },
   });
@@ -137,6 +138,37 @@ function chat(handle: ServerHandle, body: Record<string, unknown>) {
 }
 
 describe('Relay Free Pool as a gateway model', () => {
+  it('reports a lost connection after a streamed pool delta without retrying', async () => {
+    const fake = await upstream(true);
+    setup(fake.url);
+    const response = await chat(await startGateway(), {
+      model: 'relay-free-pool', stream: true, messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    let output = '';
+    while (!output.includes('POOL_OPENAI_OK')) {
+      const { value, done } = await reader.read();
+      expect(done).toBe(false);
+      output += Buffer.from(value!).toString();
+    }
+    fake.server.closeAllConnections();
+    let interrupted = false;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        output += Buffer.from(value).toString();
+      }
+    } catch (error) {
+      expect(error).toBeInstanceOf(TypeError);
+      interrupted = true;
+    }
+    if (!interrupted) expect(output).toMatch(/"error":|relay-ai upstream error/);
+    expect(output.split('POOL_OPENAI_OK')).toHaveLength(2);
+    expect(fake.hits).toHaveLength(1);
+  });
+
   it('is off by default and absent without a passing Test', async () => {
     const fake = await upstream();
     const providers = () => materializeRegistry(loadRegistry(undefined, { persist: false }), () => 'x', { agent: 'codex' });
@@ -153,6 +185,28 @@ describe('Relay Free Pool as a gateway model', () => {
     const prepared = prepareServerPool(providers);
     expect(prepared?.model).toMatchObject({ id: 'relay-free-pool', name: 'Relay Free Pool', contextWindow: 115200, modelFormat: 'unsupported' });
     expect(prepared?.options.modelId).toBe('relay-free-pool');
+  });
+
+  it.each([
+    [true, 'custom-remote'], [false, 'custom-remote'], [true, 'relay-free-pool'], [false, 'relay-free-pool'],
+  ] as const)('keeps the bare pool separate from its namesake (pool first %s, provider %s)', async (poolFirst, providerId) => {
+    const pooled = await upstream();
+    const direct = await upstream();
+    setup(pooled.url);
+    const literal: ServerModelInfo = {
+      ...poolModel, providerId, sourceBackend: providerId, modelFormat: 'openai',
+      apiKey: 'fake', completionsUrl: direct.url + '/chat/completions',
+    };
+    const models = poolFirst ? [poolModel, literal] : [literal, poolModel];
+    const handle = await startGateway(models);
+    const { data } = await (await fetch(handle.url + '/openai/v1/models')).json() as { data: { id: string }[] };
+    for (const model of [...data.map(entry => entry.id), poolModel.id]) {
+      const response = await chat(handle, { model, stream: true, messages: [{ role: 'user', content: 'hi' }] });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('POOL_OPENAI_OK');
+    }
+    expect(direct.hits.map(hit => hit.model)).toEqual([poolModel.id]);
+    expect(pooled.hits.map(hit => hit.model)).toEqual(['m', 'm']);
   });
 
   it('lists the pool on the OpenAI discovery endpoint', async () => {

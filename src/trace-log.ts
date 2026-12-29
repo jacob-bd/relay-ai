@@ -54,7 +54,6 @@ export const CLAUDE_DEBUG_LOG = 'claude-debug.log';
 export const PROXY_DEBUG_LOG = 'proxy-debug.log';
 export const CODEX_PROXY_DEBUG_LOG = 'codex-proxy-debug.log';
 export const CODEX_BODY_DUMP_LOG = 'codex-body-dump.jsonl';
-export const GEMINI_PROXY_DEBUG_LOG = 'gemini-proxy-debug.log';
 export const PROVIDER_DEBUG_LOG = 'provider-debug.log';
 export const UI_DEBUG_LOG = 'ui-debug.log';
 export const SERVER_DEBUG_LOG = 'server-debug.log';
@@ -115,10 +114,6 @@ export function appendCodexBodyDump(entry: Record<string, unknown>): void {
   } catch {
     // best-effort
   }
-}
-
-export function getGeminiProxyDebugLogPath(): string {
-  return join(ensureLogsDir(), GEMINI_PROXY_DEBUG_LOG);
 }
 
 export function getProviderDebugLogPath(): string {

@@ -261,6 +261,7 @@ function forwardToAdapter(
 
 function fetchUpstreamModelsList(
   req: http.IncomingMessage,
+  res: http.ServerResponse,
   origin: URL,
   rejectUnauthorized: boolean,
 ): Promise<{ statusCode: number; headers: http.IncomingHttpHeaders; body: Buffer } | null> {
@@ -294,6 +295,12 @@ function fetchUpstreamModelsList(
       });
       upstreamRes.once('error', () => resolve(null));
     });
+    const cancel = () => {
+      upstream.destroy();
+      resolve(null);
+    };
+    res.once('close', cancel);
+    upstream.once('close', () => res.off('close', cancel));
     upstream.once('error', () => resolve(null));
     upstream.end();
   });
@@ -384,11 +391,14 @@ export async function startHttpProxy(options: HttpProxyOptions): Promise<HttpPro
     const hasCatalog = options.routes.length > 0 || Boolean(options.pool);
     if (req.method === 'GET' && modelsEndpoint && hasCatalog) {
       if (modelsEndpoint === 'list') {
+        if (res.destroyed) return;
         const upstreamResult = await fetchUpstreamModelsList(
           req,
+          res,
           anthropicOrigin,
           options.anthropicRejectUnauthorized ?? true,
         );
+        if (res.destroyed) return;
         const relayEntries = options.routes
           .filter(r => Boolean(r.gatewayAliasId))
           .map(r => formatAnthropicModelEntry(
@@ -416,8 +426,12 @@ export async function startHttpProxy(options: HttpProxyOptions): Promise<HttpPro
               }
               const responseBuffer = Buffer.from(JSON.stringify(parsed));
               const headers = { ...upstreamResult.headers };
-              delete headers['content-length'];
+              // The merged JSON has its own length and no longer matches the origin's validators.
+              delete headers['transfer-encoding'];
+              delete headers.trailer;
               delete headers['content-encoding'];
+              delete headers.etag;
+              delete headers['last-modified'];
               headers['content-type'] = 'application/json';
               headers['content-length'] = String(responseBuffer.length);
               res.writeHead(200, headers);

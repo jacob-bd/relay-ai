@@ -1,11 +1,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isAuthorized } from './auth.js';
+import { ModelCache } from '../session-cache.js';
 import {
   formatGatewayAnthropicModels,
   formatOpenAIModels,
   buildServerSubagentModelRouting,
-  exposedGatewayAliasId,
   gatewayDisplayName,
+  isPoolCatalogEntry,
   supportsDirectOpenAIChatCompletions,
   type GatewayModelOptions,
   type ModelCatalog,
@@ -17,14 +18,14 @@ import {
   translateOpenAiRequest,
   generateOpenAiResponse,
   streamOpenAiResponse,
+  chatStreamError,
   type OpenAiRequest,
 } from '../openai-adapter.js';
-import { sendJson, readBody } from '../http-utils.js';
+import { sendJson, readBody, responseAbortSignal } from '../http-utils.js';
 import { ANTHROPIC_SSE_PING, GENERIC_SSE_KEEPALIVE, startPoolSseKeepalive } from '../pool/keepalive.js';
-import { relayAnthropicMessages } from '../upstream-forward.js';
-import { resolveProviderCredential } from '../env.js';
-import { oauthAuthRef } from '../registry/import-build.js';
+import { relayAnthropicMessages, routeTokenRefresh } from '../upstream-forward.js';
 import { providerRefreshToken } from '../provider-runtime.js';
+import { formatClineRuntimeCredential, isClinePassOAuth } from '../cline-pass.js';
 import {
   injectClaudeCodeBillingSystemLine,
   injectClaudeIdentity,
@@ -114,7 +115,7 @@ function poolCatalogId(options: ServerOptions): string {
 
 export async function startServer(options: ServerOptions): Promise<ServerHandle> {
   silenceSdkWarnings();
-  const languageModelCache = new Map<string, LanguageModel>();
+  const languageModelCache = new ModelCache();
   const plog = makeServerLog(options.debugLogPath);
   const subagentRouteRegistry = new SubagentRouteRegistry();
 
@@ -135,13 +136,17 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
     throw new Error('Server did not bind to a TCP port');
   }
 
+  let stopping: Promise<void> | undefined;
   return {
     host: options.host,
     port: address.port,
     url: `http://${options.host}:${address.port}`,
     server,
-    close: () => new Promise<void>((resolve, reject) => {
+    close: () => stopping ??= new Promise<void>((resolve, reject) => {
       server.close(err => (err ? reject(err) : resolve()));
+      // Explicit Stop must also cancel unfinished responses, which can otherwise
+      // keep the close callback waiting on an upstream that never replies.
+      server.closeAllConnections();
     }),
   };
 }
@@ -150,7 +155,7 @@ async function routeRequest(
   req: IncomingMessage,
   res: ServerResponse,
   options: ServerOptions,
-  modelCache: Map<string, LanguageModel>,
+  modelCache: ModelCache,
   plog: PLog,
   subagentRouteRegistry: SubagentRouteRegistry,
 ): Promise<void> {
@@ -178,14 +183,9 @@ async function routeRequest(
       const payload = formatGatewayAnthropicModels(models, options.gateway);
       // The masked-discovery display name appends the provider label; the pool is
       // a product name, so keep it exactly as configured.
-      const poolModel = options.pool
-        ? models.find(model => model.id === poolCatalogId(options))
-        : undefined;
-      if (poolModel && options.pool) {
-        const publicId = exposedGatewayAliasId(poolModel, options.gateway);
-        for (const entry of payload.data) {
-          if (entry.id === publicId) entry.display_name = options.pool.displayName;
-        }
+      if (options.pool) {
+        const poolIndex = models.findIndex(model => model.id === poolCatalogId(options) && isPoolCatalogEntry(model));
+        if (poolIndex >= 0) payload.data[poolIndex]!.display_name = options.pool.displayName;
       }
       sendJson(res, 200, payload);
       return;
@@ -216,7 +216,7 @@ async function handleAnthropicMessages(
   req: IncomingMessage,
   res: ServerResponse,
   options: ServerOptions,
-  modelCache: Map<string, LanguageModel>,
+  modelCache: ModelCache,
   plog: PLog,
   subagentRouteRegistry: SubagentRouteRegistry,
 ): Promise<void> {
@@ -235,7 +235,7 @@ async function handleAnthropicMessages(
     return;
   }
 
-  if (options.pool && model.id === poolCatalogId(options)) {
+  if (options.pool && model.id === poolCatalogId(options) && isPoolCatalogEntry(model)) {
     // Resolve through the catalog first: Claude Desktop may send the masked,
     // scoped, or bare id. Only the resolved synthetic entry reaches the pool,
     // and a pool failure never falls through to a provider route.
@@ -277,9 +277,7 @@ async function handleAnthropicMessages(
       effectiveBeta = selectBetaFlags(forwardBody, upstreamModelId(model), inboundBeta);
     }
 
-    const refreshToken = isOAuth && model.providerId
-      ? () => resolveProviderCredential(model.providerId!, oauthAuthRef(model.providerId!))
-      : undefined;
+    const refreshToken = providerRefreshToken(model.providerId, model.authType);
 
     plog(() => `anthropic-passthrough → ${messagesUrl} oauth=${isOAuth} stream=${clientWantsStream}`);
     await relayAnthropicMessages(
@@ -288,8 +286,7 @@ async function handleAnthropicMessages(
       message => plog(message),
       claudeCodeSessionId,
       upstreamHeaders,
-      refreshToken,
-      refreshed => { model.apiKey = refreshed; },
+      routeTokenRefresh(model, refreshToken),
     );
     return;
   }
@@ -301,6 +298,7 @@ async function handleAnthropicMessages(
     }
     const apiKey = model.apiKey ?? options.apiKey;
     const sessionId = extractClaudeSessionId(req.headers, body);
+    const signal = responseAbortSignal(res);
     const languageModel = await getOrInitLanguageModel(
       modelCache,
       model,
@@ -326,6 +324,7 @@ async function handleAnthropicMessages(
         subagentRouteRegistry.register(sessionId, modelId)
       );
     }
+    if (signal.aborted) return;
     const params = sdkTranslateRequest(body as unknown as AnthropicRequest, model.npm!, {
       defaultEffort: anthropicEffortFromRequest(body as AnthropicRequest) ? undefined : model.defaultEffort,
       fixedEffort: model.fixedEffort,
@@ -354,6 +353,7 @@ async function handleAnthropicMessages(
       })(),
     });
     const clientWantsStream = Boolean(body.stream);
+    params.abortSignal = signal;
     // Use the display name in the response model field when masking is on — Claude
     // Desktop shows the response model field in its status bar chip, so this surfaces
     // human-readable names ("Grok 4.3 (xAI)") instead of the reversed gateway IDs.
@@ -390,7 +390,11 @@ async function handleAnthropicMessages(
       if (!res.headersSent) {
         const status = upstreamHttpStatus(err, message);
         sendJson(res, status === 500 ? 502 : status, { error: { message } });
-      } else res.end();
+      } else if (!res.destroyed && !res.writableEnded) {
+        // Flush any text held behind an uncommitted tool before the terminal error.
+        const error = { type: anthropicErrorType(upstreamHttpStatus(err, message)), message: 'Upstream stream interrupted.' };
+        res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', error })}\n\n`);
+      }
     }
     return;
   }
@@ -413,8 +417,7 @@ async function serveAnthropicPool(
   const pool = options.pool;
   if (!pool) return;
 
-  const abort = new AbortController();
-  res.once('close', () => { if (!res.writableFinished) abort.abort(); });
+  const signal = responseAbortSignal(res);
   const keepalive = body.stream === true
     ? startPoolSseKeepalive(res, { frame: ANTHROPIC_SSE_PING })
     : undefined;
@@ -432,7 +435,7 @@ async function serveAnthropicPool(
         });
       }
       res.write(chunk);
-    }, abort.signal, sessionId);
+    }, signal, sessionId);
     keepalive?.stop();
 
     if (result.ok) {
@@ -486,8 +489,7 @@ async function serveOpenAiPool(
   const responseModelId = String(body.model ?? poolCatalogId(options));
   const isStream = body.stream === true;
   plog(() => `openai-chat-completions pool stream=${isStream}`);
-  const abort = new AbortController();
-  res.once('close', () => { if (!res.writableFinished) abort.abort(); });
+  const signal = responseAbortSignal(res);
   const keepalive = isStream
     ? startPoolSseKeepalive(res, { frame: GENERIC_SSE_KEEPALIVE })
     : undefined;
@@ -499,7 +501,9 @@ async function serveOpenAiPool(
       import('../core/pool-model.js'),
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
+    if (signal.aborted) return;
     const params = translateOpenAiRequest(body as unknown as OpenAiRequest);
+    params.abortSignal = signal;
     if (isStream) {
       await streamOpenAiResponse(languageModel, params, responseModelId, chunk => {
         keepalive?.stop();
@@ -513,7 +517,7 @@ async function serveOpenAiPool(
           });
         }
         res.write(chunk);
-      }, plog, abort.signal);
+      }, plog);
       keepalive?.stop();
       if (!res.writableEnded) res.end();
     } else {
@@ -528,12 +532,9 @@ async function serveOpenAiPool(
     if (!res.headersSent) {
       const status = upstreamHttpStatus(err, message);
       sendJson(res, status === 500 ? 502 : status, { error: { message } });
-    } else {
-      if (!contentCommitted) {
-        res.write(`data: ${JSON.stringify({ error: { message, type: 'server_error' } })}\n\ndata: [DONE]\n\n`);
-      }
-      res.end();
-    }
+    } else if (!contentCommitted) {
+      res.end(`data: ${JSON.stringify({ error: { message, type: 'server_error' } })}\n\ndata: [DONE]\n\n`);
+    } else res.destroy(); // An interrupted Chat stream has no successful terminal event.
   } finally {
     keepalive?.stop();
   }
@@ -543,7 +544,7 @@ async function handleOpenAIChatCompletions(
   req: IncomingMessage,
   res: ServerResponse,
   options: ServerOptions,
-  modelCache: Map<string, LanguageModel>,
+  modelCache: ModelCache,
   plog: PLog,
 ): Promise<void> {
   const body = await readJson(req);
@@ -580,7 +581,7 @@ async function handleOpenAIChatCompletions(
   const model = lookupModel(res, options.catalog, body.model);
   if (!model) return;
 
-  if (options.pool && model.id === poolCatalogId(options)) {
+  if (options.pool && model.id === poolCatalogId(options) && isPoolCatalogEntry(model)) {
     // Relay Free Pool on the Chat Completions wire. The Core pool model already
     // owns per-member failover, cooldowns, tools and conversation pinning.
     await serveOpenAiPool(req, res, options, body, plog);
@@ -606,9 +607,15 @@ async function handleOpenAIChatCompletions(
       model.headers,
     ) ?? model.headers;
     plog(() => `openai-direct-passthrough → ${completionsUrl} model=${forwardBody.model} stream=${Boolean(body.stream)}`);
+    // Preserve OpenAI-specific fields (including developer and tool_choice)
+    // verbatim while using the same WorkOS bearer as SDK-driven clients.
+    const cline = isClinePassOAuth(model.providerId, model.authType);
     await relayAnthropicMessages(
-      res, completionsUrl, forwardBody, apiKey, Boolean(body.stream), undefined, undefined,
+      res, completionsUrl, forwardBody, apiKey, Boolean(body.stream), undefined,
+      cline ? { bearer: key => formatClineRuntimeCredential(model.providerId, model.authType, key) } : undefined,
       message => plog(message), undefined, upstreamHeaders,
+      cline ? routeTokenRefresh(model, providerRefreshToken(model.providerId, model.authType)) : undefined,
+      undefined, 'chat',
     );
     return;
   }
@@ -623,6 +630,7 @@ async function handleOpenAIChatCompletions(
   const apiKey = model.apiKey ?? options.apiKey;
   const baseURL = model.modelFormat === 'anthropic' ? model.baseUrl : model.apiBaseUrl;
   const conversationId = extractConversationId(req.headers, body);
+  const signal = responseAbortSignal(res);
   const languageModel = await getOrInitLanguageModel(
     modelCache,
     model,
@@ -639,7 +647,9 @@ async function handleOpenAIChatCompletions(
     conversationId,
     model.headers,
   );
+  if (signal.aborted) return;
   const params = translateOpenAiRequest(body as unknown as OpenAiRequest, requestHeaders);
+  params.abortSignal = signal;
   const clientWantsStream = Boolean(body.stream);
   const responseModelId = getResponseModelId(body.model, model, options);
 
@@ -664,7 +674,10 @@ async function handleOpenAIChatCompletions(
     if (!res.headersSent) {
       const status = upstreamHttpStatus(err, message);
       sendJson(res, status === 500 ? 502 : status, { error: { message } });
-    } else res.end();
+    } else if (!res.destroyed && !res.writableEnded) {
+      chatStreamError(message, chunk => res.write(chunk)); // Never pass a broken reply off as finished.
+      res.end();
+    }
   }
 }
 
@@ -693,7 +706,7 @@ function backendFor(options: ServerOptions, model: ServerModelInfo): ServerBacke
 }
 
 async function getOrInitLanguageModel(
-  modelCache: Map<string, LanguageModel>,
+  modelCache: ModelCache,
   model: ServerModelInfo,
   npm: string,
   baseURL: string | undefined,
@@ -710,7 +723,8 @@ async function getOrInitLanguageModel(
     baseURL ?? '',
     sessionId ?? '',
   ].join('\x1f');
-  let languageModel = modelCache.get(cacheKey);
+  const cache = sessionId ? modelCache.sessions : modelCache.routes;
+  let languageModel = cache.get(cacheKey);
   if (!languageModel) {
     languageModel = await createLanguageModel({
       npm,
@@ -728,7 +742,7 @@ async function getOrInitLanguageModel(
       useResponsesLite: model.useResponsesLite,
       preferWebSockets: model.preferWebSockets,
     });
-    modelCache.set(cacheKey, languageModel);
+    cache.set(cacheKey, languageModel);
   }
   return languageModel;
 }

@@ -34,3 +34,22 @@ describe('postOAuthRefresh: permanent sign-in failures', () => {
     await expect(postOAuthRefresh('https://x/token', new URLSearchParams(), opts)).resolves.toEqual({ access_token: 'a', refresh_token: 'r' });
   });
 });
+
+describe('OAuth refresh responses', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['missing access token', { refresh_token: 'private' }],
+    ['blank access token', { access_token: '  ' }],
+    ['non-string access token', { access_token: 10 }],
+    ['non-string refresh token', { access_token: 'private', refresh_token: {} }],
+    ['non-numeric lifetime', { access_token: 'private', expires_in: 'soon' }],
+    ['zero lifetime', { access_token: 'private', expires_in: 0 }],
+    ['negative lifetime', { access_token: 'private', expires_in: -5 }],
+    ['overflowing lifetime', { access_token: 'private', expires_in: Number.MAX_VALUE }],
+  ])('rejects a successful HTTP response with %s without disclosing it', async (_case, tokens) => {
+    respond(200, JSON.stringify(tokens));
+    await expect(postOAuthRefresh('https://x/token', new URLSearchParams(), opts))
+      .rejects.toThrow('OpenAI token refresh failed: invalid token response');
+  });
+});

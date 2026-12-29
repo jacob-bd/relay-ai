@@ -4,6 +4,7 @@ import { serializeToolResultContent } from '../proxy-shared.js';
 import { normalizeToolSchemaForNpm } from '../tool-schema.js';
 
 export interface CloudCodePart {
+  thoughtSignature?: string;
   text?: string;
   thought?: boolean;
   inlineData?: {
@@ -42,6 +43,7 @@ export interface CloudCodeGenerateRequest {
     toolConfig?: {
       functionCallingConfig?: {
         mode?: string;
+        allowedFunctionNames?: string[];
       };
     };
   };
@@ -51,7 +53,7 @@ export interface SdkRequest {
   instructions?: string;
   messages: ModelMessage[];
   tools?: Record<string, ReturnType<typeof tool>>;
-  toolChoice?: 'auto' | 'required';
+  toolChoice?: 'auto' | 'required' | 'none';
   providerOptions?: Record<string, Record<string, unknown>>;
   /** Request-scoped transport headers passed to the AI SDK on every upstream attempt. */
   headers?: Record<string, string>;
@@ -59,11 +61,16 @@ export interface SdkRequest {
 
 export interface TranslateRequestOptions {
   npm?: string;
+  /** Reasoning behind the latest tool-calling replies, oldest first; '' where there was none. */
   fallbackAssistantReasoning?: string[];
   maxTools?: number;
   /** Request-scoped transport headers (for example OpenCode Go conversation identity). */
   requestHeaders?: Record<string, string>;
 }
+
+// Antigravity fills in this base64 form of Google's documented placeholder when a call had no signature.
+const SKIP_SIGNATURE = 'skip_thought_signature_validator';
+const ENCODED_SKIP_SIGNATURE = Buffer.from(SKIP_SIGNATURE).toString('base64');
 
 export const UNSUPPORTED_VOICE_MESSAGE =
   'Voice transcription isn’t supported by Relay AI yet. Please type your message. Your coding session remains active.';
@@ -124,7 +131,7 @@ export interface SdkRequestTraceSummary {
   systemChars: number;
   messages: Array<{ role: string; parts: SdkRequestTracePart[] }>;
   toolNames: string[];
-  toolChoice?: 'auto' | 'required';
+  toolChoice?: SdkRequest['toolChoice'];
 }
 
 function tracePartChars(part: Record<string, unknown>): number | undefined {
@@ -241,9 +248,31 @@ export function normalizeJsonSchema(value: unknown): unknown {
   );
 }
 
-/**
- * Translate Cloud Code tool declarations into Vercel AI SDK tool objects.
- */
+/** Apply Gemini's required-function selection before either gateway caps the declarations. */
+export function geminiToolGroups(request: CloudCodeGenerateRequest['request']) {
+  const config = request.toolConfig?.functionCallingConfig;
+  if (config?.mode !== 'ANY' || !config.allowedFunctionNames?.length) return request.tools;
+  const allowed = new Set(config.allowedFunctionNames);
+  const groups = request.tools?.map(group => ({
+    functionDeclarations: group.functionDeclarations?.filter(fd => allowed.has(fd.name)),
+  }));
+  if (!groups?.some(group => group.functionDeclarations?.length)) throw new Error('No allowed function was declared');
+  return groups;
+}
+
+/** Names the client ruled out for this turn. Undefined when it set no limit: it then
+ * refuses a name it does not know, and tells the model, better than a failed turn can. */
+export function geminiAllowedTools(request: Partial<CloudCodeGenerateRequest['request']> | undefined, names?: ReadonlySet<string>) {
+  const config = request?.toolConfig?.functionCallingConfig;
+  return config?.mode === 'NONE' || (config?.mode === 'ANY' && config.allowedFunctionNames?.length) ? names ?? new Set<string>() : undefined;
+}
+
+export function geminiToolNames(params: Pick<SdkRequest, 'tools' | 'toolChoice'>) {
+  if (params.toolChoice === 'none') return new Set<string>();
+  return params.tools ? new Set(Object.keys(params.tools)) : undefined;
+}
+
+/** Translate Cloud Code tool declarations into Vercel AI SDK tool objects. */
 function translateTools(
   ccTools?: CloudCodeGenerateRequest['request']['tools'],
   options: TranslateRequestOptions = {},
@@ -275,7 +304,7 @@ function translateTools(
  * Translate a Cloud Code/Gemini generation request into Vercel AI SDK params.
  *
  * Handles text, images, function calls (tool-call), function responses (tool-result),
- * and tool declarations — following the same pattern as gemini-proxy.ts.
+ * and tool declarations.
  */
 export function translateRequest(
   ccReq: CloudCodeGenerateRequest,
@@ -284,7 +313,6 @@ export function translateRequest(
   const systemInstructions: string[] = [];
   const sdkMessages: ModelMessage[] = [];
   const nameToIdList = new Map<string, string[]>();
-  const fallbackAssistantReasoning = [...(options.fallbackAssistantReasoning ?? [])];
 
   const request = ccReq.request || {};
 
@@ -299,6 +327,10 @@ export function translateRequest(
 
   // 2. Process contents messages
   const contents = request.contents || [];
+  // Only the latest replies are remembered, so line them up from the end of the conversation.
+  const remembered = options.fallbackAssistantReasoning ?? [];
+  let replyIndex = remembered.length
+    - contents.filter(msg => msg.role === 'model' && msg.parts.some(part => part.functionCall)).length;
   for (const msg of contents) {
     const role = msg.role;
 
@@ -329,9 +361,9 @@ export function translateRequest(
     const contentParts: any[] = [];
     const toolResults: any[] = [];
 
-    if (role === 'model' && hasFunctionCall && !hasAssistantReasoning) {
-      const fallback = fallbackAssistantReasoning.shift();
-      if (fallback?.trim()) {
+    if (role === 'model' && hasFunctionCall) {
+      const fallback = remembered[replyIndex++];
+      if (fallback?.trim() && !hasAssistantReasoning) {
         contentParts.push({ type: 'reasoning', text: fallback });
       }
     }
@@ -360,11 +392,14 @@ export function translateRequest(
         const name = part.functionCall.name;
         if (!nameToIdList.has(name)) nameToIdList.set(name, []);
         nameToIdList.get(name)!.push(id);
+        const signature = part.thoughtSignature === ENCODED_SKIP_SIGNATURE ? SKIP_SIGNATURE : part.thoughtSignature;
         contentParts.push({
           type: 'tool-call',
           toolCallId: id,
           toolName: name,
           input: part.functionCall.args || {},
+          ...(signature && options.npm === '@ai-sdk/google'
+            ? { providerOptions: { google: { thoughtSignature: signature } } } : {}),
         });
       } else if (part.functionResponse) {
         const name = part.functionResponse.name;
@@ -396,12 +431,14 @@ export function translateRequest(
   const system = systemInstructions.length > 0 ? systemInstructions.join('\n\n') : undefined;
 
   // 3. Tools translation
-  const tools = translateTools(request.tools, options);
+  const mode = request.toolConfig?.functionCallingConfig?.mode;
+  const tools = translateTools(geminiToolGroups(request), options);
 
   // 4. Tool choice
-  let toolChoice: 'auto' | 'required' | undefined;
-  const mode = request.toolConfig?.functionCallingConfig?.mode;
-  if (mode === 'ANY') {
+  let toolChoice: SdkRequest['toolChoice'];
+  if (mode === 'NONE') {
+    toolChoice = 'none';
+  } else if (mode === 'ANY') {
     toolChoice = 'required';
   } else if (mode === 'AUTO' || tools) {
     toolChoice = 'auto';

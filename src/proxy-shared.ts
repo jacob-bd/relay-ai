@@ -7,8 +7,13 @@ export type FullStreamPart = {
   delta?: string;
   toolName?: string;
   toolCallId?: string;
+  /** Allocate an opaque pool id only after the entire tool batch is validated. */
+  getToolUseId?: () => string;
   input?: unknown;
+  invalid?: boolean;
+  providerExecuted?: boolean;
   finishReason?: string;
+  rawFinishReason?: string;
   totalUsage?: {
     inputTokens?: number;
     outputTokens?: number;
@@ -25,6 +30,48 @@ export type FullStreamPart = {
   error?: unknown;
   reason?: string;
 };
+
+// The SDK can return truncated JSON as a string on an invalid call. Object.entries
+// would turn it into a dictionary of character offsets. Check this instead of
+// `invalid`, which the SDK also sets when a model names a tool outside the request.
+// The client must receive that call: it answers "no such tool" and the model recovers.
+export function isToolInput(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Arguments the model got wrong. Claude and Gemini only accept an object, so wrap the
+ * text: the client refuses it, tells the model, and the model corrects itself. */
+export function wrapToolInput(input: unknown): Record<string, unknown> {
+  return isToolInput(input) ? input : { INVALID_JSON: typeof input === 'string' ? input : JSON.stringify(input) };
+}
+
+// OpenAI can mark the input start and leave its deltas unmarked. xAI may
+// not mark anything until the completed call. Keep this set per response.
+export function isProviderTool(ids: Set<string>, id: string, part: { providerExecuted?: boolean }): boolean {
+  if (part.providerExecuted && id) ids.add(id);
+  return !!part.providerExecuted || ids.has(id);
+}
+
+/** Only on an explicit opt-out. Missing tool declarations alone do not imply one. */
+export async function* withoutToolCalls<T extends { type: string; finishReason?: unknown }>(stream: AsyncIterable<T>) {
+  for await (const part of stream) {
+    if (part.type.startsWith('tool-')) continue;
+    yield part.type === 'finish' && part.finishReason === 'tool-calls' ? { ...part, finishReason: 'stop' as const } : part;
+  }
+}
+
+/** The provider stopped early, so its last tool call may be cut off. */
+export function isTruncated(reason?: string): boolean {
+  return reason === 'length' || reason === 'content-filter';
+}
+
+/** AI SDK emits 'other' without a raw reason when a stream ends before the provider's finish. */
+export function streamFinishError(reason?: string, rawReason?: string): string | undefined {
+  if (reason === 'error') return 'Upstream stream failed';
+  // Only undefined means the provider never finished. Some servers finish with "".
+  if ((reason === 'other' || reason === 'interrupted') && rawReason == null) return 'Upstream stream ended without a provider finish';
+  return undefined;
+}
 
 export function grabRoundTripSignature(part: FullStreamPart): string | undefined {
   const md = part.providerMetadata;
@@ -86,8 +133,8 @@ export function sseChunk(eventType: string, data: unknown): string {
  */
 const DSML_NOISE = '[|｜\\s]*';
 const DSML_BLOCK_RE = new RegExp(`<${DSML_NOISE}DSML${DSML_NOISE}tool_calls>([\\s\\S]*?)<\\/${DSML_NOISE}DSML${DSML_NOISE}tool_calls>`, 'i');
-const DSML_INVOKE_RE = new RegExp(`<${DSML_NOISE}DSML${DSML_NOISE}invoke\\s+name="([^"]+)"[^>]*>([\\s\\S]*?)<\\/${DSML_NOISE}DSML${DSML_NOISE}invoke>`, 'gi');
-const DSML_PARAM_RE = new RegExp(`<${DSML_NOISE}DSML${DSML_NOISE}parameter\\s+name="([^"]+)"(?:\\s+string="(true|false)")?[^>]*>([\\s\\S]*?)<\\/${DSML_NOISE}DSML${DSML_NOISE}parameter>`, 'gi');
+const DSML_INVOKE_RE = new RegExp(`<${DSML_NOISE}DSML${DSML_NOISE}invoke\\s+name="([^"<>]+)"\\s*>([\\s\\S]*?)<\\/${DSML_NOISE}DSML${DSML_NOISE}invoke>`, 'gi');
+const DSML_PARAM_RE = new RegExp(`<${DSML_NOISE}DSML${DSML_NOISE}parameter\\s+name="([^"<>]+)"(?:\\s+string="(true|false)")?\\s*>([\\s\\S]*?)<\\/${DSML_NOISE}DSML${DSML_NOISE}parameter>`, 'gi');
 
 export interface DsmlToolCall {
   name: string;
@@ -105,15 +152,27 @@ export interface DsmlParseResult {
  *  guess at incomplete arguments). */
 export function parseDsmlToolCalls(text: string): DsmlParseResult | null {
   const outer = DSML_BLOCK_RE.exec(text);
-  if (!outer) return null;
+  if (!outer || text.slice(outer.index + outer[0].length).trim()) return null;
+  // Recover one terminal batch. Quoted examples and broken siblings stay prose.
+  const prefix = text.slice(0, outer.index);
+  const line = prefix.slice(prefix.lastIndexOf('\n') + 1);
+  if (/^(?: {4}| *\t| *(?:(?:[-+*]|\d+[.)])[ \t]+)*>)/.test(line)
+    || (prefix.match(/^[ \t]*(?:`{3,}|~{3,})/gm)?.length ?? 0) % 2) return null;
 
   const calls: DsmlToolCall[] = [];
+  let end = 0;
   for (const invokeMatch of outer[1]!.matchAll(DSML_INVOKE_RE)) {
+    if (outer[1]!.slice(end, invokeMatch.index).trim()) return null;
+    end = invokeMatch.index! + invokeMatch[0].length;
     const name = invokeMatch[1]!;
     const body = invokeMatch[2]!;
-    const args: Record<string, unknown> = {};
+    const args: Record<string, unknown> = Object.create(null);
+    let paramEnd = 0;
     for (const paramMatch of body.matchAll(DSML_PARAM_RE)) {
+      if (body.slice(paramEnd, paramMatch.index).trim()) return null;
+      paramEnd = paramMatch.index! + paramMatch[0].length;
       const paramName = paramMatch[1]!;
+      if (Object.hasOwn(args, paramName)) return null;
       const isJson = paramMatch[2] === 'false';
       const rawValue = paramMatch[3] ?? '';
       if (isJson) {
@@ -126,11 +185,12 @@ export function parseDsmlToolCalls(text: string): DsmlParseResult | null {
         args[paramName] = rawValue;
       }
     }
+    if (body.slice(paramEnd).trim() || !name.trim()) return null;
     calls.push({ name, args });
   }
-  if (!calls.length) return null;
+  if (!calls.length || outer[1]!.slice(end).trim()) return null;
 
-  return { leadingText: text.slice(0, outer.index).trim(), calls };
+  return { leadingText: prefix.trim(), calls };
 }
 
 /** Parse one SSE line into a JSON payload string, or null if not a data line. */
@@ -146,7 +206,10 @@ export function extractSseDataPayload(line: string): string | null {
   return null;
 }
 
-export function splitToolUseId(id: string): { rawId: string; thoughtSignature?: string } {
+export function splitToolUseId(
+  id: string,
+  registry: Pick<ReadonlyMap<string, string>, 'get'> | null = toolSignatureRegistry,
+): { rawId: string; thoughtSignature?: string } {
   if (typeof id !== 'string') return { rawId: '' };
   let sep = id.lastIndexOf(TOOL_USE_SIG_SEP);
   if (sep !== -1) {
@@ -165,7 +228,7 @@ export function splitToolUseId(id: string): { rawId: string; thoughtSignature?: 
     };
   }
 
-  return { rawId: id, thoughtSignature: toolSignatureRegistry.get(id) };
+  return { rawId: id, thoughtSignature: registry?.get(id) };
 }
 
 export function encodeToolUseId(rawId: string, thoughtSignature?: string, inline = true): string {

@@ -185,6 +185,102 @@ describe('fetchTemplateModels', () => {
     });
   });
 
+  it('keeps a free model whose optional cache prices are null', async () => {
+    const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'a', pricing: { prompt: '0', completion: '0', input_cache_read: null, input_cache_write: null, input_per_1m_tokens: null } },
+      { id: 'b', isFree: true, pricing: null },
+    ] }));
+    const { models } = await fetchTemplateModels(openrouter, 'fake');
+    expect(models.map(model => model.freeStatus)).toEqual(['verified_free', 'verified_free']);
+  });
+
+  it.each([null, '', '  ', false, [], 'bad', -1])('does not turn an invalid price %j into free access', async price => {
+    const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'invalid', pricing: { prompt: '0', completion: price } },
+      { id: 'explicit-zero', pricing: { prompt: '0', completion: '0' } },
+      { id: 'alternate', pricing: { prompt: price, input_per_million: '5', completion: '0' } },
+    ] }));
+    const { models } = await fetchTemplateModels(openrouter, 'fake');
+    expect(models[0]?.cost).toBeUndefined();
+    expect(models[0]?.freeStatus).toBe('unknown');
+    expect(models[1]?.freeStatus).toBe('verified_free');
+    expect(models[2]?.cost).toEqual({ input: 5, output: 0 });
+  });
+
+  it('does not trust a free flag over partial paid prices or corrupt cache prices', async () => {
+    const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'input', isFree: true, pricing: { prompt: '0.000003', completion: 'bad' } },
+      { id: 'output', isFree: true, pricing: { prompt: 'bad', completion: '0.000004' } },
+      { id: 'read', pricing: { prompt: 0, completion: 0, input_cache_read: -1 } },
+      { id: 'write', isFree: true, pricing: { prompt: 0, completion: 0, cache_write: 'bad' } },
+      { id: 'invalid', isFree: true, pricing: { prompt: 'bad' } },
+      { id: 'flag', isFree: true },
+    ] }));
+    const { models } = await fetchTemplateModels(openrouter, 'fake');
+    expect(models.map(m => m.freeStatus)).toEqual(['paid', 'paid', 'unknown', 'unknown', 'unknown', 'verified_free']);
+    expect(models[0]?.cost?.input).toBe(3);
+    expect(models[1]?.cost?.output).toBe(4);
+  });
+
+  it('treats malformed and zero aliases as unknown in either order', async () => {
+    const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'alias', isFree: true, pricing: { prompt: 'bad', input_per_million: 0, completion: 0 } },
+      { id: 'cache', pricing: { prompt: 0, completion: 0, cache_read: 0, cache_read_input_per_million: 'bad' } },
+    ] }));
+    const { models } = await fetchTemplateModels(openrouter, 'fake');
+    expect(models.map(m => m.freeStatus)).toEqual(['unknown', 'unknown']);
+  });
+
+  it('does not let a zero alias conceal a positive price for the same rate', async () => {
+    const openrouter = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'cache', pricing: { prompt: 0, completion: 0, cache_read: 0, cache_read_input_per_million: 3 } },
+      { id: 'alias', pricing: { prompt: 0, input: '0.000002', completion: 0 } },
+      { id: 'malformed', isFree: true, pricing: 'bad' },
+      { id: 'both', pricing: { prompt: 0, input_per_million: '0', completion: 0 } },
+    ] }));
+    const { models } = await fetchTemplateModels(openrouter, 'fake');
+    expect(models.map(m => m.freeStatus)).toEqual(['paid', 'paid', 'unknown', 'verified_free']);
+    expect(models[0]?.cost?.cache_read).toBe(3);
+    expect(models[1]?.cost?.input).toBe(2);
+  });
+
+  it('keeps neighboring paid models when malformed entries occur in a model list', async () => {
+    const groq = PROVIDER_TEMPLATES.find(t => t.id === 'groq')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      null, { id: 1 }, { id: 'valid', name: 123, pricing: { prompt: '0.000001', completion: '0.000002' } },
+    ] }));
+    const result = await fetchTemplateModels(groq, 'fake');
+    expect(result.error).toBeUndefined();
+    expect(result.models).toMatchObject([{ id: 'valid', name: 'valid', cost: { input: 1, output: 2 } }]);
+  });
+
+  it('does not grant Cloudflare access to unrelated catalogs with a properties field', async () => {
+    const template = PROVIDER_TEMPLATES.find(t => t.id === 'openrouter')!;
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'paid', pricing: { prompt: '0.000002' }, properties: [] },
+      { id: 'unknown', properties: [{ property_id: 'other' }] },
+    ] }));
+    const { models } = await fetchTemplateModels(template, 'fake');
+    expect(models.map(m => m.freeStatus)).toEqual(['paid', 'unknown']);
+  });
+
+  it('ignores a malformed Cloudflare price without changing its free-access rules', async () => {
+    const cloudflare = PROVIDER_TEMPLATES.find(t => t.id === 'cloudflare')!;
+    const properties = [{ property_id: 'price', value: [{ unit: 'input', price: null }, { unit: 'output', price: '0' }] }];
+    vi.mocked(fetch).mockResolvedValue(Response.json({ result: [
+      { id: '@cf/test/glm-model', properties }, { id: '@cf/test/standard', properties },
+    ] }));
+    const { models } = await fetchTemplateModels(cloudflare, 'fake', 'https://example.invalid/v1');
+    expect(models[0]?.freeStatus).toBe('unknown');
+    expect(models[1]?.freeStatus).toBe('free_provider');
+    expect(models[1]?.cost).toBeUndefined();
+  });
+
   it('parses Cloudflare Workers AI result array and properties correctly', async () => {
     const cloudflare = PROVIDER_TEMPLATES.find(t => t.id === 'cloudflare')!;
     vi.mocked(fetch).mockResolvedValue({

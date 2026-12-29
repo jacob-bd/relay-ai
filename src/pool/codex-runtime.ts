@@ -5,7 +5,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import type { FreePoolPreferences } from '../types.js';
 import { MAX_POOL_ATTEMPTS, type PoolEvent, type PoolLimits } from './attempt.js';
 import { codexPoolIdentity } from './codex-identity.js';
-import { PoolContinuationStore, type PoolRouteIdentity } from './continuation.js';
+import { poolHistoryOrigins, PoolContinuationStore, type PoolRouteIdentity } from './continuation.js';
 import { dispatchFreePool, type DispatchRoute } from './dispatch.js';
 import { retryPoolFailure } from './errors.js';
 import { PoolSessionRoutes } from './session.js';
@@ -45,16 +45,22 @@ export class CodexPoolRuntime {
     markProduced: () => void,
   ): Promise<Record<string, unknown>> {
     let text = '';
-    for await (const part of stream) if (part.type === 'text-delta') text += part.text;
+    let complete = false;
+    for await (const part of stream) {
+      if (part.type === 'text-delta') text += part.text;
+      if (part.type === 'finish') complete = part.finishReason === 'stop';
+    }
+    if (!complete) throw new Error('Pool compaction produced an incomplete summary');
     // An empty summary would replace the thread's history with nothing.
     if (!text.trim()) throw new Error('Pool compaction produced no summary');
     markProduced();
     const route = served();
     if (!route) throw new Error('Pool response missing route or history');
-    const response = body.stream === true
-      ? writeCompactionSse(text.trim(), FREE_POOL_MODEL_ID, write)
-      : buildCompactionResponseBody(text.trim(), FREE_POOL_MODEL_ID);
-    this.history.remember(String(response.id), conversation, { ...body, input: [] }, response.output as Record<string, unknown>[], route.identity);
+    const remember = (response: Record<string, unknown>) =>
+      this.history.remember(String(response.id), conversation, { ...body, input: [] }, response.output as Record<string, unknown>[], route.identity);
+    if (body.stream === true) return writeCompactionSse(text.trim(), FREE_POOL_MODEL_ID, write, remember);
+    const response = buildCompactionResponseBody(text.trim(), FREE_POOL_MODEL_ID);
+    remember(response);
     return response;
   }
 
@@ -68,7 +74,7 @@ export class CodexPoolRuntime {
     const identity = codexPoolIdentity(headers, request);
     if (!identity) throw new Error('Pool requires verified Codex conversation and turn metadata');
     const { body, source } = this.history.resolve(identity.conversation, request);
-    const lease = this.retries.acquire(identity.turn, requestFingerprint(body));
+    const lease = this.retries.acquire(identity.turn, requestFingerprint([body, source, poolHistoryOrigins(body)]));
     if (lease.kind === 'replay') {
       const cached = JSON.parse(lease.response) as { response: Record<string, unknown>; chunks: string[] };
       if (body.stream === true) for (const chunk of cached.chunks) write(chunk);
@@ -122,10 +128,10 @@ export class CodexPoolRuntime {
         write(chunk);
       }, {
         nonstream: body.stream !== true, getToolContext: () => served?.toolContext,
-        beforeComplete: response => {
+        beforeComplete: (response, signatures) => {
           produced = true;
           if (!served || typeof response.id !== 'string' || !Array.isArray(response.output)) throw new Error('Pool response missing route or history');
-          this.history.remember(response.id, identity.conversation, body, response.output as Record<string, unknown>[], served.identity);
+          this.history.remember(response.id, identity.conversation, body, response.output as Record<string, unknown>[], served.identity, signatures);
         },
       });
       const answered = attemptedId ? poolRouteMember(attemptedId) : undefined;
