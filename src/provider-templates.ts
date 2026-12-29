@@ -233,6 +233,18 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     supported: true,
   },
   {
+    id: 'vooqi',
+    name: 'Vooqi API (伍六七API)',
+    shortName: 'Vooqi',
+    authType: 'api',
+    npm: '@ai-sdk/openai-compatible',
+    defaultBaseUrl: 'https://vooqi.xyz/v1',
+    signupUrl: 'https://vooqi.xyz/',
+    setupNote: 'Paid third-party gateway. Use a GPT-group API key. Models vary by key.',
+    modelSource: 'api-list',
+    supported: true,
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     authType: 'api',

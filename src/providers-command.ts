@@ -696,14 +696,12 @@ async function runTemplateAddFlow(templateId?: string, opts: { addAccount?: bool
     return 0;
   }
 
-  if (template.signupUrl) {
-    printPanel(fmtProvider(template.name), [
-      `${pc.white('Get an API key at:')} ${fmtUrl(template.signupUrl)}`,
-    ]);
-  }
+  const setupLines: string[] = [];
+  if (template.signupUrl) setupLines.push(`${pc.white('Get an API key at:')} ${fmtUrl(template.signupUrl)}`);
+  if (template.setupNote) setupLines.push(pc.white(template.setupNote));
+  if (setupLines.length) printPanel(fmtProvider(template.name), setupLines);
 
   if (template.noApiKey) {
-    if (template.setupNote) printPanel(fmtProvider(template.name), [pc.white(template.setupNote)]);
     const spinner = p.spinner();
     spinner.start(`Checking ${template.name} setup and which models your project can use...`);
     const result = await addProviderFromTemplate(template, template.id);
