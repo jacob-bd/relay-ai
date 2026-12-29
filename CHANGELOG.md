@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Vooqi API (伍六七API).** Add this paid gateway with `relay-ai providers add vooqi` or in **Providers & Keys**. Use a GPT-group API key to list the models you can access. Thanks to [@feng2026-3](https://github.com/feng2026-3) for [PR #112](https://github.com/jacob-bd/relay-ai/pull/112).
+
 ## [0.23.0] - 2026-12-28
 
 ### Removed

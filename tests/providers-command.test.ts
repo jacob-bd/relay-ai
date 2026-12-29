@@ -301,6 +301,14 @@ describe('providers add menu', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it('shows the Vertex setup note once without asking for a key', async () => {
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+
+    expect(await runProvidersAdd('vertex-anthropic')).toBe(0);
+    expect(output.mock.calls.filter(([chunk]) => String(chunk).includes('gcloud auth application-default login'))).toHaveLength(1);
+    expect(passwordMock).not.toHaveBeenCalled();
+  });
+
   it('offers OAuth after selecting ClinePass and does not use the API-key path', async () => {
     selectMock
       .mockResolvedValueOnce('templates')
@@ -695,6 +703,21 @@ describe('provider menu: several API-key accounts', () => {
       'second-opencode-key',
       { baseUrl: undefined, addAccount: true },
     );
+  });
+
+  it.each([false, true])('shows the Vooqi key requirement before prompting (addAccount=%s)', async addAccount => {
+    if (addAccount) {
+      saveRegistry({ schemaVersion: 1, providers: [apiEntry('vooqi', 'vooqi', 'Vooqi')] });
+    }
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    passwordMock.mockImplementationOnce(async () => {
+      expect(output).toHaveBeenCalledWith(expect.stringContaining('https://vooqi.xyz/'));
+      expect(output).toHaveBeenCalledWith(expect.stringContaining('GPT-group API key'));
+      return 'test-key';
+    });
+
+    expect(await runProvidersAdd('vooqi', { addAccount })).toBe(0);
+    expect(passwordMock).toHaveBeenCalledOnce();
   });
 
   it('providers add <id> --new works even though that provider is already configured', async () => {

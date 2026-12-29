@@ -240,7 +240,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     npm: '@ai-sdk/openai-compatible',
     defaultBaseUrl: 'https://vooqi.xyz/v1',
     signupUrl: 'https://vooqi.xyz/',
-    setupNote: 'Paid third-party gateway. Use a GPT-group API key; available model IDs depend on the key permissions.',
+    setupNote: 'Paid third-party gateway. Use a GPT-group API key. Models vary by key.',
     modelSource: 'api-list',
     supported: true,
   },
