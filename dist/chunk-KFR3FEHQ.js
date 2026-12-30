@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {
   PROVIDER_TEMPLATES
-} from "./chunk-P5OTL6IU.js";
+} from "./chunk-JG22PIEW.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
@@ -5444,4 +5444,4 @@ export {
   saveToCredentialStore,
   isSecretServiceAvailable
 };
-//# sourceMappingURL=chunk-EDC36NET.js.map
+//# sourceMappingURL=chunk-KFR3FEHQ.js.map

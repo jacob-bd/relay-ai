@@ -11,7 +11,7 @@ import {
   openSdkStream,
   thinkingProviderOptions,
   upstreamHttpStatus
-} from "./chunk-L273YAVI.js";
+} from "./chunk-UHRMQSAF.js";
 import {
   MAX_MODEL_CATALOG,
   encodeToolUseId,
@@ -25,7 +25,7 @@ import {
   streamFinishError,
   withoutToolCalls,
   wrapToolInput
-} from "./chunk-EDC36NET.js";
+} from "./chunk-KFR3FEHQ.js";
 
 // src/subagent-route-registry.ts
 import { randomUUID } from "crypto";
@@ -804,4 +804,4 @@ export {
   streamAnthropicResponse,
   generateAnthropicResponse
 };
-//# sourceMappingURL=chunk-GDNIIZV3.js.map
+//# sourceMappingURL=chunk-FRMXGYYU.js.map

@@ -12,11 +12,11 @@ import {
   streamOAuth,
   withReasoningProviderOptions,
   withRequestHeaders
-} from "./chunk-LN44DYF2.js";
+} from "./chunk-E5JRSGGM.js";
 import {
   providerRefreshToken,
   reconcileCachedModelProtocol
-} from "./chunk-RTLCILI3.js";
+} from "./chunk-SLR3UXUZ.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -27,7 +27,7 @@ import {
   isStreamOnlyModel,
   openCodeGoHeaders,
   withProviderRequestDefaults
-} from "./chunk-L273YAVI.js";
+} from "./chunk-UHRMQSAF.js";
 import {
   ANTIGRAVITY_API_VERSION,
   ANTIGRAVITY_BASE_URLS,
@@ -39,10 +39,10 @@ import {
   resolveProviderOAuthAccountId,
   resolveProviderOAuthProviderData,
   routeTokenRefresh
-} from "./chunk-EDC36NET.js";
+} from "./chunk-KFR3FEHQ.js";
 import {
   getTemplateById
-} from "./chunk-P5OTL6IU.js";
+} from "./chunk-JG22PIEW.js";
 
 // src/core/antigravity-model.ts
 import { randomUUID } from "crypto";
@@ -603,4 +603,4 @@ export {
   createRelayModel,
   createRegistryModel
 };
-//# sourceMappingURL=chunk-TRU7Z47J.js.map
+//# sourceMappingURL=chunk-XITG3F7S.js.map

@@ -7,7 +7,7 @@ import {
   resolveRefreshCredential,
   skipWithCachedModels,
   syntheticTemplate
-} from "./chunk-RTLCILI3.js";
+} from "./chunk-SLR3UXUZ.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -20,7 +20,7 @@ import {
   resolveCodexClientVersion,
   savePreferences,
   wireApiKey
-} from "./chunk-L273YAVI.js";
+} from "./chunk-UHRMQSAF.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -90,10 +90,10 @@ import {
   vertexAnthropicCachedModels,
   vertexAnthropicSetupError,
   writeSecureLogLine
-} from "./chunk-EDC36NET.js";
+} from "./chunk-KFR3FEHQ.js";
 import {
   getTemplateById
-} from "./chunk-P5OTL6IU.js";
+} from "./chunk-JG22PIEW.js";
 import {
   DEFAULT_VERTEX_MODELS,
   loadVertexModelEntries,
@@ -2510,4 +2510,4 @@ export {
   addOpencodeCloudFromApiKey,
   toggleProviderEnabled
 };
-//# sourceMappingURL=chunk-RMJZPCNV.js.map
+//# sourceMappingURL=chunk-HH37K26I.js.map

@@ -28,10 +28,10 @@ import {
   streamActivity,
   streamFinishError,
   writePrivateFileAtomically
-} from "./chunk-EDC36NET.js";
+} from "./chunk-KFR3FEHQ.js";
 import {
   getTemplateById
-} from "./chunk-P5OTL6IU.js";
+} from "./chunk-JG22PIEW.js";
 import {
   getAppHome,
   getConfigPath,
@@ -3752,4 +3752,4 @@ export {
   upstreamHttpStatus,
   anthropicErrorType
 };
-//# sourceMappingURL=chunk-L273YAVI.js.map
+//# sourceMappingURL=chunk-UHRMQSAF.js.map

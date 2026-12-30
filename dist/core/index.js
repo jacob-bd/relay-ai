@@ -16,7 +16,7 @@ import {
   resolveProviderCredential,
   resolveProviderOAuthAccountId,
   toRelayRouteId
-} from "./chunk-BWGO5SU4.js";
+} from "./chunk-BOC6JDQS.js";
 import {
   getAppHome
 } from "./chunk-FNJTEW3G.js";

@@ -1,30 +1,30 @@
 #!/usr/bin/env node
 import {
   modelTestGuard
-} from "./chunk-5YTFZ3KO.js";
+} from "./chunk-OPMHNWIE.js";
 import {
   setContextWindowOverride,
   setModelNotChat
-} from "./chunk-RMJZPCNV.js";
+} from "./chunk-HH37K26I.js";
 import {
   createRegistryModel,
   createRelayModel
-} from "./chunk-TRU7Z47J.js";
+} from "./chunk-XITG3F7S.js";
 import {
   loadCoreRegistry
-} from "./chunk-LN44DYF2.js";
+} from "./chunk-E5JRSGGM.js";
 import {
   TEST_MAX_OUTPUT_TOKENS,
   cachedModelToLocal,
   isValidProbeCall,
   poolFailure
-} from "./chunk-RTLCILI3.js";
+} from "./chunk-SLR3UXUZ.js";
 import "./chunk-5HGLQHX6.js";
 import "./chunk-UR4QFFSQ.js";
 import {
   openSdkStream,
   upstreamHttpStatus
-} from "./chunk-L273YAVI.js";
+} from "./chunk-UHRMQSAF.js";
 import {
   getProviderModels,
   loadRegistry,
@@ -32,8 +32,8 @@ import {
   providerModelsById,
   resolveProviderCredential,
   streamFinishError
-} from "./chunk-EDC36NET.js";
-import "./chunk-P5OTL6IU.js";
+} from "./chunk-KFR3FEHQ.js";
+import "./chunk-JG22PIEW.js";
 import "./chunk-MOCB2MGN.js";
 import "./chunk-XEH2JMTL.js";
 
@@ -263,4 +263,4 @@ export {
   probeModel,
   testModel
 };
-//# sourceMappingURL=test-model-VEJZHQOW.js.map
+//# sourceMappingURL=test-model-Z4KAFAIL.js.map

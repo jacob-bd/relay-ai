@@ -218,6 +218,16 @@ var PROVIDER_TEMPLATES = [
     supported: true
   },
   {
+    id: "nodecode",
+    name: "Nodecode",
+    authType: "api",
+    npm: "@ai-sdk/openai-compatible",
+    defaultBaseUrl: "https://api.nodecode.ai/v1",
+    signupUrl: "https://nodecode.ai/account/keys",
+    modelSource: "api-list",
+    supported: true
+  },
+  {
     id: "deepseek",
     name: "DeepSeek",
     authType: "api",
@@ -9230,7 +9240,7 @@ function currentMemberRegistry(item, context) {
   return state.registry;
 }
 async function memberModel(item, context, signal) {
-  const { createRegistryModel: createRegistryModel2 } = await import("./model-7UTWSRGL.js");
+  const { createRegistryModel: createRegistryModel2 } = await import("./model-7HS7Q2KN.js");
   signal.throwIfAborted();
   const registry = currentMemberRegistry(item, context);
   if (!registry) return void 0;
@@ -9763,4 +9773,4 @@ export {
   loadCoreRegistry,
   listRelayModels
 };
-//# sourceMappingURL=chunk-BWGO5SU4.js.map
+//# sourceMappingURL=chunk-BOC6JDQS.js.map
