@@ -180,6 +180,12 @@ Run `relay-ai providers add vooqi` or select **Vooqi API (伍六七API)** under 
 
 This preset uses the OpenAI-compatible base URL `https://vooqi.xyz/v1` for model discovery (`/models`) and chat (`/chat/completions`). Available model IDs depend on the key permissions; use the IDs returned by the model list. Vooqi's Claude-group keys use a separate protocol and are not suitable for this preset. See the [Vooqi integration guide](https://vooqi.xyz/docs/guide.md).
 
+### Nodecode
+
+Run `relay-ai providers add nodecode` or select **Nodecode** under **Providers & Keys** in `relay-ai ui`. Enter a [Nodecode API key](https://nodecode.ai/account/keys). Nodecode charges per token from a prepaid balance.
+
+Relay uses the base URL `https://api.nodecode.ai/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` is public, so a mistyped key shows up on the first request rather than when you add the provider. The chat model is `nodecode-cyber-v1`, an uncensored DeepSeek V4.1 Flash for coding and authorized security testing. The list also includes a classifier and an image model, which are not for chat. See the [Nodecode documentation](https://nodecode.ai/docs/cyber).
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`
