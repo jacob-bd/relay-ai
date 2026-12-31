@@ -137,7 +137,7 @@ export function aliasModelId(realId: string, providerId: string, forceScoped = f
   // Numbered accounts also need their own alias, even for a direct subscription.
   const isNumberedAccount = providerKind(sanitized) !== sanitized;
   const sharesClaudeIds = sanitized.startsWith('custom-')
-    || ['vertex-anthropic', 'aigrow', 'straitly'].includes(sanitized);
+    || ['vertex-anthropic', 'aigrow', 'straitly', 'aiapi-network'].includes(sanitized);
   if (!forceScoped && realId.startsWith('claude-') && !sharesClaudeIds && !isNumberedAccount) return realId;
   return `anthropic-${sanitized}__${realId}`;
 }
