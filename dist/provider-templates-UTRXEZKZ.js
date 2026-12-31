@@ -8,7 +8,7 @@ import {
   listSupportedTemplates,
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
-} from "./chunk-JG22PIEW.js";
+} from "./chunk-6TYSN7KG.js";
 export {
   PROVIDER_TEMPLATES,
   filterTemplates,
@@ -19,4 +19,4 @@ export {
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
 };
-//# sourceMappingURL=provider-templates-UBAHZVTF.js.map
+//# sourceMappingURL=provider-templates-UTRXEZKZ.js.map

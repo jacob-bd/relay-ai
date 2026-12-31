@@ -4,7 +4,7 @@
 
 ### Added
 
-- **AI API (aiapi.network).** Add this prepaid provider with `relay-ai providers add aiapi-network` or in **Providers & Keys** to load the models available to your key.
+- **AI API (aiapi.network).** Add this prepaid provider with `relay-ai providers add aiapi-network` or in **Providers & Keys**. You can select the same Claude model separately through AI API and Anthropic. Thanks to [@deepa-wagent](https://github.com/deepa-wagent) for [PR #114](https://github.com/jacob-bd/relay-ai/pull/114).
 - **Nodecode.** Add this prepaid provider with `relay-ai providers add nodecode` or in **Providers & Keys**. Choose Cyber v1 for chat. Nodecode checks your key on the first request. Thanks to [@ThomShark](https://github.com/ThomShark) for [PR #113](https://github.com/jacob-bd/relay-ai/pull/113).
 - **Vooqi API (伍六七API).** Add this paid gateway with `relay-ai providers add vooqi` or in **Providers & Keys**. Use a GPT-group API key to list the models you can access. Thanks to [@feng2026-3](https://github.com/feng2026-3) for [PR #112](https://github.com/jacob-bd/relay-ai/pull/112).
 

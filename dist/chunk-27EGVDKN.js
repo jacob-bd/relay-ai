@@ -2,7 +2,7 @@
 import {
   buildIntelligenceLookup,
   loadIntelligenceCache
-} from "./chunk-S54X3O2O.js";
+} from "./chunk-UPUK6LES.js";
 import {
   clearDisabledPoolMember,
   clearPoolMemberHealth,
@@ -10,13 +10,13 @@ import {
   disabledPoolMembers,
   memberEndpointRevision,
   recordTestPoolFailure
-} from "./chunk-JUTZSHK5.js";
+} from "./chunk-XJHDL6VG.js";
 import {
   modelTestGuard
-} from "./chunk-OPMHNWIE.js";
+} from "./chunk-LHSA4TXX.js";
 import {
   recordModelTestResult
-} from "./chunk-HH37K26I.js";
+} from "./chunk-D4MSFU6I.js";
 import {
   fetchPoolCatalog,
   groupPoolActivity,
@@ -27,7 +27,7 @@ import {
   readPoolActivity,
   summarizePoolEvents,
   verifyConfiguredPoolMember
-} from "./chunk-SLR3UXUZ.js";
+} from "./chunk-JE6YAWQC.js";
 import {
   addFreePoolMember,
   currentPoolReceipt,
@@ -38,7 +38,7 @@ import {
   poolModelRevision,
   removeFreePoolMember,
   savePreferences
-} from "./chunk-UHRMQSAF.js";
+} from "./chunk-J72CTSMU.js";
 import {
   classifyFreeStatus,
   guessModelKindFromName,
@@ -48,7 +48,7 @@ import {
   readBody,
   responseAbortSignal,
   sendJson
-} from "./chunk-KFR3FEHQ.js";
+} from "./chunk-GPULY6JV.js";
 
 // src/ui/pool-api.ts
 var verifying = /* @__PURE__ */ new Set();
@@ -600,4 +600,4 @@ export {
   handlePoolApi,
   poolView
 };
-//# sourceMappingURL=chunk-HE4PL3XP.js.map
+//# sourceMappingURL=chunk-27EGVDKN.js.map

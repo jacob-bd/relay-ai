@@ -4,7 +4,7 @@ import {
   invalidateUiPoolMember,
   recordUiPoolTestFailure,
   verifyUiPoolMember
-} from "./chunk-HE4PL3XP.js";
+} from "./chunk-27EGVDKN.js";
 import {
   AA_SITE_URL,
   IntelligenceError,
@@ -14,7 +14,7 @@ import {
   loadIntelligenceCache,
   refreshIntelligence,
   removeIntelligence
-} from "./chunk-S54X3O2O.js";
+} from "./chunk-UPUK6LES.js";
 import {
   addProviderFromTemplate,
   buildDedupedModelRows,
@@ -48,8 +48,8 @@ import {
   subscriptionOAuthRiskLines,
   summarizeServerProviders,
   supportsClaudeTransparentMode
-} from "./chunk-HTOKVO2U.js";
-import "./chunk-JUTZSHK5.js";
+} from "./chunk-5GOVFZKP.js";
+import "./chunk-XJHDL6VG.js";
 import {
   DEFAULT_SERVER_UI_PORT,
   checkExistingServer,
@@ -60,11 +60,11 @@ import {
   removeOwnUiLock,
   writeUiLock
 } from "./chunk-K3VLZXMD.js";
-import "./chunk-FRMXGYYU.js";
+import "./chunk-CCRRE3YJ.js";
 import {
   modelTestGuard,
   recordCompletedTest
-} from "./chunk-OPMHNWIE.js";
+} from "./chunk-LHSA4TXX.js";
 import {
   TRUST_SYSTEM_CERTS_NOTICE,
   addCustomEndpointProvider,
@@ -86,18 +86,18 @@ import {
   setModelMarkedFree,
   setModelsHidden,
   updateCustomEndpointProvider
-} from "./chunk-HH37K26I.js";
+} from "./chunk-D4MSFU6I.js";
 import {
   currentCatalogReceipts,
   poolCatalogEntry
-} from "./chunk-E5JRSGGM.js";
+} from "./chunk-MNH6N56A.js";
 import {
   blacklistAgentForTarget,
   clearPoolActivity,
   fetchProviderCatalog,
   providersForCodexSubagents,
   providersForTarget
-} from "./chunk-SLR3UXUZ.js";
+} from "./chunk-JE6YAWQC.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -127,7 +127,7 @@ import {
   setServerListenMode,
   setServerMaskGatewayIds,
   setTrustSystemCertificates
-} from "./chunk-UHRMQSAF.js";
+} from "./chunk-J72CTSMU.js";
 import {
   BACKENDS,
   CODEX_SUBAGENT_MODEL_CAP,
@@ -176,14 +176,14 @@ import {
   supportsAdditionalOAuthAccounts,
   supportsManualModels,
   writeSecureLogLine
-} from "./chunk-KFR3FEHQ.js";
+} from "./chunk-GPULY6JV.js";
 import {
   getTemplateById,
   listAccountTemplates,
   listAddableTemplates,
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
-} from "./chunk-JG22PIEW.js";
+} from "./chunk-6TYSN7KG.js";
 import "./chunk-MOCB2MGN.js";
 import "./chunk-XEH2JMTL.js";
 
@@ -1273,7 +1273,7 @@ async function handleMeasureContextWindow(req, res) {
     if (!res.writableEnded) controller.abort();
   });
   try {
-    const { checkContextWindow } = await import("./test-model-Z4KAFAIL.js");
+    const { checkContextWindow } = await import("./test-model-YSE2TBJL.js");
     if (controller.signal.aborted || !guard.canMeasure()) {
       if (!res.destroyed) sendJson(res, 200, { ok: false, error: "Model changed during context check." });
       return;
@@ -1304,7 +1304,7 @@ async function handleManualModel(req, res, action) {
     return;
   }
   try {
-    const { addManualModel, removeManualModel } = await import("./manual-models-AWHVF6EK.js");
+    const { addManualModel, removeManualModel } = await import("./manual-models-HT4BMEZ3.js");
     const result = action === "add" ? await addManualModel({
       providerId: providerId.trim(),
       modelId: modelId.trim(),
@@ -1541,7 +1541,7 @@ async function handleAddProvider(req, res) {
       sendJson(res, 400, { error: "templateId required" });
       return;
     }
-    const { listSupportedTemplates, listAccountTemplates: listAccountTemplates2 } = await import("./provider-templates-UBAHZVTF.js");
+    const { listSupportedTemplates, listAccountTemplates: listAccountTemplates2 } = await import("./provider-templates-UTRXEZKZ.js");
     const addAccount = body.addAccount === true;
     const template = (addAccount ? listAccountTemplates2() : listSupportedTemplates()).find((t) => t.id === templateId) ?? (addAccount ? listSupportedTemplates().find((t) => t.id === templateId) : void 0);
     if (!template) {
@@ -1640,7 +1640,7 @@ async function handleTestModel(req, res) {
     const initial = parseFreePool(loadPreferences().freePool);
     const startedAt = Date.now();
     const guard = modelTestGuard(member);
-    const { testModel } = await import("./test-model-Z4KAFAIL.js");
+    const { testModel } = await import("./test-model-YSE2TBJL.js");
     const result = await testModel(member.providerId, member.modelId, controller.signal);
     const sameTest = result.ok && result.toolsPassed ? guard.canProbe : guard.canRecord;
     const current = () => memberUnchanged(member, initial, loadPreferences().freePool) && sameTest();
@@ -1656,7 +1656,7 @@ async function handleTestModel(req, res) {
         if (provider && cachedModel) {
           const probeAllowed = guard.measureAllowed;
           if (probeAllowed || providerKind(provider.id) === "ollama") {
-            const { checkContextWindow } = await import("./test-model-Z4KAFAIL.js");
+            const { checkContextWindow } = await import("./test-model-YSE2TBJL.js");
             context = await checkContextWindow(provider.id, member.modelId, controller.signal, { lookupOnly: !probeAllowed });
           }
         }
@@ -1751,13 +1751,13 @@ async function handleIntelligenceKey(req, res) {
       sendJson(res, 400, { ok: false, error: "Paste your Artificial Analysis API key." });
       return;
     }
-    const { fetchIntelligenceScores, saveIntelligenceKey: save } = await import("./artificial-analysis-HIHQQLIC.js");
+    const { fetchIntelligenceScores, saveIntelligenceKey: save } = await import("./artificial-analysis-67LKRN2Z.js");
     const cache = await fetchIntelligenceScores(key);
     if (!await save(key)) {
       sendJson(res, 200, { ok: false, error: "Could not store the key in the system credential store." });
       return;
     }
-    const { writeIntelligenceCache } = await import("./artificial-analysis-HIHQQLIC.js");
+    const { writeIntelligenceCache } = await import("./artificial-analysis-67LKRN2Z.js");
     writeIntelligenceCache(cache);
     sendJson(res, 200, { ok: true, ...await intelligenceStatusBody() });
   } catch (err) {
@@ -2725,4 +2725,4 @@ export {
   runUiCommand,
   stopUiServer
 };
-//# sourceMappingURL=ui-command-NUXYQ23M.js.map
+//# sourceMappingURL=ui-command-X5VVJNYJ.js.map

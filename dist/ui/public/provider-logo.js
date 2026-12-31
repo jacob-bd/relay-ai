@@ -14,6 +14,7 @@ const PROVIDER_INLINE_SVGS = {
 
 const PROVIDER_LOGO_URLS = {
   a2agent: 'icon-a2agent.png', // Official asset: https://a2agent.me/logo.png
+  'aiapi-network': 'icon-aiapi-network.svg', // Official asset: https://aiapi.network/brand/icon.svg
   zen: 'https://opencode.ai/favicon.ico',
   go: 'https://opencode.ai/favicon.ico',
   anthropic: 'https://cdn.simpleicons.org/anthropic/ffffff',

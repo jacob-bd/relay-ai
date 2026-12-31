@@ -228,6 +228,17 @@ var PROVIDER_TEMPLATES = [
     supported: true
   },
   {
+    id: "aiapi-network",
+    name: "AI API (aiapi.network)",
+    shortName: "AI API",
+    authType: "api",
+    npm: "@ai-sdk/openai-compatible",
+    defaultBaseUrl: "https://api.aiapi.network/v1",
+    signupUrl: "https://aiapi.network/keys",
+    modelSource: "api-list",
+    supported: true
+  },
+  {
     id: "deepseek",
     name: "DeepSeek",
     authType: "api",
@@ -9240,7 +9251,7 @@ function currentMemberRegistry(item, context) {
   return state.registry;
 }
 async function memberModel(item, context, signal) {
-  const { createRegistryModel: createRegistryModel2 } = await import("./model-7HS7Q2KN.js");
+  const { createRegistryModel: createRegistryModel2 } = await import("./model-XJ5YJB2N.js");
   signal.throwIfAborted();
   const registry = currentMemberRegistry(item, context);
   if (!registry) return void 0;
@@ -9773,4 +9784,4 @@ export {
   loadCoreRegistry,
   listRelayModels
 };
-//# sourceMappingURL=chunk-BOC6JDQS.js.map
+//# sourceMappingURL=chunk-DXYGZUGV.js.map

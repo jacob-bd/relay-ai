@@ -219,6 +219,17 @@ var PROVIDER_TEMPLATES = [
     supported: true
   },
   {
+    id: "aiapi-network",
+    name: "AI API (aiapi.network)",
+    shortName: "AI API",
+    authType: "api",
+    npm: "@ai-sdk/openai-compatible",
+    defaultBaseUrl: "https://api.aiapi.network/v1",
+    signupUrl: "https://aiapi.network/keys",
+    modelSource: "api-list",
+    supported: true
+  },
+  {
     id: "deepseek",
     name: "DeepSeek",
     authType: "api",
@@ -606,4 +617,4 @@ export {
   getTemplateById,
   filterTemplates
 };
-//# sourceMappingURL=chunk-JG22PIEW.js.map
+//# sourceMappingURL=chunk-6TYSN7KG.js.map

@@ -8,7 +8,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-FRMXGYYU.js";
+} from "./chunk-CCRRE3YJ.js";
 import {
   COMMANDCODE_BASE_URL,
   addOpencodeCloudFromApiKey,
@@ -19,7 +19,7 @@ import {
   filterVertexModelsByAccess,
   refreshProviderModels,
   validateClinePassApiKey
-} from "./chunk-HH37K26I.js";
+} from "./chunk-D4MSFU6I.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -36,7 +36,7 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-E5JRSGGM.js";
+} from "./chunk-MNH6N56A.js";
 import {
   PoolHealthStore,
   createPoolLanguageModel,
@@ -54,7 +54,7 @@ import {
   resolveLocalProviderApiKey,
   retryPoolFailure,
   toOAuthRegistryId
-} from "./chunk-SLR3UXUZ.js";
+} from "./chunk-JE6YAWQC.js";
 import {
   anthropicErrorType,
   createLanguageModel,
@@ -87,7 +87,7 @@ import {
   setServerListenMode,
   setServerMaskGatewayIds,
   upstreamHttpStatus
-} from "./chunk-UHRMQSAF.js";
+} from "./chunk-J72CTSMU.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -175,11 +175,11 @@ import {
   withoutToolCalls,
   wrapToolInput,
   writeSecureLogLine
-} from "./chunk-KFR3FEHQ.js";
+} from "./chunk-GPULY6JV.js";
 import {
   getTemplateById,
   supportsAdditionalApiAccounts
-} from "./chunk-JG22PIEW.js";
+} from "./chunk-6TYSN7KG.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
@@ -3184,7 +3184,7 @@ function anthropicError(res, status, message) {
 function aliasModelId(realId, providerId, forceScoped = false) {
   const sanitized = providerId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   const isNumberedAccount = providerKind(sanitized) !== sanitized;
-  const sharesClaudeIds = sanitized.startsWith("custom-") || ["vertex-anthropic", "aigrow", "straitly"].includes(sanitized);
+  const sharesClaudeIds = sanitized.startsWith("custom-") || ["vertex-anthropic", "aigrow", "straitly", "aiapi-network"].includes(sanitized);
   if (!forceScoped && realId.startsWith("claude-") && !sharesClaudeIds && !isNumberedAccount) return realId;
   return `anthropic-${sanitized}__${realId}`;
 }
@@ -4661,8 +4661,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-EO2JR556.js"),
-      import("./pool-model-GQK6LDDG.js")
+      import("./model-VSFPNG5V.js"),
+      import("./pool-model-ESMUZHQ5.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     if (signal.aborted) return;
@@ -7746,4 +7746,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-HTOKVO2U.js.map
+//# sourceMappingURL=chunk-5GOVFZKP.js.map
