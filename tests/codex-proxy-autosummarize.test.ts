@@ -46,6 +46,7 @@ function fakeModel(behavior: { mainFails?: number | 'always'; summaryFails?: boo
 }
 
 const route = { modelId: 'vertex-anthropic__claude-opus-5-5', npm: '@ai-sdk/google-vertex/anthropic', apiKey: 'x', upstreamModelId: 'claude-opus-5-5', providerId: 'vertex-anthropic', contextWindow: 20_000 };
+const goRoute = { modelId: 'go__deepseek-v4.1-flash', npm: '@ai-sdk/openai-compatible', apiKey: 'x', upstreamModelId: 'deepseek-v4.1-flash', providerId: 'go', contextWindow: 20_000 };
 const env = { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>cwd</environment_context>' }] };
 function history(pairs: number, size = 1_000) {
   const items: unknown[] = [env];
@@ -69,9 +70,9 @@ let handle: CodexProxyHandle | undefined;
 beforeEach(() => { __resetContextBudgetForTests(); __resetAutoSummarizeForTests(); });
 afterEach(() => { handle?.close(); handle = undefined; delete process.env.RELAY_AI_AUTO_SUMMARIZE; vi.mocked(createLanguageModel).mockReset(); });
 
-async function start(model: MockLanguageModelV4) {
+async function start(model: MockLanguageModelV4, selectedRoute = route) {
   vi.mocked(createLanguageModel).mockResolvedValue(model as never);
-  handle = await startCodexProxy([route as never], { requireAuth: false });
+  handle = await startCodexProxy([selectedRoute], { requireAuth: false });
 }
 
 async function post(input: unknown[], extra: Record<string, unknown> = {}, session = 'conv-1') {
@@ -91,6 +92,18 @@ describe('Codex proxy auto-summarize (#94/#95)', () => {
     expect(rec.summary.length).toBeGreaterThanOrEqual(1);
     expect(textOf(rec.main[0]!)).toContain('[Summary of earlier conversation]');
     expect(textOf(rec.main[0]!)).toContain('<environment_context>');
+    expect(events.filter(e => e.event === 'response.completed')).toHaveLength(1);
+  });
+
+  it('shares the generated OpenCode Go session across HTTP summary chunks and the retried turn', async () => {
+    const { model, rec } = fakeModel({ mainFails: 1 });
+    await start(model, goRoute);
+    const events = await post(history(40), { model: goRoute.modelId }, '');
+    expect(rec.summary.length).toBeGreaterThan(1);
+    expect(rec.main).toHaveLength(2);
+    const sessions = model.doStreamCalls.map(call => call.headers?.['x-opencode-session']);
+    expect(sessions[0]).toMatch(/^relay-/);
+    expect(new Set(sessions).size).toBe(1);
     expect(events.filter(e => e.event === 'response.completed')).toHaveLength(1);
   });
 
@@ -163,9 +176,12 @@ describe('Codex proxy auto-summarize (#94/#95)', () => {
     expect(JSON.stringify(rec.tools[0])).toContain('create_issue');
   });
 
-  it('WS follow-up turn reuses the summary', async () => {
+  it.each([
+    { wsRoute: route, goSession: undefined },
+    { wsRoute: goRoute, goSession: 'ws-conv' },
+  ])('keeps the correct session on WS summary calls and reuses the summary for $wsRoute.providerId', async ({ wsRoute, goSession }) => {
     const { model, rec } = fakeModel();
-    await start(model);
+    await start(model, wsRoute);
     const client = new WebSocket(`ws://127.0.0.1:${handle!.port}/v1/responses`, { headers: { session_id: 'ws-conv' } });
     await new Promise(r => client.once('open', r));
     const completed = () => new Promise<Record<string, unknown>>(resolve => {
@@ -176,16 +192,17 @@ describe('Codex proxy auto-summarize (#94/#95)', () => {
       client.on('message', onMessage);
     });
     let done = completed();
-    client.send(JSON.stringify({ type: 'response.create', model: route.modelId, input: history(40) }));
+    client.send(JSON.stringify({ type: 'response.create', model: wsRoute.modelId, input: history(40) }));
     const first = await done;
     const summaryCalls = rec.summary.length;
     expect(summaryCalls).toBeGreaterThanOrEqual(1);
     done = completed();
-    client.send(JSON.stringify({ type: 'response.create', model: route.modelId, previous_response_id: first.id, input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'follow-up' }] }] }));
+    client.send(JSON.stringify({ type: 'response.create', model: wsRoute.modelId, previous_response_id: first.id, input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'follow-up' }] }] }));
     await done;
+    client.terminate();
     expect(rec.summary.length).toBe(summaryCalls);
     expect(textOf(rec.main[rec.main.length - 1]!)).toContain('[Summary of earlier conversation]');
-    client.terminate();
+    for (const call of model.doStreamCalls) expect(call.headers?.['x-opencode-session']).toBe(goSession);
   }, 20_000);
 });
 
@@ -294,7 +311,7 @@ describe('review fixes (proxy)', () => {
     const { prepareRelayBody } = await import('../src/codex-proxy.js');
     const { estimateResponsesBodyChars } = await import('../src/codex-context-budget.js');
     const { model } = fakeModel();
-    const ctx = { route: route as never, languageModel: model as never, key: 'edge', label: 'l', log: () => {} };
+    const ctx = { route: route as never, languageModel: model as never, requestHeaders: undefined, key: 'edge', label: 'l', log: () => {} };
     const limit = 20_000 * 3;
     let items = history(40);
     await prepareRelayBody({ input: items }, ctx);

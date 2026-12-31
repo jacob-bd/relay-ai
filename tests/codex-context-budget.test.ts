@@ -66,6 +66,9 @@ describe('parseContextOverflow', () => {
   it('reads Anthropic token counts', () => {
     expect(parseContextOverflow('prompt is too long: 1207698 tokens > 1000000 maximum')).toEqual({ actualTokens: 1207698, maxTokens: 1000000 });
   });
+  it('recognises the OpenCode Go refusal without token counts', () => {
+    expect(parseContextOverflow("Your request resulted in more tokens than this model's maximum context length allows. Please reduce the length of the messages or run compaction. (HTTP 400)")).toEqual({});
+  });
   it('recognises OpenAI, Gemini, and generic wording', () => {
     expect(parseContextOverflow("This model's maximum context length is 128000 tokens. However, your messages resulted in 130000 tokens")).toEqual({ maxTokens: 128000, actualTokens: 130000 });
     expect(parseContextOverflow('error code context_length_exceeded')).toEqual({});

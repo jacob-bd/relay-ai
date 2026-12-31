@@ -632,6 +632,8 @@ function mergeTools(existing: unknown, extra: ResponsesTool[]): unknown {
 export interface RelayBodyContext {
   route: CodexProxyRoute;
   languageModel: LanguageModel;
+  /** Reuse the turn's upstream headers, including any generated OpenCode Go session. */
+  requestHeaders: CodexSdkCallParams['headers'];
   key: string;
   label: string;
   log: (line: string) => void;
@@ -723,7 +725,10 @@ export async function prepareRelayBody(
       chunkChars: Math.floor(SUMMARY_CHUNK_RATIO * window * ratio),
       summaryReserveChars: Math.floor(SUMMARY_RESERVE_TOKENS * ratio),
       reason,
-      summarize: (transcript, previousSummary) => collectSummaryText(ctx.languageModel, buildSummaryParams(transcript, previousSummary), ctx.signal),
+      summarize: (transcript, previousSummary) => collectSummaryText(ctx.languageModel, {
+        ...buildSummaryParams(transcript, previousSummary),
+        headers: ctx.requestHeaders,
+      }, ctx.signal),
     });
     next = { ...next, input: result.input, tools: mergeTools(next.tools, result.hoistedTools) };
     if (next.tools === undefined) delete next.tools;
@@ -1308,9 +1313,9 @@ export async function startCodexProxy(
           };
           let retryKind: RelayRetryKind | undefined;
           const prepare = (attempt: number) => prepareRelayBody(routedBody, {
-            route, languageModel, key: budgetKey, label, log, signal,
+            route, languageModel, requestHeaders, key: budgetKey, label, log, signal,
             force: attempt > 0 && retryKind === 'context', forceImages: attempt > 0 && retryKind === 'image',
-                stripImages: attempt > 0 && retryKind === 'no-image',
+            stripImages: attempt > 0 && retryKind === 'no-image',
           });
 
           if (body.stream) {
@@ -2065,7 +2070,7 @@ export async function startCodexProxy(
             let retryKind: RelayRetryKind | undefined;
             for (let attempt = 0; attempt < 2; attempt++) {
               const prepared = await prepareRelayBody(routedBody, {
-                route, languageModel, key: budgetKey, label, log, signal: socketAbort.signal,
+                route, languageModel, requestHeaders, key: budgetKey, label, log, signal: socketAbort.signal,
                 force: attempt > 0 && retryKind === 'context', forceImages: attempt > 0 && retryKind === 'image',
                 stripImages: attempt > 0 && retryKind === 'no-image',
               });

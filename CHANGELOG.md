@@ -1,12 +1,20 @@
 # Changelog
 
-## [Unreleased]
+## [0.23.1] - 2026-12-31
 
 ### Added
 
 - **AI API (aiapi.network).** Add this prepaid provider with `relay-ai providers add aiapi-network` or in **Providers & Keys**. You can select the same Claude model separately through AI API and Anthropic. Thanks to [@deepa-wagent](https://github.com/deepa-wagent) for [PR #114](https://github.com/jacob-bd/relay-ai/pull/114).
 - **Nodecode.** Add this prepaid provider with `relay-ai providers add nodecode` or in **Providers & Keys**. Choose Cyber v1 for chat. Nodecode checks your key on the first request. Thanks to [@ThomShark](https://github.com/ThomShark) for [PR #113](https://github.com/jacob-bd/relay-ai/pull/113).
 - **Vooqi API (伍六七API).** Add this paid gateway with `relay-ai providers add vooqi` or in **Providers & Keys**. Use a GPT-group API key to list the models you can access. Thanks to [@feng2026-3](https://github.com/feng2026-3) for [PR #112](https://github.com/jacob-bd/relay-ai/pull/112).
+
+### Changed
+
+- **Model catalog.** Refreshed the bundled models.dev catalog for pricing, context limits and reasoning levels.
+
+### Fixed
+
+- **Long Codex conversations on OpenCode Go.** Relay now sends the required session ID when summarizing earlier messages for Codex and its sub-agents. If Go reports that a request exceeds the model's context limit, Relay recognizes the error and tries to shorten the conversation before retrying once.
 
 ## [0.23.0] - 2026-12-28
 

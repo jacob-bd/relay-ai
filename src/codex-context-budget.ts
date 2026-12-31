@@ -103,6 +103,7 @@ export function parseContextOverflow(message: string): { actualTokens?: number; 
   if (openai) return { maxTokens: num(openai[1]), actualTokens: num(openai[2]) };
   const gemini = message.match(/input token count \((\d+)\) exceeds the maximum number of tokens allowed \((\d+)\)/i);
   if (gemini) return { actualTokens: num(gemini[1]), maxTokens: num(gemini[2]) };
+  if (/more tokens than this model['’]s maximum context length allows/i.test(message)) return {};
   if (/context_length_exceeded|exceeds the maximum number of tokens|input is too long|exceeds the context window|prompt is too long/i.test(message)) {
     return {};
   }
