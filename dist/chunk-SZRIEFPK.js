@@ -15,7 +15,7 @@ import {
   recordPoolActivity,
   resolveLocalProviderApiKey,
   retryPoolFailure
-} from "./chunk-JE6YAWQC.js";
+} from "./chunk-3GULIITV.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -38,7 +38,7 @@ import {
   runCodexCommandSync,
   sameMember,
   thinkingProviderOptions
-} from "./chunk-J72CTSMU.js";
+} from "./chunk-Y3IOKZOP.js";
 import {
   REGISTRY_SCHEMA_VERSION,
   copilotPlanTier,
@@ -65,7 +65,7 @@ import {
   streamActivity,
   streamFinishError,
   stripGoogleModelPrefix
-} from "./chunk-GPULY6JV.js";
+} from "./chunk-MI4SMB2F.js";
 
 // src/core/pool-model.ts
 import { randomUUID as randomUUID2 } from "crypto";
@@ -578,6 +578,7 @@ function parseContextOverflow(message) {
   if (openai) return { maxTokens: num(openai[1]), actualTokens: num(openai[2]) };
   const gemini = message.match(/input token count \((\d+)\) exceeds the maximum number of tokens allowed \((\d+)\)/i);
   if (gemini) return { actualTokens: num(gemini[1]), maxTokens: num(gemini[2]) };
+  if (/more tokens than this model['’]s maximum context length allows/i.test(message)) return {};
   if (/context_length_exceeded|exceeds the maximum number of tokens|input is too long|exceeds the context window|prompt is too long/i.test(message)) {
     return {};
   }
@@ -3330,7 +3331,7 @@ function currentMemberRegistry(item, context) {
   return state.registry;
 }
 async function memberModel(item, context, signal) {
-  const { createRegistryModel } = await import("./model-VSFPNG5V.js");
+  const { createRegistryModel } = await import("./model-EH6UJGLY.js");
   signal.throwIfAborted();
   const registry = currentMemberRegistry(item, context);
   if (!registry) return void 0;
@@ -3628,4 +3629,4 @@ export {
   parseRelayRouteId,
   loadCoreRegistry
 };
-//# sourceMappingURL=chunk-MNH6N56A.js.map
+//# sourceMappingURL=chunk-SZRIEFPK.js.map

@@ -78,10 +78,10 @@ import {
   upstreamModelId,
   waitForCodexAppQuit,
   windowsMainExecutableCandidates
-} from "./chunk-5GOVFZKP.js";
+} from "./chunk-IVI7ETPM.js";
 import {
   warnDisabledPoolMembers
-} from "./chunk-XJHDL6VG.js";
+} from "./chunk-SB7YDKOD.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
@@ -89,8 +89,8 @@ import "./chunk-K3VLZXMD.js";
 import {
   addManualModel,
   removeManualModel
-} from "./chunk-NJP7DXI4.js";
-import "./chunk-CCRRE3YJ.js";
+} from "./chunk-26DKZUBG.js";
+import "./chunk-OCSWC34S.js";
 import {
   TRUST_SYSTEM_CERTS_NOTICE,
   UNTRUSTED_CERTIFICATE_CODE,
@@ -117,7 +117,7 @@ import {
   toggleProviderEnabled,
   updateCustomEndpointProvider,
   zenRegistryStub
-} from "./chunk-D4MSFU6I.js";
+} from "./chunk-R3CBYUR4.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -174,7 +174,7 @@ import {
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-MNH6N56A.js";
+} from "./chunk-SZRIEFPK.js";
 import {
   PoolHealthStore,
   buildAntigravityRoutes,
@@ -216,7 +216,7 @@ import {
   routableModelsForTarget,
   syntheticTemplate,
   toOAuthRegistryId
-} from "./chunk-JE6YAWQC.js";
+} from "./chunk-3GULIITV.js";
 import {
   validateCustomEndpointUrl
 } from "./chunk-5HGLQHX6.js";
@@ -253,7 +253,7 @@ import {
   thinkingProviderOptions,
   upstreamHttpStatus,
   withAnthropicThinkingDisplay
-} from "./chunk-J72CTSMU.js";
+} from "./chunk-Y3IOKZOP.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -350,7 +350,7 @@ import {
   vertexModelDisplayName,
   wrapToolInput,
   writeSecureLogLine
-} from "./chunk-GPULY6JV.js";
+} from "./chunk-MI4SMB2F.js";
 import {
   filterTemplates,
   getTemplateById,
@@ -3543,7 +3543,7 @@ async function runModelContextMenu(providerId, model) {
     if (choice === "test") {
       const spinner10 = p8.spinner();
       spinner10.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-YSE2TBJL.js");
+      const { testModel } = await import("./test-model-SO2IRQS7.js");
       const result = await testModel(providerId, current.id);
       spinner10.stop("");
       if (!result.ok) {
@@ -5070,7 +5070,10 @@ async function prepareRelayBody(body, ctx) {
       chunkChars: Math.floor(SUMMARY_CHUNK_RATIO * window * ratio),
       summaryReserveChars: Math.floor(SUMMARY_RESERVE_TOKENS * ratio),
       reason,
-      summarize: (transcript, previousSummary) => collectSummaryText(ctx.languageModel, buildSummaryParams(transcript, previousSummary), ctx.signal)
+      summarize: (transcript, previousSummary) => collectSummaryText(ctx.languageModel, {
+        ...buildSummaryParams(transcript, previousSummary),
+        headers: ctx.requestHeaders
+      }, ctx.signal)
     });
     next = { ...next, input: result.input, tools: mergeTools(next.tools, result.hoistedTools) };
     if (next.tools === void 0) delete next.tools;
@@ -5617,6 +5620,7 @@ async function startCodexProxy(routes, options = {}) {
           const prepare = (attempt) => prepareRelayBody(routedBody, {
             route,
             languageModel,
+            requestHeaders,
             key: budgetKey,
             label,
             log: log14,
@@ -6369,6 +6373,7 @@ data: ${JSON.stringify({ error: { message: `Unknown model: ${modelId}` } })}
                 const prepared = await prepareRelayBody(routedBody, {
                   route,
                   languageModel,
+                  requestHeaders,
                   key: budgetKey,
                   label,
                   log: log14,
@@ -18437,7 +18442,7 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-X5VVJNYJ.js");
+      const { stopUiServer } = await import("./ui-command-7LM4H4MH.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
@@ -18450,11 +18455,11 @@ Options:
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-X5VVJNYJ.js");
+    const { runUiCommand } = await import("./ui-command-7LM4H4MH.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-DLEQDLWL.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-F4RFM4IJ.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;
