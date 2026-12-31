@@ -255,6 +255,17 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     supported: true,
   },
   {
+    id: 'aiapi-network',
+    name: 'AI API (aiapi.network)',
+    shortName: 'AI API',
+    authType: 'api',
+    npm: '@ai-sdk/openai-compatible',
+    defaultBaseUrl: 'https://api.aiapi.network/v1',
+    signupUrl: 'https://aiapi.network/keys',
+    modelSource: 'api-list',
+    supported: true,
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     authType: 'api',

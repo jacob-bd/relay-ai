@@ -186,6 +186,12 @@ Run `relay-ai providers add nodecode` or select **Nodecode** under **Providers &
 
 Relay uses the base URL `https://api.nodecode.ai/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` is public, so a mistyped key shows up on the first request rather than when you add the provider. The chat model is `nodecode-cyber-v1`, an uncensored DeepSeek V4.1 Flash for coding and authorized security testing. The list also includes a classifier and an image model, which are not for chat. See the [Nodecode documentation](https://nodecode.ai/docs/cyber).
 
+### AI API (aiapi.network)
+
+Run `relay-ai providers add aiapi-network` or select **AI API (aiapi.network)** under **Providers & Keys** in `relay-ai ui`. Enter an [AI API key](https://aiapi.network/keys). AI API charges per token from a prepaid balance.
+
+Relay uses the base URL `https://api.aiapi.network/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` needs the key, so a mistyped key shows up when you add the provider. Use model IDs exactly as listed, such as `deepseek-v4.1-flash`, `glm-5.3-flash` or `gpt-6.1-terra`. The list also includes image, video, speech, music and embedding models, which are not for chat. Relay keeps AI API's `claude-*` models separate from an Anthropic account. See the [AI API documentation](https://docs.aiapi.network).
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`

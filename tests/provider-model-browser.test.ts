@@ -102,6 +102,13 @@ describe('provider model browser', () => {
     expect(logo.subarray(1, 4).toString()).toBe('PNG');
   });
 
+  it('uses the bundled AI API logo', async () => {
+    const { providerLogoHtml } = await loadProviderLogoHelpers();
+    expect(providerLogoHtml('aiapi-network', 'AI API (aiapi.network)')).toContain('src="icon-aiapi-network.svg"');
+    const logo = readFileSync(new URL('../src/ui/public/icon-aiapi-network.svg', import.meta.url), 'utf8');
+    expect(logo.startsWith('<svg')).toBe(true);
+  });
+
   it('uses the official Qwen mark for both Qwen Cloud billing providers', async () => {
     const { providerLogoHtml } = await loadProviderLogoHelpers();
 
