@@ -109,6 +109,13 @@ describe('provider model browser', () => {
     expect(logo.startsWith('<svg')).toBe(true);
   });
 
+  it('uses the bundled Voight logo', async () => {
+    const { providerLogoHtml } = await loadProviderLogoHelpers();
+    expect(providerLogoHtml('voight', 'Voight')).toContain('src="icon-voight.svg"');
+    const logo = readFileSync(new URL('../src/ui/public/icon-voight.svg', import.meta.url), 'utf8');
+    expect(logo.startsWith('<svg')).toBe(true);
+  });
+
   it('uses the official Qwen mark for both Qwen Cloud billing providers', async () => {
     const { providerLogoHtml } = await loadProviderLogoHelpers();
 

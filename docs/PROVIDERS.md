@@ -192,6 +192,12 @@ Run `relay-ai providers add aiapi-network` or select **AI API (aiapi.network)** 
 
 Relay uses the base URL `https://api.aiapi.network/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` needs the key, so a mistyped key shows up when you add the provider. Use model IDs exactly as listed, such as `deepseek-v4.1-flash`, `glm-5.3-flash` or `gpt-6.1-terra`. The list also includes image, video, speech, music and embedding models, which are not for chat. Relay keeps AI API's `claude-*` models separate from an Anthropic account. See the [AI API documentation](https://docs.aiapi.network).
 
+### Voight
+
+Run `relay-ai providers add voight` or select **Voight** under **Providers & Keys** in `relay-ai ui`. Enter a [Voight API key](https://dashboard.voight.xyz/keys). Voight charges per token from a prepaid balance.
+
+Relay uses the base URL `https://gateway.voight.xyz/v1` for model discovery (`/models`) and chat (`/chat/completions`). `/models` is public, so a mistyped key shows up on the first request rather than when you add the provider. Use model IDs exactly as listed, such as `qwen/qwen4-35b-a3b`.
+
 ### DeepSeek
 - **Description**: API for DeepSeek's coding and chat models.
 - **Base URL**: `https://api.deepseek.com/v1`
