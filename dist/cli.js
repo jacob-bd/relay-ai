@@ -78,10 +78,10 @@ import {
   upstreamModelId,
   waitForCodexAppQuit,
   windowsMainExecutableCandidates
-} from "./chunk-MZIMKCXB.js";
+} from "./chunk-FOMRLG6T.js";
 import {
   warnDisabledPoolMembers
-} from "./chunk-BCPU3DB2.js";
+} from "./chunk-IBKAG2K2.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
@@ -89,8 +89,8 @@ import "./chunk-K3VLZXMD.js";
 import {
   addManualModel,
   removeManualModel
-} from "./chunk-GAHZHUUM.js";
-import "./chunk-WMOJGX6T.js";
+} from "./chunk-YN34QMTN.js";
+import "./chunk-HHQOEHFK.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -147,7 +147,7 @@ import {
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-TKGKPYWU.js";
+} from "./chunk-4EC3IBS2.js";
 import {
   PoolHealthStore,
   TRUST_SYSTEM_CERTS_NOTICE,
@@ -215,7 +215,7 @@ import {
   toggleProviderEnabled,
   updateCustomEndpointProvider,
   zenRegistryStub
-} from "./chunk-CB3B755L.js";
+} from "./chunk-JII2NLX5.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -250,7 +250,7 @@ import {
   upstreamHttpStatus,
   validateCustomEndpointUrl,
   withAnthropicThinkingDisplay
-} from "./chunk-QCBCDGZD.js";
+} from "./chunk-QXYTEFRT.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -347,7 +347,7 @@ import {
   vertexModelDisplayName,
   wrapToolInput,
   writeSecureLogLine
-} from "./chunk-TQDHQ6XG.js";
+} from "./chunk-HZXNOZMR.js";
 import {
   filterTemplates,
   getTemplateById,
@@ -3540,7 +3540,7 @@ async function runModelContextMenu(providerId, model) {
     if (choice === "test") {
       const spinner10 = p8.spinner();
       spinner10.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-T6QLYFE4.js");
+      const { testModel } = await import("./test-model-NMLS4N5D.js");
       const result = await testModel(providerId, current.id);
       spinner10.stop("");
       if (!result.ok) {
@@ -18441,7 +18441,7 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-ZZSNSYGJ.js");
+      const { stopUiServer } = await import("./ui-command-XCRXUJHG.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
@@ -18454,11 +18454,11 @@ Options:
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-ZZSNSYGJ.js");
+    const { runUiCommand } = await import("./ui-command-XCRXUJHG.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-52C32HA6.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-B57YOU3R.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;

@@ -8,7 +8,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-WMOJGX6T.js";
+} from "./chunk-HHQOEHFK.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -25,7 +25,7 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-TKGKPYWU.js";
+} from "./chunk-4EC3IBS2.js";
 import {
   COMMANDCODE_BASE_URL,
   PoolHealthStore,
@@ -53,7 +53,7 @@ import {
   stillFreeForPool,
   toOAuthRegistryId,
   validateClinePassApiKey
-} from "./chunk-CB3B755L.js";
+} from "./chunk-JII2NLX5.js";
 import {
   anthropicErrorType,
   createLanguageModel,
@@ -86,7 +86,7 @@ import {
   setServerListenMode,
   setServerMaskGatewayIds,
   upstreamHttpStatus
-} from "./chunk-QCBCDGZD.js";
+} from "./chunk-QXYTEFRT.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -174,7 +174,7 @@ import {
   withoutToolCalls,
   wrapToolInput,
   writeSecureLogLine
-} from "./chunk-TQDHQ6XG.js";
+} from "./chunk-HZXNOZMR.js";
 import {
   getTemplateById,
   supportsAdditionalApiAccounts
@@ -4661,8 +4661,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-I62NNUMR.js"),
-      import("./pool-model-66QDZT6U.js")
+      import("./model-BENYQSUU.js"),
+      import("./pool-model-E4TP6AUO.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     if (signal.aborted) return;
@@ -7746,4 +7746,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-MZIMKCXB.js.map
+//# sourceMappingURL=chunk-FOMRLG6T.js.map

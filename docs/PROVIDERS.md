@@ -343,7 +343,7 @@ Every one of them can hold **several accounts** (`--new`), and any provider can 
 
 You can also connect them from **Providers & Keys** in `relay-ai ui`. Relay AI displays the device code, provides a **Copy code** button, and opens the provider's sign-in page only after you select **Open sign-in page**.
 
-GitHub Copilot catalogs are plan-aware. Paid accounts receive the callable chat models returned for that account. Free accounts receive only the verified Free-compatible models. If the plan cannot be verified, Relay AI uses the same conservative Free policy so it does not expose models that may consume paid requests. Use **Refresh Models** after changing plans.
+GitHub Copilot catalogs are plan-aware. Paid accounts receive the callable chat models returned for that account. Free accounts receive only the verified Free-compatible models. If the plan cannot be verified, Relay AI uses the same conservative Free policy so it does not expose models that may consume paid requests. Use **Refresh Models** after changing plans. On a paid plan, Relay needs a zero multiplier reported for that plan before it automatically treats a model as free.
 
 ClinePass supports both API-key and OAuth authentication. OAuth access tokens are stored without a transport prefix and are formatted as `workos:` only for ClinePass requests. The runtime retries one expired-token request after refreshing OAuth; it does not loop indefinitely.
 

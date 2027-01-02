@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Copilot plan changes.** Free Pool no longer carries a Free plan's model access into a paid plan. Refresh the Copilot model list to confirm which models have a zero multiplier.
+
 ## [0.23.2] - 2027-01-02
 
 ### Added

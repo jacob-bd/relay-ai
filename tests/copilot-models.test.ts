@@ -78,6 +78,15 @@ describe('Copilot plan-aware model catalog', () => {
 
     expect(filterCachedCopilotModels(cached, 'paid').map(model => model.id)).toEqual(['claude-sonnet-4']);
   });
+
+  it('requires a paid-plan zero multiplier before carrying free access across an upgrade', () => {
+    const row = { id: 'gpt-4.1', billing: { multiplier: 1 } };
+    const old = normalizeCopilotModels([row], 'free');
+    expect(old[0]?.isFree).toBe(true);
+    expect(filterCachedCopilotModels(old, 'paid')[0]).toMatchObject({ isFree: false, freeStatus: 'unknown' });
+    const refreshed = normalizeCopilotModels([{ id: row.id }, row, { id: row.id, billing: { multiplier: 0 } }], 'paid');
+    expect(filterCachedCopilotModels(refreshed, 'paid').map(m => m.isFree)).toEqual([false, false, true]);
+  });
 });
 
 function makeCachedModel(id: string): CachedModel {

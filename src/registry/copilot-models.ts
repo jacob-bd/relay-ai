@@ -39,7 +39,8 @@ export function normalizeCopilotModels(
     const id = typeof row['id'] === 'string' ? row['id'].trim() : '';
     if (!id || !copilotModelAllowed(row, tier)) continue;
     const lowerId = id.toLowerCase();
-    const isFree = tier !== 'paid' || copilotModelIsIncluded(row);
+    const includedOnPaidPlan = tier === 'paid' && copilotModelIsIncluded(row);
+    const isFree = tier !== 'paid' || includedOnPaidPlan;
     const family = lowerId.split(/[-/:]/)[0] ?? lowerId;
     // Copilot reports each model's real limits under capabilities.limits. Its windows are smaller than the
     // model vendor's own API (gpt-4.1 is 128K here, 1M on OpenAI), so the generic table must only be a last resort.
@@ -58,6 +59,8 @@ export function normalizeCopilotModels(
       contextWindow,
       ...(providerWindow !== undefined ? { contextWindowSource: 'provider' as const } : {}),
       isFree,
+      // Free-plan access alone does not establish a zero multiplier after an upgrade.
+      conditionalFree: !includedOnPaidPlan,
       freeStatus: isFree ? 'verified_free' : 'unknown',
       modelFormat: 'openai',
       npm: '@ai-sdk/openai-compatible',
@@ -75,7 +78,11 @@ export function filterCachedCopilotModels(
     const id = model.id.toLowerCase();
     if (!copilotIdIsCallable(id)) return [];
     if (tier !== 'paid' && (!FREE_MODEL_IDS.has(id) || FREE_CHAT_BLOCKLIST.has(id))) return [];
-    if (tier === 'paid') return [model];
+    if (tier === 'paid') {
+      if (model.conditionalFree === false) return [model];
+      // A legacy free flag may belong to a different plan. Keep the model available directly.
+      return [{ ...model, conditionalFree: true, isFree: false, freeStatus: 'unknown' as const }];
+    }
     return [{ ...model, isFree: true, freeStatus: 'verified_free' as const }];
   });
 }
@@ -119,7 +126,7 @@ function copilotModelIsIncluded(row: Record<string, unknown>): boolean {
     const multiplier = numericValue((billing as Record<string, unknown>)['multiplier']);
     if (multiplier !== undefined) return multiplier === 0;
   }
-  return FREE_MODEL_IDS.has(id);
+  return false;
 }
 
 function copilotReportedWindow(row: Record<string, unknown>): number | undefined {

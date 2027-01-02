@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { materializeRegistry } from '../src/registry/materialize.js';
+import { normalizeCopilotModels } from '../src/registry/copilot-models.js';
+import { stillFreeForPool } from '../src/registry/test-state.js';
+import { poolModelRevision } from '../src/pool/capabilities.js';
 import { buildAntigravityPoolRoutes } from '../src/pool/antigravity.js';
 import { prepareAntigravityPoolRoutes } from '../src/pool/antigravity-runtime.js';
 import { prepareClaudePoolRoutes } from '../src/pool/claude-prepare.js';
@@ -9,6 +12,24 @@ import { PoolHealthStore } from '../src/pool/health.js';
 import { verifyConfiguredPoolMember } from '../src/pool/verify.js';
 
 describe('Free Pool pricing after launch', () => {
+  it('respects a Copilot refresh that withdraws free access for an otherwise included model', () => {
+    const member = { providerId: 'github-copilot-2', modelId: 'gpt-4.1' };
+    const registry = loadRegistry();
+    const rows = [{ id: member.modelId, billing: { multiplier: 1 }, context_length: 128000 }];
+    registry.providers = [{
+      id: member.providerId, templateId: 'github-copilot', name: 'Copilot', enabled: true,
+      authRef: 'env:TEST_KEY', authType: 'oauth', addedAt: '2026-12-01', api: {},
+      modelsCache: { fetchedAt: '2026-12-01', models: normalizeCopilotModels(rows, 'free') },
+    }];
+    saveRegistry(registry);
+    const [provider] = materializeRegistry(registry, () => 'test-key', { agent: 'codex' });
+    const revision = poolModelRevision(provider!, provider!.models[0]!);
+    expect(stillFreeForPool(member, revision)).toBe(true);
+    registry.providers[0]!.modelsCache!.models = normalizeCopilotModels(rows, 'paid');
+    saveRegistry(registry);
+    expect(stillFreeForPool(member, revision)).toBe(false);
+  });
+
   it.each(['codex', 'claude', 'antigravity'])('rechecks the saved price before %s attempts a member', async target => {
     const member = { providerId: 'custom-gateway', modelId: 'chat' };
     const registry = loadRegistry();

@@ -54,6 +54,7 @@ function readModelState(
     eligibility: {
       enabled: provider.enabled,
       free: cached && currentFreeStatus(provider, cached),
+      legacyCopilot: cached?.freeStatus === undefined && cached?.isFree === undefined && isFreeCopilotModel(providerId, modelId),
       marked: model?.userMarkedFree === true,
       hidden: cached && provider.hiddenModelIds?.includes(cached.id) === true,
     },
@@ -61,17 +62,17 @@ function readModelState(
   };
 }
 
-function verifiedForPool(state: NonNullable<ReturnType<typeof readModelState>>, modelId: string): boolean {
+function verifiedForPool(state: NonNullable<ReturnType<typeof readModelState>>): boolean {
   // Old Copilot rows carry no flag. The plan check already ran when the catalog was loaded.
   return state.eligibility.free === 'verified_free'
-    || (state.eligibility.free === 'unknown' && isFreeCopilotModel(state.provider.id, modelId));
+    || (state.eligibility.free === 'unknown' && state.eligibility.legacyCopilot);
 }
 
 /** A launch can outlive a price change. Recheck the attempted member without resolving any credentials. */
 export function stillFreeForPool(member: FavoriteModel, revision: string): boolean {
   const state = readModelState(member);
   return !!state && state.revision === revision && state.eligibility.enabled
-    && !state.eligibility.hidden && verifiedForPool(state, member.modelId);
+    && !state.eligibility.hidden && verifiedForPool(state);
 }
 
 /** A completed failure retires evidence for the same endpoint even after an
@@ -92,7 +93,7 @@ export function modelTestGuard(member: FavoriteModel, initial?: RegistryProvider
     if (!isDeepStrictEqual(before.eligibility, after.eligibility)) return false;
     // A pool catalog (identified by its endpoint revision) may predate both
     // reads, e.g. for the last member of a bulk check.
-    if (scope === 'pool' && revision && after.revision && !verifiedForPool(after, member.modelId)) return false;
+    if (scope === 'pool' && revision && after.revision && !verifiedForPool(after)) return false;
     return scope === 'probe' || (before.window === after.window && before.estimated === after.estimated);
   };
   const canVerify = matches('pool');

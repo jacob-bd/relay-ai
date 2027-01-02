@@ -18,7 +18,7 @@ import {
   upstreamHttpStatus,
   validateCustomEndpointUrl,
   wireApiKey
-} from "./chunk-QCBCDGZD.js";
+} from "./chunk-QXYTEFRT.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -106,7 +106,7 @@ import {
   vertexAnthropicCachedModels,
   vertexAnthropicSetupError,
   writeSecureLogLine
-} from "./chunk-TQDHQ6XG.js";
+} from "./chunk-HZXNOZMR.js";
 import {
   getTemplateById
 } from "./chunk-SRPJ7MGC.js";
@@ -3027,6 +3027,7 @@ function readModelState({ providerId, modelId }, providers = loadRegistry(void 0
     eligibility: {
       enabled: provider.enabled,
       free: cached && currentFreeStatus(provider, cached),
+      legacyCopilot: cached?.freeStatus === void 0 && cached?.isFree === void 0 && isFreeCopilotModel(providerId, modelId),
       marked: model?.userMarkedFree === true,
       hidden: cached && provider.hiddenModelIds?.includes(cached.id) === true
     },
@@ -3034,12 +3035,12 @@ function readModelState({ providerId, modelId }, providers = loadRegistry(void 0
     estimated: model?.contextWindowEstimated === true
   };
 }
-function verifiedForPool(state, modelId) {
-  return state.eligibility.free === "verified_free" || state.eligibility.free === "unknown" && isFreeCopilotModel(state.provider.id, modelId);
+function verifiedForPool(state) {
+  return state.eligibility.free === "verified_free" || state.eligibility.free === "unknown" && state.eligibility.legacyCopilot;
 }
 function stillFreeForPool(member, revision) {
   const state = readModelState(member);
-  return !!state && state.revision === revision && state.eligibility.enabled && !state.eligibility.hidden && verifiedForPool(state, member.modelId);
+  return !!state && state.revision === revision && state.eligibility.enabled && !state.eligibility.hidden && verifiedForPool(state);
 }
 function modelTestGuard(member, initial) {
   const before = readModelState(member, initial);
@@ -3052,7 +3053,7 @@ function modelTestGuard(member, initial) {
     if (before.revision !== after.revision || !isDeepStrictEqual(before.result, after.result)) return false;
     if (scope === "result" || scope === "retire") return true;
     if (!isDeepStrictEqual(before.eligibility, after.eligibility)) return false;
-    if (scope === "pool" && revision && after.revision && !verifiedForPool(after, member.modelId)) return false;
+    if (scope === "pool" && revision && after.revision && !verifiedForPool(after)) return false;
     return scope === "probe" || before.window === after.window && before.estimated === after.estimated;
   };
   const canVerify = matches("pool");
@@ -5213,4 +5214,4 @@ export {
   poolDiagnostic,
   verifyConfiguredPoolMember
 };
-//# sourceMappingURL=chunk-CB3B755L.js.map
+//# sourceMappingURL=chunk-JII2NLX5.js.map
