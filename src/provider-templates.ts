@@ -266,6 +266,16 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     supported: true,
   },
   {
+    id: 'voight',
+    name: 'Voight',
+    authType: 'api',
+    npm: '@ai-sdk/openai-compatible',
+    defaultBaseUrl: 'https://gateway.voight.xyz/v1',
+    signupUrl: 'https://dashboard.voight.xyz/keys',
+    modelSource: 'api-list',
+    supported: true,
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     authType: 'api',

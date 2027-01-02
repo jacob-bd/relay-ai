@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Voight.** Add this prepaid provider with `relay-ai providers add voight` or in **Providers & Keys** to load its models.
+
 ## [0.23.1] - 2026-12-31
 
 ### Added
