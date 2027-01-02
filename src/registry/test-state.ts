@@ -39,36 +39,52 @@ export function recordCompletedTest(
   } catch { /* a logging failure must never fail the Test */ }
 }
 
+function readModelState(
+  { providerId, modelId }: FavoriteModel, providers = loadRegistry(undefined, { persist: false }).providers,
+) {
+  const provider = providers.find(p => p.id === providerId);
+  if (!provider) return; // Catalog-only providers have no local test log.
+  const cached = providerModelsById(provider).get(modelId);
+  const model = cached && cachedModelToLocal(cached, provider, undefined, 'codex');
+  const revision = model?.npm ? poolModelRevision({
+    id: providerId, authRef: provider.authRef, authType: provider.authType, headers: provider.api.headers,
+  }, model) : undefined;
+  return {
+    provider, row: cached?.id, revision, result: provider.modelTestResults?.[modelId],
+    eligibility: {
+      enabled: provider.enabled,
+      free: cached && currentFreeStatus(provider, cached),
+      marked: model?.userMarkedFree === true,
+      hidden: cached && provider.hiddenModelIds?.includes(cached.id) === true,
+    },
+    window: model?.contextWindow, estimated: model?.contextWindowEstimated === true,
+  };
+}
+
+function verifiedForPool(state: NonNullable<ReturnType<typeof readModelState>>, modelId: string): boolean {
+  // Old Copilot rows carry no flag. The plan check already ran when the catalog was loaded.
+  return state.eligibility.free === 'verified_free'
+    || (state.eligibility.free === 'unknown' && isFreeCopilotModel(state.provider.id, modelId));
+}
+
+/** A launch can outlive a price change. Recheck the attempted member without resolving any credentials. */
+export function stillFreeForPool(member: FavoriteModel, revision: string): boolean {
+  const state = readModelState(member);
+  return !!state && state.revision === revision && state.eligibility.enabled
+    && !state.eligibility.hidden && verifiedForPool(state, member.modelId);
+}
+
 /** A completed failure retires evidence for the same endpoint even after an
  * eligibility edit. New probes also need unchanged access, and pool success
  * must still describe the current context size. No credentials are resolved. */
-export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?: RegistryProvider[]) {
-  function read(providers = loadRegistry(undefined, { persist: false }).providers) {
-    const provider = providers.find(p => p.id === providerId);
-    if (!provider) return; // Catalog-only providers have no local test log.
-    const cached = providerModelsById(provider).get(modelId);
-    const model = cached && cachedModelToLocal(cached, provider, undefined, 'codex');
-    const revision = model?.npm ? poolModelRevision({
-      id: providerId, authRef: provider.authRef, authType: provider.authType, headers: provider.api.headers,
-    }, model) : undefined;
-    return {
-      provider, row: cached?.id, revision, result: provider.modelTestResults?.[modelId],
-      eligibility: {
-        enabled: provider.enabled,
-        free: cached && currentFreeStatus(provider, cached),
-        marked: model?.userMarkedFree === true,
-        hidden: cached && provider.hiddenModelIds?.includes(cached.id) === true,
-      },
-      window: model?.contextWindow, estimated: model?.contextWindowEstimated === true,
-    };
-  }
-  const before = read(initial);
+export function modelTestGuard(member: FavoriteModel, initial?: RegistryProvider[]) {
+  const before = readModelState(member, initial);
   const matches = (scope: 'result' | 'probe' | 'pool' | 'retire') => (revision?: string, latest?: RegistryProvider[]) => {
     // Only an already completed no-tools result can arrive for publication
     // after disablement. A Test started disabled never reached the provider.
     if (scope !== 'retire' && before?.provider.enabled === false) return false;
     if (revision && before?.revision && revision !== before.revision) return false;
-    const after = read(latest);
+    const after = readModelState(member, latest);
     if (!before || !after) return before === after;
     if (!sameProviderTarget(before.provider, after.provider) || before.row !== after.row) return false;
     if (before.revision !== after.revision || !isDeepStrictEqual(before.result, after.result)) return false;
@@ -76,9 +92,7 @@ export function modelTestGuard({ providerId, modelId }: FavoriteModel, initial?:
     if (!isDeepStrictEqual(before.eligibility, after.eligibility)) return false;
     // A pool catalog (identified by its endpoint revision) may predate both
     // reads, e.g. for the last member of a bulk check.
-    if (scope === 'pool' && revision && after.revision && after.eligibility.free !== 'verified_free'
-      // Old Copilot rows carry no flag. The plan check already ran when the catalog was loaded.
-      && !(after.eligibility.free === 'unknown' && isFreeCopilotModel(after.provider.id, modelId))) return false;
+    if (scope === 'pool' && revision && after.revision && !verifiedForPool(after, member.modelId)) return false;
     return scope === 'probe' || (before.window === after.window && before.estimated === after.estimated);
   };
   const canVerify = matches('pool');

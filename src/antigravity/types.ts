@@ -35,7 +35,7 @@ export interface AntigravityRoute {
   /** Concrete same-effort routes for this pool row; the gateway fails over between them. */
   poolMembers?: AntigravityRoute[];
   /** Set on a pool member: the endpoint revision and capability receipt the launch verified. Rechecked for freshness on every request. */
-  poolEvidence?: { revision: string; receipt: PoolCapabilityReceipt };
+  poolEvidence?: { revision: string; receipt: PoolCapabilityReceipt; registryBacked?: boolean };
 }
 
 /** A minimal model entry from the Cloud Code fetchAvailableModels response. */

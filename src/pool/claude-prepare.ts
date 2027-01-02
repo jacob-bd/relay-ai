@@ -3,6 +3,7 @@ import { poolFreeStatus } from '../free-models.js';
 import type { FreePoolPreferences, LocalProvider } from '../types.js';
 import { translateRequest, type AnthropicRequest, type SdkCallParams } from '../sdk-adapter.js';
 import { currentPoolReceipt, poolMemberModel, poolModelRevision, type PoolCapabilityReceipt } from './capabilities.js';
+import { stillFreeForPool } from '../registry/test-state.js';
 import { lazyPoolRoute } from './lazy-route.js';
 import { sdkPoolRoute } from './sdk-route.js';
 import type { DispatchRoute } from './dispatch.js';
@@ -124,6 +125,7 @@ export async function prepareClaudePoolRoutes(options: ClaudeRouteOptions): Prom
         if (off) { return gone('DISABLED: ' + off.note + ' (run Test to re-enable)'); }
         const until = await options.health.cooldownFor({ id: revision, scopes: [...scopes, ...accountScopes] });
         if (until !== undefined && until > Date.now()) { return gone('cooling down after a failure'); }
+        if (provider.authRef && !stillFreeForPool(member, revision)) return gone('no longer verified free');
         const apiKey = await resolveLocalProviderApiKey(provider);
         if (!apiKey) { return gone('no credential'); }
         const languageModel = await createPoolLanguageModel(provider, model, apiKey, options.sessionId);

@@ -9,6 +9,7 @@ import { poolRequestFitsWindow } from './context.js';
 import type { DispatchRoute } from './dispatch.js';
 import { poolAccountScope, poolEndpointScope, type PoolHealthStore } from './health.js';
 import { poolOutputCap } from './output-limit.js';
+import { stillFreeForPool } from '../registry/test-state.js';
 import { lazyPoolRoute } from './lazy-route.js';
 import { sdkPoolRoute, type PoolSdkRequest } from './sdk-route.js';
 
@@ -73,6 +74,7 @@ export async function prepareAntigravityPoolRoutes(options: {
       if (off) return gone('DISABLED: ' + off.note + ' (run Test to re-enable)');
       const until = await options.health.cooldownFor({ id: evidence.revision, scopes: [...scopes, ...accountScopes] });
       if (until !== undefined && until > now) return gone('cooling down after a failure');
+      if (evidence.registryBacked && !stillFreeForPool(identity, evidence.revision)) return gone('no longer verified free');
       let built: PreparedAntigravityMember;
       try { built = await options.build(member); } catch (error) {
         return gone('could not be prepared: ' + (error instanceof Error ? error.message : String(error)));

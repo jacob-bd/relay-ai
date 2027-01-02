@@ -257,18 +257,19 @@ export function buildAntigravityPoolRoutes(opts: AntigravityPoolLaunchOptions): 
     }], 10, { effortMode: opts.effortMode });
     // Auto: the member's own default, no effort sent. Works for every verified member, including models whose
     // effort cannot be controlled, so the pool is never hidden just because no rung is common.
+    const poolEvidence = { revision, receipt, registryBacked: !!provider.authRef };
     const base = concrete[0];
     if (base) {
       autoRoutes.push({
         ...base, reasoningEffort: undefined, reasoningMetadata: undefined,
-        contextWindow: receipt.contextWindow, poolEvidence: { revision, receipt },
+        contextWindow: receipt.contextWindow, poolEvidence,
       });
     }
     const byLevel = new Map<string, AntigravityRoute>();
     for (const route of concrete) {
       if (!route.reasoningEffort || !receipt.effortLevels.includes(route.reasoningEffort)) continue;
       if (!byLevel.has(route.reasoningEffort)) {
-        byLevel.set(route.reasoningEffort, { ...route, contextWindow: receipt.contextWindow, poolEvidence: { revision, receipt } });
+        byLevel.set(route.reasoningEffort, { ...route, contextWindow: receipt.contextWindow, poolEvidence });
       }
     }
     if (byLevel.size > 0) routesByMember.set(provider.id + ':' + model.id, byLevel);

@@ -1,10 +1,19 @@
 # Changelog
 
-## [Unreleased]
+## [0.23.2] - 2027-01-02
 
 ### Added
 
-- **Voight.** Add this prepaid provider with `relay-ai providers add voight` or in **Providers & Keys** to load its models.
+- **Voight.** Add this prepaid provider with `relay-ai providers add voight` or in **Providers & Keys** to load its models. Thanks to [@Seenfinity](https://github.com/Seenfinity) for [PR #115](https://github.com/jacob-bd/relay-ai/pull/115).
+
+### Changed
+
+- **Model catalog.** Refreshed bundled models.dev pricing, context limits and reasoning levels.
+
+### Fixed
+
+- **Free Pool skips limited offers.** Relay now checks for charges after a free allowance or promotion when reading a provider's model list. Previously saved zero prices from Voight stay out of the pool until a refresh confirms free access.
+- **Running sessions respect updated prices.** After a catalog refresh, Free Pool skips models that have become paid or lost their verified free status, even if they passed a test earlier in the session.
 
 ## [0.23.1] - 2026-12-31
 

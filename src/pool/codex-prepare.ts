@@ -6,6 +6,7 @@ import type { FreePoolPreferences, LocalProvider } from '../types.js';
 import type { CodexSdkCallParams } from '../codex-responses-adapter.js';
 import { preparePoolHistory, poolHistoryOrigins } from './continuation.js';
 import { currentPoolReceipt, poolModelRevision, type PoolCapabilityReceipt } from './capabilities.js';
+import { stillFreeForPool } from '../registry/test-state.js';
 import { lazyPoolRoute } from './lazy-route.js';
 import { sdkPoolRoute } from './sdk-route.js';
 import { poolMemberEffort } from './effort.js';
@@ -150,6 +151,7 @@ export async function prepareCodexPoolRoutes(options: {
         if (off) { return gone('DISABLED: ' + off.note + ' (run Test to re-enable)'); }
         const unavailableUntil = await options.health.cooldownFor({ id: revision, scopes: [...scopes, ...accountScopes] });
         if (unavailableUntil !== undefined && unavailableUntil > Date.now()) { return gone('cooling down after a failure'); }
+        if (provider.authRef && !stillFreeForPool(member, revision)) return gone('no longer verified free');
         const apiKey = await resolveLocalProviderApiKey(provider);
         if (apiKey === null || apiKey === undefined) { return gone('no credential'); }
         const languageModel = await createPoolLanguageModel(provider, model, apiKey, options.sessionId);

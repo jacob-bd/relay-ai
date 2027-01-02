@@ -46,8 +46,13 @@ Use the exact account and model ids that `candidates` prints. Adding, removing, 
 refreshing the list and launching never send a request. Only Test, `verify`, reasoning checks and
 real pooled traffic do.
 
-Only models Relay judges free are candidates: a zero price for input and output, the user's own
-local or LAN endpoint, or a provider whose free access has no billing path (Nvidia's developer access).
+Relay looks for an unconditional zero price, your own local or LAN endpoint, or free access with no
+billing path (Nvidia's developer access). When the catalog identifies a temporary offer or a limited
+allowance, Relay uses the price after the offer. If that price is unknown, the model stays out of the
+pool. Before a request goes to a saved provider, Relay checks the latest locally saved price.
+A previous passing Test cannot override a price change. Refresh the model list to pick up new
+offer terms from the provider.
+
 If a gateway lists no price, or lists prices but does not charge your key, use **Mark free** on the
 Providers page. That mark is your own risk call, is stored with the provider, and still requires a
 passing Test before the model routes. Community free-provider lists are leads, not guarantees; check each
