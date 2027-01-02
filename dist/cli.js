@@ -78,10 +78,10 @@ import {
   upstreamModelId,
   waitForCodexAppQuit,
   windowsMainExecutableCandidates
-} from "./chunk-IVI7ETPM.js";
+} from "./chunk-MZIMKCXB.js";
 import {
   warnDisabledPoolMembers
-} from "./chunk-SB7YDKOD.js";
+} from "./chunk-BCPU3DB2.js";
 import {
   printUiUrlLast
 } from "./chunk-4BVKM3FX.js";
@@ -89,35 +89,8 @@ import "./chunk-K3VLZXMD.js";
 import {
   addManualModel,
   removeManualModel
-} from "./chunk-26DKZUBG.js";
-import "./chunk-OCSWC34S.js";
-import {
-  TRUST_SYSTEM_CERTS_NOTICE,
-  UNTRUSTED_CERTIFICATE_CODE,
-  addCustomEndpointProvider,
-  addOpencodeCloudFromApiKey,
-  applySystemCaTrust,
-  checkVertexModelAccess,
-  customEndpointKind,
-  endpointModelTimeoutMs,
-  fetchAnthropicModels,
-  fetchTemplateModels,
-  filterVertexModelsByAccess,
-  isSystemCaActive,
-  isSystemCaSupported,
-  refreshAllProviderModels,
-  refreshProviderModels,
-  refreshProviderModelsBatch,
-  removeProviderFromRegistry,
-  renameProvider,
-  resolveModelSource,
-  revertSystemCaTrust,
-  setContextWindowOverride,
-  setModelDisplayNameOverride,
-  toggleProviderEnabled,
-  updateCustomEndpointProvider,
-  zenRegistryStub
-} from "./chunk-R3CBYUR4.js";
+} from "./chunk-GAHZHUUM.js";
+import "./chunk-WMOJGX6T.js";
 import {
   CODEX_APP_AUTO_COMPACT_RATIO,
   CODEX_APP_PROVIDER_ID,
@@ -174,25 +147,38 @@ import {
   translateResponsesRequest,
   writeResponsesCreated,
   writeResponsesErrorStream
-} from "./chunk-SZRIEFPK.js";
+} from "./chunk-TKGKPYWU.js";
 import {
   PoolHealthStore,
+  TRUST_SYSTEM_CERTS_NOTICE,
+  UNTRUSTED_CERTIFICATE_CODE,
+  addCustomEndpointProvider,
+  addOpencodeCloudFromApiKey,
+  applySystemCaTrust,
   buildAntigravityRoutes,
   buildImportProviderList,
   buildListExperimentsResponse,
   buildListModelConfigsResponse,
   cachedModelToLocal,
+  checkVertexModelAccess,
+  customEndpointKind,
   describePoolFailure,
   effectiveProviderBaseUrl,
   effortLabel,
+  endpointModelTimeoutMs,
   evaluateAgySwitchCompatibility,
   favoriteEffortLevels,
+  fetchAnthropicModels,
   fetchPoolCatalog,
   fetchProviderCatalog,
+  fetchTemplateModels,
+  filterVertexModelsByAccess,
   formatRegistryAuthLabel,
   injectRelayModels,
   isLikelyPlaceholderKey,
   isOAuthImportProvider,
+  isSystemCaActive,
+  isSystemCaSupported,
   launchModelsForProvider,
   listCredentialSkippedProviders,
   meetsContextFloor,
@@ -207,19 +193,29 @@ import {
   providersForPicker,
   providersForTarget,
   recordPoolActivity,
+  refreshAllProviderModels,
+  refreshProviderModels,
+  refreshProviderModelsBatch,
+  removeProviderFromRegistry,
+  renameProvider,
   resolveLocalProviderApiKey,
+  resolveModelSource,
   resolveProviderTemplate,
   resolveProvidersForDisplay,
   resolveRefreshCredential,
   resolveRelayCatalogSlots,
   retryPoolFailure,
+  revertSystemCaTrust,
   routableModelsForTarget,
+  setContextWindowOverride,
+  setModelDisplayNameOverride,
+  stillFreeForPool,
   syntheticTemplate,
-  toOAuthRegistryId
-} from "./chunk-3GULIITV.js";
-import {
-  validateCustomEndpointUrl
-} from "./chunk-5HGLQHX6.js";
+  toOAuthRegistryId,
+  toggleProviderEnabled,
+  updateCustomEndpointProvider,
+  zenRegistryStub
+} from "./chunk-CB3B755L.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -252,8 +248,9 @@ import {
   setTrustSystemCertificates,
   thinkingProviderOptions,
   upstreamHttpStatus,
+  validateCustomEndpointUrl,
   withAnthropicThinkingDisplay
-} from "./chunk-Y3IOKZOP.js";
+} from "./chunk-QCBCDGZD.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -350,7 +347,7 @@ import {
   vertexModelDisplayName,
   wrapToolInput,
   writeSecureLogLine
-} from "./chunk-MI4SMB2F.js";
+} from "./chunk-TQDHQ6XG.js";
 import {
   filterTemplates,
   getTemplateById,
@@ -359,7 +356,7 @@ import {
   listSupportedTemplates,
   listVisibleOAuthTemplates,
   supportsAdditionalApiAccounts
-} from "./chunk-6TYSN7KG.js";
+} from "./chunk-SRPJ7MGC.js";
 import {
   DEFAULT_VERTEX_MODELS,
   hasApplicationDefaultCredentials,
@@ -3543,7 +3540,7 @@ async function runModelContextMenu(providerId, model) {
     if (choice === "test") {
       const spinner10 = p8.spinner();
       spinner10.start(`Testing ${current.id}...`);
-      const { testModel } = await import("./test-model-SO2IRQS7.js");
+      const { testModel } = await import("./test-model-T6QLYFE4.js");
       const result = await testModel(providerId, current.id);
       spinner10.stop("");
       if (!result.ok) {
@@ -8358,6 +8355,7 @@ async function prepareAntigravityPoolRoutes(options) {
       if (off) return gone("DISABLED: " + off.note + " (run Test to re-enable)");
       const until = await options.health.cooldownFor({ id: evidence.revision, scopes: [...scopes, ...accountScopes] });
       if (until !== void 0 && until > now) return gone("cooling down after a failure");
+      if (evidence.registryBacked && !stillFreeForPool(identity, evidence.revision)) return gone("no longer verified free");
       let built;
       try {
         built = await options.build(member);
@@ -10874,6 +10872,7 @@ function buildAntigravityPoolRoutes(opts) {
       providerData: provider.providerData,
       headers: provider.headers
     }], 10, { effortMode: opts.effortMode });
+    const poolEvidence = { revision, receipt, registryBacked: !!provider.authRef };
     const base = concrete[0];
     if (base) {
       autoRoutes.push({
@@ -10881,14 +10880,14 @@ function buildAntigravityPoolRoutes(opts) {
         reasoningEffort: void 0,
         reasoningMetadata: void 0,
         contextWindow: receipt.contextWindow,
-        poolEvidence: { revision, receipt }
+        poolEvidence
       });
     }
     const byLevel = /* @__PURE__ */ new Map();
     for (const route of concrete) {
       if (!route.reasoningEffort || !receipt.effortLevels.includes(route.reasoningEffort)) continue;
       if (!byLevel.has(route.reasoningEffort)) {
-        byLevel.set(route.reasoningEffort, { ...route, contextWindow: receipt.contextWindow, poolEvidence: { revision, receipt } });
+        byLevel.set(route.reasoningEffort, { ...route, contextWindow: receipt.contextWindow, poolEvidence });
       }
     }
     if (byLevel.size > 0) routesByMember.set(provider.id + ":" + model.id, byLevel);
@@ -18442,7 +18441,7 @@ Options:
       return 0;
     }
     if (parsed.uiAction === "stop") {
-      const { stopUiServer } = await import("./ui-command-7LM4H4MH.js");
+      const { stopUiServer } = await import("./ui-command-ZZSNSYGJ.js");
       const result = await stopUiServer();
       if (result.stopped) {
         console.log(`
@@ -18455,11 +18454,11 @@ Options:
 `);
       return 0;
     }
-    const { runUiCommand } = await import("./ui-command-7LM4H4MH.js");
+    const { runUiCommand } = await import("./ui-command-ZZSNSYGJ.js");
     return runUiCommand({ trace: parsed.trace, serverMode: parsed.uiServerMode, background: parsed.uiBackground });
   }
   if (parsed.command === "pool") {
-    const { poolHelpText, runPoolCommand } = await import("./command-F4RFM4IJ.js");
+    const { poolHelpText, runPoolCommand } = await import("./command-52C32HA6.js");
     if (parsed.showHelp) {
       printHelp(poolHelpText);
       return 0;

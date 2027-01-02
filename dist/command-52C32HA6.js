@@ -4,8 +4,8 @@ import {
   poolView,
   recordUiPoolTestFailure,
   verifyUiPoolMember
-} from "./chunk-JBWJ3NKO.js";
-import "./chunk-NOK37J4N.js";
+} from "./chunk-OPGLQHTX.js";
+import "./chunk-2KQ74A2Y.js";
 import {
   clearDisabledPoolMember,
   clearPoolMemberHealth,
@@ -13,15 +13,7 @@ import {
   memberEndpointRevision,
   recordTestPoolFailure,
   warnDisabledPoolMembers
-} from "./chunk-SB7YDKOD.js";
-import {
-  modelTestGuard,
-  recordCompletedTest
-} from "./chunk-JSOZHDNB.js";
-import {
-  setContextWindowOverride,
-  setModelHidden
-} from "./chunk-R3CBYUR4.js";
+} from "./chunk-BCPU3DB2.js";
 import {
   DEFAULT_FORCE_FAIL_MINUTES,
   PoolEventFilter,
@@ -34,16 +26,19 @@ import {
   formatPoolEventLines,
   formatPoolRequestLines,
   groupPoolActivity,
+  modelTestGuard,
   probePoolEffort,
   probePoolModel,
   readForceFailState,
   readPoolActivity,
+  recordCompletedTest,
   resolveLocalProviderApiKey,
+  setContextWindowOverride,
   setForceFail,
+  setModelHidden,
   summarizePoolEvents,
   verifyPoolMember
-} from "./chunk-3GULIITV.js";
-import "./chunk-5HGLQHX6.js";
+} from "./chunk-CB3B755L.js";
 import {
   addFreePoolMember,
   effortProviderOptions,
@@ -54,11 +49,11 @@ import {
   removeFreePoolMember,
   sameMember,
   savePreferences
-} from "./chunk-Y3IOKZOP.js";
+} from "./chunk-QCBCDGZD.js";
 import {
   loadRegistry
-} from "./chunk-MI4SMB2F.js";
-import "./chunk-6TYSN7KG.js";
+} from "./chunk-TQDHQ6XG.js";
+import "./chunk-SRPJ7MGC.js";
 import "./chunk-MOCB2MGN.js";
 import "./chunk-XEH2JMTL.js";
 
@@ -170,7 +165,7 @@ async function runPoolCommand(args) {
         console.log(JSON.stringify(result2));
         return 0;
       }
-      const { testModel, checkContextWindow } = await import("./test-model-SO2IRQS7.js");
+      const { testModel, checkContextWindow } = await import("./test-model-T6QLYFE4.js");
       if (action === "context") {
         if (args.length === 4) {
           const value = args[3] === "reset" ? null : Number(args[3]);
@@ -533,4 +528,4 @@ export {
   runPoolCommand,
   validPoolReceipts
 };
-//# sourceMappingURL=command-F4RFM4IJ.js.map
+//# sourceMappingURL=command-52C32HA6.js.map

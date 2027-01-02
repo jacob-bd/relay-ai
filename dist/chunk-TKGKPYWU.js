@@ -14,8 +14,9 @@ import {
   poolRoutingProblem,
   recordPoolActivity,
   resolveLocalProviderApiKey,
-  retryPoolFailure
-} from "./chunk-3GULIITV.js";
+  retryPoolFailure,
+  stillFreeForPool
+} from "./chunk-CB3B755L.js";
 import {
   normalizeToolSchemaForNpm
 } from "./chunk-UR4QFFSQ.js";
@@ -38,7 +39,7 @@ import {
   runCodexCommandSync,
   sameMember,
   thinkingProviderOptions
-} from "./chunk-Y3IOKZOP.js";
+} from "./chunk-QCBCDGZD.js";
 import {
   REGISTRY_SCHEMA_VERSION,
   copilotPlanTier,
@@ -65,7 +66,7 @@ import {
   streamActivity,
   streamFinishError,
   stripGoogleModelPrefix
-} from "./chunk-MI4SMB2F.js";
+} from "./chunk-TQDHQ6XG.js";
 
 // src/core/pool-model.ts
 import { randomUUID as randomUUID2 } from "crypto";
@@ -2371,6 +2372,7 @@ async function prepareCodexPoolRoutes(options) {
         if (unavailableUntil !== void 0 && unavailableUntil > Date.now()) {
           return gone("cooling down after a failure");
         }
+        if (provider.authRef && !stillFreeForPool(member, revision)) return gone("no longer verified free");
         const apiKey = await resolveLocalProviderApiKey(provider);
         if (apiKey === null || apiKey === void 0) {
           return gone("no credential");
@@ -3331,7 +3333,7 @@ function currentMemberRegistry(item, context) {
   return state.registry;
 }
 async function memberModel(item, context, signal) {
-  const { createRegistryModel } = await import("./model-EH6UJGLY.js");
+  const { createRegistryModel } = await import("./model-I62NNUMR.js");
   signal.throwIfAborted();
   const registry = currentMemberRegistry(item, context);
   if (!registry) return void 0;
@@ -3629,4 +3631,4 @@ export {
   parseRelayRouteId,
   loadCoreRegistry
 };
-//# sourceMappingURL=chunk-SZRIEFPK.js.map
+//# sourceMappingURL=chunk-TKGKPYWU.js.map

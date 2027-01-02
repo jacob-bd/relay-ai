@@ -8,18 +8,7 @@ import {
   streamAnthropicResponse,
   translateRequest,
   writeAnthropicStream
-} from "./chunk-OCSWC34S.js";
-import {
-  COMMANDCODE_BASE_URL,
-  addOpencodeCloudFromApiKey,
-  ensureOpencodeCloudProviders,
-  fetchClinePassModels,
-  fetchCommandCodeModels,
-  fetchTemplateModels,
-  filterVertexModelsByAccess,
-  refreshProviderModels,
-  validateClinePassApiKey
-} from "./chunk-R3CBYUR4.js";
+} from "./chunk-WMOJGX6T.js";
 import {
   DEFAULT_POOL_LIMITS,
   POOL_MAX_TOOLS,
@@ -36,12 +25,19 @@ import {
   requestFingerprint,
   sdkPoolRoute,
   translatedEffortClaim
-} from "./chunk-SZRIEFPK.js";
+} from "./chunk-TKGKPYWU.js";
 import {
+  COMMANDCODE_BASE_URL,
   PoolHealthStore,
+  addOpencodeCloudFromApiKey,
   createPoolLanguageModel,
   describePoolFailure,
+  ensureOpencodeCloudProviders,
+  fetchClinePassModels,
+  fetchCommandCodeModels,
   fetchProviderCatalog,
+  fetchTemplateModels,
+  filterVertexModelsByAccess,
   localProvidersToServerModels,
   oauthAuthRef,
   poolAccountScope,
@@ -51,10 +47,13 @@ import {
   providerRefreshToken,
   providersForTarget,
   recordPoolActivity,
+  refreshProviderModels,
   resolveLocalProviderApiKey,
   retryPoolFailure,
-  toOAuthRegistryId
-} from "./chunk-3GULIITV.js";
+  stillFreeForPool,
+  toOAuthRegistryId,
+  validateClinePassApiKey
+} from "./chunk-CB3B755L.js";
 import {
   anthropicErrorType,
   createLanguageModel,
@@ -87,7 +86,7 @@ import {
   setServerListenMode,
   setServerMaskGatewayIds,
   upstreamHttpStatus
-} from "./chunk-Y3IOKZOP.js";
+} from "./chunk-QCBCDGZD.js";
 import {
   ANTIGRAVITY_BASE_URLS,
   ANTIGRAVITY_USER_AGENT,
@@ -175,11 +174,11 @@ import {
   withoutToolCalls,
   wrapToolInput,
   writeSecureLogLine
-} from "./chunk-MI4SMB2F.js";
+} from "./chunk-TQDHQ6XG.js";
 import {
   getTemplateById,
   supportsAdditionalApiAccounts
-} from "./chunk-6TYSN7KG.js";
+} from "./chunk-SRPJ7MGC.js";
 import {
   hasApplicationDefaultCredentials,
   loadVertexModelEntries,
@@ -3745,6 +3744,7 @@ async function prepareClaudePoolRoutes(options) {
         if (until !== void 0 && until > Date.now()) {
           return gone("cooling down after a failure");
         }
+        if (provider.authRef && !stillFreeForPool(member, revision)) return gone("no longer verified free");
         const apiKey = await resolveLocalProviderApiKey(provider);
         if (!apiKey) {
           return gone("no credential");
@@ -4661,8 +4661,8 @@ async function serveOpenAiPool(req, res, options, body, plog) {
   let contentCommitted = false;
   try {
     const [{ createRelayModel }, { RELAY_POOL_ROUTE_ID }] = await Promise.all([
-      import("./model-EH6UJGLY.js"),
-      import("./pool-model-F6FPJY3P.js")
+      import("./model-I62NNUMR.js"),
+      import("./pool-model-66QDZT6U.js")
     ]);
     const languageModel = await createRelayModel(RELAY_POOL_ROUTE_ID, { sessionId, onDebug: plog });
     if (signal.aborted) return;
@@ -7746,4 +7746,4 @@ export {
   supportsClaudeTransparentMode,
   buildHttpProxyRoutes
 };
-//# sourceMappingURL=chunk-IVI7ETPM.js.map
+//# sourceMappingURL=chunk-MZIMKCXB.js.map
