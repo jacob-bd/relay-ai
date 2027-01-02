@@ -33,6 +33,8 @@ interface ProviderModelListRow {
   context_window?: number;
   isFree?: boolean;
   pricing?: Record<string, string | number | undefined>;
+  free_offer?: { then_pricing?: ProviderModelListRow['pricing'] };
+  launch_offer?: { regular_pricing?: ProviderModelListRow['pricing'] };
   properties?: ProviderModelListRowProperty[];
   use_responses_lite?: boolean;
   prefer_websockets?: boolean;
@@ -185,9 +187,15 @@ function parseModelList(body: OpenAiModelListResponse, template: ProviderTemplat
     const { id, upstreamModelId } = normalizeGoogleModelId(rawId, npm);
     const family = id.replace(/^@[a-z0-9_-]+\//i, '').split(/[-/:]/)[0] ?? id;
     const parsedCost = costFromProps ?? parseNativePricing(row.pricing);
-    const cost = parsedCost ?? undefined;
+    // A catalog zero may cover only a daily allowance or a launch period.
+    // Keep a current paid rate, otherwise use the first billable rate after the offer.
+    const conditionalFree = row.free_offer != null || row.launch_offer?.regular_pricing != null;
+    const cost = conditionalFree
+      ? [parsedCost, parseNativePricing(row.free_offer?.then_pricing), parseNativePricing(row.launch_offer?.regular_pricing)]
+        .find(rate => rate && isPaidCost(rate)) ?? undefined
+      : parsedCost ?? undefined;
     const freeStatus = classifyFreeStatus({
-      model: { cost, isFree: isFreeFromProps ?? (parsedCost !== null && row.isFree) },
+      model: { cost, isFree: isFreeFromProps ?? (!conditionalFree && parsedCost !== null && row.isFree) },
       // Cloudflare standard models carry a list price but are covered by the free
       // daily Neuron allowance, so free access is a provider rule, not a price.
       freeAccess: isFreeFromProps === true,
@@ -209,6 +217,7 @@ function parseModelList(body: OpenAiModelListResponse, template: ProviderTemplat
       ...(reportedWindow !== undefined ? { contextWindowSource: 'provider' as const } : {}),
       cost,
       ...(cost ? { costSource: 'provider' as const } : {}),
+      ...(conditionalFree || freeStatus === 'verified_free' ? { conditionalFree } : {}),
       isFree: isFreeStatus(freeStatus),
       freeStatus,
       modelFormat: format,

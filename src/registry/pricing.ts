@@ -23,7 +23,7 @@ import { getAppHome } from '../paths.js';
 import { localIsoTimestamp } from '../trace-log.js';
 import type { CachedModel } from './types.js';
 import { loadRegistry, saveRegistry } from './io.js';
-import { classifyFreeStatus, isFreeStatus } from '../free-models.js';
+import { classifyFreeStatus, isFreeStatus, isZeroCost } from '../free-models.js';
 import { loadModelsDevCache, resolveModelsDevSlug, type ModelsDevCacheFile } from './models-dev.js';
 import { providerKind } from './provider-kind.js';
 
@@ -239,7 +239,7 @@ export function enrichModelsWithPricing(
     const cost =
       lookupModelCost(index, model.id, platform) ??
       lookupModelCost(index, model.upstreamModelId ?? model.id, platform);
-    if (!cost) return model;
+    if (!cost || (model.conditionalFree && isZeroCost(cost))) return model;
     const freeStatus = classifyFreeStatus({
       model: { ...model, cost },
       // Keep provider-granted free access (e.g. Cloudflare's daily allowance) when
@@ -326,7 +326,8 @@ function resolveProviderPrice(
     ? model.cost : undefined;
   const cost = providerCost ?? own ?? feedCost;
   const { cost: _old, costSource: _source, referencePrice: _reference, ...base } = model;
-  if (validCost(cost)) {
+  // A feed may repeat the promotional zero without the provider's offer terms.
+  if (validCost(cost) && !(model.conditionalFree && isZeroCost(cost))) {
     const freeStatus = classifyFreeStatus({
       model: { cost }, providerId, templateId, freeAccess: model.freeStatus === 'free_provider',
     });

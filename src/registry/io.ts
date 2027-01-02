@@ -12,6 +12,7 @@ import {
   migrateLegacyCloudProviders,
   migrateOAuthOpenAiProvider,
   migrateOAuthXaiProvider,
+  migrateVoightOfferPricing,
 } from './migrate.js';
 import { isValidProviderId } from './validate.js';
 import { isValidContextWindow, modelIdError, normalizeModelDisplayName, parseManualModel } from './provider-models.js';
@@ -170,6 +171,7 @@ export function loadRegistry(path = getProvidersPath(), { persist = true }: { pe
     let migrated = migrateLegacyCloudProviders(registry);
     if (migrateOAuthOpenAiProvider(registry)) migrated = true;
     if (migrateOAuthXaiProvider(registry)) migrated = true;
+    if (migrateVoightOfferPricing(registry)) migrated = true;
     if (migrateAlibabaDashScopeChinaLabel(registry)) migrated = true;
     if (migrateDuplicateProviderNames(registry)) migrated = true;
     // In-memory migrations always run (consumers like the embedded Core API

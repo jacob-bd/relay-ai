@@ -37,6 +37,8 @@ export interface CachedModel {
   contextWindowSource?: 'provider' | 'user' | 'models.dev';
   cost?: { input: number; output: number; cache_read?: number; cache_write?: number };
   costSource?: 'provider' | 'models.dev' | 'pricing-feed';
+  /** A conditional offer cannot prove zero billing. False records a checked, unconditional zero. */
+  conditionalFree?: boolean;
   referencePrice?: ReferencePrice;
   isFree?: boolean;
   freeStatus?: FreeStatus;
