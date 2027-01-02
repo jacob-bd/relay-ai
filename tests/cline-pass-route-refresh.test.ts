@@ -10,6 +10,7 @@ import * as env from '../src/env.js';
 import { createLanguageModel } from '../src/provider-factory.js';
 import { buildAntigravityPoolRoutes } from '../src/pool/antigravity.js';
 import { poolModelRevision } from '../src/pool/capabilities.js';
+import { saveRegistry } from '../src/registry/io.js';
 import type { LocalProvider, PoolCapabilityReceipt } from '../src/types.js';
 
 const account: LocalProvider = {
@@ -71,6 +72,14 @@ async function startRoute(surface: string, provider: LocalProvider) {
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   });
+  // The pool checks that the account is still present and free at request time.
+  const model = provider.models[0]!;
+  saveRegistry({ schemaVersion: 1, providers: [{
+    id: provider.id, templateId: 'cline-pass', name: provider.name, enabled: true,
+    authType: provider.authType, authRef: provider.authRef!, addedAt: '2026-12-01',
+    api: { npm: model.npm, url: model.apiBaseUrl },
+    modelsCache: { fetchedAt: '2026-12-01', models: [model] },
+  }] });
   const high = surface === 'Antigravity high';
   const row = poolRow(provider, high ? ['high'] : []);
   expect(row.catalogId).toBe(high ? 'relay-free-pool-high' : 'relay-free-pool-auto');
